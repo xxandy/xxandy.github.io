@@ -1,0 +1,72 @@
+{
+  "title": "More Than This",
+  "bpm": 118,
+  "tempo": 118,
+  "tracks": [
+    {
+      "name": "Instrumental",
+      "url": "Instrumental.mp3",
+      "offset": 0.0,
+      "color": "#00f2fe",
+      "volume": 1.0,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "name": "Vocals (Lead)",
+      "url": "Lead.mp3",
+      "offset": 0.0,
+      "color": "#ec4899",
+      "volume": 1.0,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "name": "Vocals (Backing)",
+      "url": "Backing.mp3",
+      "offset": 0.0,
+      "color": "#8b5cf6",
+      "volume": 1.0,
+      "mute": false,
+      "solo": false
+    }
+  ],
+  "markers": [
+    {
+      "name": "Intro",
+      "time": 0.0
+    },
+    {
+      "name": "Verse 1",
+      "time": 8.0
+    },
+    {
+      "name": "Chorus 1",
+      "time": 52.0
+    },
+    {
+      "name": "Verse 2",
+      "time": 94.0
+    },
+    {
+      "name": "Chorus 2",
+      "time": 139.0
+    },
+    {
+      "name": "Bridge",
+      "time": 172.0
+    },
+    {
+      "name": "Chorus 3",
+      "time": 218.0
+    },
+    {
+      "name": "Climax Call & Response",
+      "time": 278.0
+    },
+    {
+      "name": "Outro",
+      "time": 318.0
+    }
+  ]
+}
