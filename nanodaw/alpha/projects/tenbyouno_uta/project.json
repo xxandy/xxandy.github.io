@@ -1,0 +1,80 @@
+{
+  "title": "Tenbyou no Uta (Mrs. GREEN APPLE feat. Sonoko Inoue)",
+  "bpm": 76,
+  "tempo": 76,
+  "tracks": [
+    {
+      "name": "Instrumental",
+      "url": "../../../projects/tenbyouno_uta/Instrumental.mp3",
+      "offset": 0.0,
+      "color": "#00f2fe",
+      "volume": 1.0,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "name": "Vocals (Female)",
+      "url": "../../../projects/tenbyouno_uta/Female.mp3",
+      "offset": 0.0,
+      "color": "#ec4899",
+      "volume": 1.0,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "name": "Vocals (Male)",
+      "url": "../../../projects/tenbyouno_uta/Male.mp3",
+      "offset": 0.0,
+      "color": "#3b82f6",
+      "volume": 1.0,
+      "mute": false,
+      "solo": false
+    }
+  ],
+  "markers": [
+    {
+      "name": "Intro",
+      "time": 0.0
+    },
+    {
+      "name": "Verse 1 (Female)",
+      "time": 24.0
+    },
+    {
+      "name": "Chorus 1",
+      "time": 68.0
+    },
+    {
+      "name": "Verse 2 (Male)",
+      "time": 103.0
+    },
+    {
+      "name": "Chorus 2",
+      "time": 140.0
+    },
+    {
+      "name": "C-Melody / Bridge",
+      "time": 172.3
+    },
+    {
+      "name": "Quiet Breakdown",
+      "time": 198.0
+    },
+    {
+      "name": "Anata no Kage (Unison)",
+      "time": 210.5
+    },
+    {
+      "name": "Final Chorus",
+      "time": 221.8
+    },
+    {
+      "name": "Climax & Ending Solos",
+      "time": 251.2
+    },
+    {
+      "name": "Piano Outro",
+      "time": 280.0
+    }
+  ]
+}
