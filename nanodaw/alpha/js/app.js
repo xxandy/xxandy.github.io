@@ -670,6 +670,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const localUrl = URL.createObjectURL(blob);
 
         document.title = `NANOdaw - ${projectData.title || file.name}`;
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
         state.initProject(projectData, localUrl);
         await audio.loadProjectTracks(projectData, window.location.href);
       } catch (err) {
@@ -732,8 +733,72 @@ document.addEventListener('DOMContentLoaded', async () => {
   const metroDuration = document.getElementById('metroDuration');
   const btnGoMetronome = document.getElementById('btnGoMetronome');
   const btnCancelMetronome = document.getElementById('btnCancelMetronome');
+  const btnRecordDialogWind = document.getElementById('btnRecordDialogWind');
+  const recordTabFooterActions = document.getElementById('recordTabFooterActions');
+  const metroTabFooterActions = document.getElementById('metroTabFooterActions');
+  const vuPermDeniedOverlay = document.getElementById('vuPermDeniedOverlay');
+  const btnVuPermStripTrigger = document.getElementById('btnVuPermStripTrigger');
+  const btnVuPermConfirmBanner = document.getElementById('btnVuPermConfirmBanner');
+  const vuPermBannerText = document.getElementById('vuPermBannerText');
   const recordAutoGain = document.getElementById('recordAutoGain');
   const recordAutoGainBadge = document.getElementById('recordAutoGainBadge');
+
+  // Microphone permission state & two-tap VU permission-denied UX state
+  let micPermissionState = 'unknown'; // 'unknown' | 'granted' | 'denied' | 'error'
+  let vuPermArmed = false;
+  let vuPermHardBlockedShown = false;
+  let vuPermDisarmTimerId = null;
+  let vuPermRetryInFlight = false;
+  let wasWindActiveAtRecordStart = false;
+
+  function isMicPermissionDeniedError(err) {
+    if (!err) return false;
+    const name = String(err.name || '');
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError') return true;
+    const msg = String(err.message || '').toLowerCase();
+    return msg.includes('permission denied') || msg.includes('not allowed by the user agent');
+  }
+
+  function isRecordSetupModalOpen() {
+    return Boolean(
+      recordSetupModal &&
+      !recordSetupModal.classList.contains('hidden') &&
+      recordSetupModal.style.display !== 'none'
+    );
+  }
+
+  function syncRecordDialogWindButtonUI() {
+    if (!btnRecordDialogWind) return;
+    const enabled = Boolean(state.recDialogWind);
+    btnRecordDialogWind.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+  }
+
+  function syncRecordDialogMonitorCompensation() {
+    if (typeof audio.setRecordingMonitorCompensation !== 'function') return;
+    if (!isRecordSetupModalOpen() && !isRecording) {
+      audio.setRecordingMonitorCompensation(false);
+      return;
+    }
+    const rawLabel = typeof getSelectedDeviceRawLabel === 'function' ? getSelectedDeviceRawLabel() : '';
+    const flags = classifyInputDeviceLabel(rawLabel);
+    const enableBoost = Boolean(isIOSorIPad() && !flags.isUsb);
+    audio.setRecordingMonitorCompensation(enableBoost);
+  }
+
+  function syncRecordDialogWindPlayback() {
+    if (isRecordSetupModalOpen() && !isRecording) {
+      syncRecordDialogMonitorCompensation();
+      if (state.recDialogWind) {
+        if (typeof audio.startDialogWindLoop === 'function') {
+          audio.startDialogWindLoop();
+        }
+      } else if (typeof audio.stopDialogWindLoop === 'function') {
+        audio.stopDialogWindLoop();
+      }
+    } else if (typeof audio.stopDialogWindLoop === 'function') {
+      audio.stopDialogWindLoop();
+    }
+  }
 
   function isIOSorIPad() {
     const ua = navigator.userAgent || '';
@@ -1290,8 +1355,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       // Real hot-plug support (e.g. USB-C audio interface plugged in or unplugged while Record Setup modal is open)
       const activeTrackDevId = vuLive ? (vuStream.getAudioTracks()[0].getSettings?.()?.deviceId || '') : '';
-      await refreshAudioInputDevices();
-      if (activeRecordModalTab === 'record') {
+      const enumRes = await refreshAudioInputDevices();
+      if (activeRecordModalTab === 'record' && (!enumRes || !enumRes.permissionDenied) && micPermissionState !== 'denied') {
         const nextSelectedDevId = recordDeviceSelect ? recordDeviceSelect.value : '';
         const shouldForceRestart = !vuLive || Boolean(nextSelectedDevId && activeTrackDevId && nextSelectedDevId !== activeTrackDevId);
         startVUMonitor(shouldForceRestart);
@@ -2601,6 +2666,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function canStartRecordingFromModal() {
+    if (micPermissionState === 'denied') return false;
     const isNanodawSync = record2PassSync ? record2PassSync.checked : true;
     const isTrackOption = guideModeTrack ? guideModeTrack.checked : false;
     if (!(isNanodawSync && isTrackOption)) return true;
@@ -2614,9 +2680,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!btnStartRecordingAction || isRecording) return;
     const canStart = canStartRecordingFromModal();
     btnStartRecordingAction.disabled = !canStart;
-    btnStartRecordingAction.title = canStart
-      ? ''
-      : 'Select or generate a Guide Track first, or choose Metronome Synth Beats';
+    if (canStart) {
+      btnStartRecordingAction.title = '';
+    } else if (micPermissionState === 'denied') {
+      btnStartRecordingAction.title = 'Microphone permission is denied — allow microphone access first';
+    } else {
+      btnStartRecordingAction.title = 'Select or generate a Guide Track first, or choose Metronome Synth Beats';
+    }
   }
 
   function positionGuideTrackEmptyHintPopup() {
@@ -2749,6 +2819,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       if (tabContentRecord) tabContentRecord.style.display = 'none';
       if (tabContentMetronome) tabContentMetronome.style.display = 'flex';
+      if (recordTabFooterActions) recordTabFooterActions.style.display = 'none';
+      if (metroTabFooterActions) metroTabFooterActions.style.display = 'flex';
       if (recordModalHeaderTitle) {
         recordModalHeaderTitle.innerHTML = '<span style="display:inline-block; width:12px; height:12px; border-radius:50%; background:#38bdf8; box-shadow:0 0 8px #38bdf8;"></span> Metronome Track Generator';
       }
@@ -2765,6 +2837,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       if (tabContentRecord) tabContentRecord.style.display = 'flex';
       if (tabContentMetronome) tabContentMetronome.style.display = 'none';
+      if (recordTabFooterActions) recordTabFooterActions.style.display = 'flex';
+      if (metroTabFooterActions) metroTabFooterActions.style.display = 'none';
       if (recordModalHeaderTitle) {
         recordModalHeaderTitle.innerHTML = '<span style="display:inline-block; width:12px; height:12px; border-radius:50%; background:#ef4444; box-shadow:0 0 8px #ef4444;"></span> Record / Metronome Setup';
       }
@@ -2979,23 +3053,69 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (syncMetronomeOn) syncMetronomeOn.addEventListener('change', updateRecordModalToggles);
   if (singleMetronomeOn) singleMetronomeOn.addEventListener('change', updateRecordModalToggles);
 
+  function closeRecordSetupModalCleanly(via = 'close') {
+    recDiag('REC_MODAL_CLOSED', { via });
+    hideGuideTrackEmptyHintPopup(true);
+    disarmVuPermBanner();
+    if (typeof audio.stopDialogWindLoop === 'function') {
+      audio.stopDialogWindLoop();
+    }
+    stopVUMonitor();
+    if (recordSetupModal) {
+      recordSetupModal.classList.add('hidden');
+      recordSetupModal.style.display = 'none';
+    }
+    if (typeof audio.setRecordingMonitorCompensation === 'function') {
+      audio.setRecordingMonitorCompensation(false);
+    }
+    audio.isRecordingMode = false;
+    audio.setPlaybackAudioSession();
+  }
+
+  if (btnRecordDialogWind) {
+    syncRecordDialogWindButtonUI();
+    btnRecordDialogWind.addEventListener('click', () => {
+      const next = !Boolean(state.recDialogWind);
+      if (typeof state.setRecDialogWind === 'function') {
+        state.setRecDialogWind(next);
+      } else {
+        state.recDialogWind = next;
+      }
+      syncRecordDialogWindButtonUI();
+      syncRecordDialogWindPlayback();
+      recDiag('REC_DIALOG_WIND_TOGGLED', { enabled: next });
+    });
+  }
+
+  state.subscribe((changeType) => {
+    if (changeType === 'project_loaded' || changeType === 'rec_dialog_wind_changed') {
+      syncRecordDialogWindButtonUI();
+      if (isRecordSetupModalOpen() && !isRecording) {
+        syncRecordDialogWindPlayback();
+      }
+    }
+  });
+
   // Tab Switcher and Metronome Generation Listeners
   if (tabBtnRecord) {
     tabBtnRecord.addEventListener('click', () => {
       switchRecordModalTab('record');
-      startVUMonitor();
+      syncRecordDialogWindPlayback();
+      if (micPermissionState !== 'denied') {
+        startVUMonitor();
+      }
     });
   }
-  if (tabBtnMetronome) tabBtnMetronome.addEventListener('click', () => switchRecordModalTab('metronome'));
+  if (tabBtnMetronome) {
+    tabBtnMetronome.addEventListener('click', () => {
+      switchRecordModalTab('metronome');
+      syncRecordDialogWindPlayback();
+    });
+  }
 
   if (btnCancelMetronome && recordSetupModal) {
     btnCancelMetronome.addEventListener('click', () => {
-      hideGuideTrackEmptyHintPopup(true);
-      stopVUMonitor();
-      recordSetupModal.classList.add('hidden');
-      recordSetupModal.style.display = 'none';
-      audio.isRecordingMode = false;
-      audio.setPlaybackAudioSession();
+      closeRecordSetupModalCleanly('cancel_metronome_btn');
     });
   }
 
@@ -3048,7 +3168,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       resetPreRecTapTest();
       switchRecordModalTab('record');
       syncStartRecordingButtonState();
-      startVUMonitor();
+      syncRecordDialogWindPlayback();
+      if (micPermissionState !== 'denied') {
+        startVUMonitor();
+      }
 
       const m = Math.floor(durSec / 60);
       const s = String(Math.floor(durSec % 60)).padStart(2, '0');
@@ -3066,6 +3189,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     activeEnumeratePromise = (async () => {
     const enumStart = performance.now();
+    let probePermissionDenied = false;
     try {
       // Ensure iOS audioSession is in play-and-record mode BEFORE enumerating/probing
       audio.isRecordingMode = true;
@@ -3082,6 +3206,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       let audioInputs = devices.filter(d => d.kind === 'audioinput');
       if (audioInputs.length > 0 && audioInputs[0].label) {
         lastKnownAudioInputSignature = buildAudioInputSignature(devices);
+        micPermissionState = 'granted';
+        setVUMeterPermissionDeniedUI(false);
       }
 
       // If device labels are blank, prompt briefly for mic permission.
@@ -3130,6 +3256,9 @@ document.addEventListener('DOMContentLoaded', async () => {
           }
           await new Promise(r => setTimeout(r, 220));
           audio.setPlayAndRecordAudioSession();
+          if (audio.isDialogWindPlaying && audio.audioCtx && (audio.audioCtx.state === 'suspended' || audio.audioCtx.state === 'interrupted')) {
+            audio.audioCtx.resume().catch(() => {});
+          }
           recDiag('REC_PERMISSION_PROBE_BT_HFP_RECOVERED', { probedLabel }, { forcePersist: true });
         };
 
@@ -3142,6 +3271,8 @@ document.addEventListener('DOMContentLoaded', async () => {
           const probedLabel = tempStream.getAudioTracks?.()?.[0]?.label || '';
           tempStream.getTracks().forEach(t => t.stop());
           const probeDur = Number((performance.now() - probeStart).toFixed(2));
+          micPermissionState = 'granted';
+          setVUMeterPermissionDeniedUI(false);
           recDiag('REC_PERMISSION_PROBE_OK', { durationMs: probeDur, stream: probeSpec }, {
             stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_PERMISSION_PROBE : undefined,
             phase: window.PROFILER_PHASE ? window.PROFILER_PHASE.END : 1,
@@ -3151,31 +3282,49 @@ document.addEventListener('DOMContentLoaded', async () => {
           devices = await navigator.mediaDevices.enumerateDevices();
           audioInputs = devices.filter(d => d.kind === 'audioinput');
         } catch (e1) {
-          recDiag('REC_PERMISSION_PROBE_RETRY_BASIC', {
-            error: e1 && e1.message ? e1.message : String(e1),
-            name: e1 && e1.name ? e1.name : undefined,
-            constraint: e1 && e1.constraint ? e1.constraint : undefined
-          }, { level: 'warn', forcePersist: true });
-          try {
-            const fallbackStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-            const fbSpec = inspectMediaStream(fallbackStream);
-            const fbLabel = fallbackStream.getAudioTracks?.()?.[0]?.label || '';
-            fallbackStream.getTracks().forEach(t => t.stop());
-            const probeDur = Number((performance.now() - probeStart).toFixed(2));
-            recDiag('REC_PERMISSION_PROBE_FALLBACK_OK', { durationMs: probeDur, stream: fbSpec }, {
-              stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_PERMISSION_PROBE : undefined,
-              phase: window.PROFILER_PHASE ? window.PROFILER_PHASE.END : 1,
-              duration: probeDur
-            });
-            await recoverFromBluetoothHfpProbe(fbLabel);
-            devices = await navigator.mediaDevices.enumerateDevices();
-            audioInputs = devices.filter(d => d.kind === 'audioinput');
-          } catch (e2) {
-            console.warn('Mic permission probe failed:', e2);
-            recDiag('REC_PERMISSION_PROBE_FAILED', {
-              error: e2 && e2.message ? e2.message : String(e2),
-              name: e2 && e2.name ? e2.name : undefined
-            }, { level: 'error', forcePersist: true });
+          if (isMicPermissionDeniedError(e1)) {
+            // Single-strike protection: NEVER retry getUserMedia when user or browser denied microphone permission!
+            probePermissionDenied = true;
+            recDiag('REC_PERMISSION_PROBE_DENIED', {
+              durationMs: Number((performance.now() - probeStart).toFixed(2)),
+              error: e1 && e1.message ? e1.message : String(e1),
+              name: e1 && e1.name ? e1.name : undefined
+            }, { level: 'warn', forcePersist: true });
+            setVUMeterPermissionDeniedUI(true);
+          } else {
+            recDiag('REC_PERMISSION_PROBE_RETRY_BASIC', {
+              error: e1 && e1.message ? e1.message : String(e1),
+              name: e1 && e1.name ? e1.name : undefined,
+              constraint: e1 && e1.constraint ? e1.constraint : undefined
+            }, { level: 'warn', forcePersist: true });
+            try {
+              const fallbackStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+              const fbSpec = inspectMediaStream(fallbackStream);
+              const fbLabel = fallbackStream.getAudioTracks?.()?.[0]?.label || '';
+              fallbackStream.getTracks().forEach(t => t.stop());
+              const probeDur = Number((performance.now() - probeStart).toFixed(2));
+              micPermissionState = 'granted';
+              setVUMeterPermissionDeniedUI(false);
+              recDiag('REC_PERMISSION_PROBE_FALLBACK_OK', { durationMs: probeDur, stream: fbSpec }, {
+                stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_PERMISSION_PROBE : undefined,
+                phase: window.PROFILER_PHASE ? window.PROFILER_PHASE.END : 1,
+                duration: probeDur
+              });
+              await recoverFromBluetoothHfpProbe(fbLabel);
+              devices = await navigator.mediaDevices.enumerateDevices();
+              audioInputs = devices.filter(d => d.kind === 'audioinput');
+            } catch (e2) {
+              console.warn('Mic permission probe failed:', e2);
+              if (isMicPermissionDeniedError(e2)) {
+                probePermissionDenied = true;
+                setVUMeterPermissionDeniedUI(true);
+              }
+              recDiag('REC_PERMISSION_PROBE_FAILED', {
+                error: e2 && e2.message ? e2.message : String(e2),
+                name: e2 && e2.name ? e2.name : undefined,
+                permissionDenied: probePermissionDenied
+              }, { level: 'error', forcePersist: true });
+            }
           }
         }
       }
@@ -3296,11 +3445,14 @@ document.addEventListener('DOMContentLoaded', async () => {
           });
         }
       }
+      syncRecordDialogMonitorCompensation();
+      return { permissionDenied: probePermissionDenied };
     } catch (err) {
       console.warn('Failed to enumerate audio devices:', err);
       recDiag('REC_ENUMERATE_ERROR', {
         error: err && err.message ? err.message : String(err)
       }, { level: 'error', forcePersist: true });
+      return { permissionDenied: probePermissionDenied };
     } finally {
       activeEnumeratePromise = null;
     }
@@ -3888,6 +4040,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         constraint: e1 && e1.constraint ? e1.constraint : undefined
       }, { level: 'warn', forcePersist: true });
 
+      // Never run constraint fallbacks on permission denial or missing hardware (prevents burning browser 2-strike quota)
+      if (isMicPermissionDeniedError(e1) || (e1 && (e1.name === 'NotFoundError' || e1.name === 'DevicesNotFoundError'))) {
+        throw e1;
+      }
+
       try {
         const fbCh = idealCh > 2 ? 2 : 1;
         const attempt2 = {
@@ -3921,6 +4078,9 @@ document.addEventListener('DOMContentLoaded', async () => {
           message: e2 && e2.message ? e2.message : String(e2),
           constraint: e2 && e2.constraint ? e2.constraint : undefined
         }, { level: 'warn', forcePersist: true });
+        if (isMicPermissionDeniedError(e2) || (e2 && (e2.name === 'NotFoundError' || e2.name === 'DevicesNotFoundError'))) {
+          throw e2;
+        }
         recDiag(`${diagPrefix}_ATTEMPT_3_START`, { constraints: { audio: true } }, { forcePersist: true });
         const s3 = await navigator.mediaDevices.getUserMedia({ audio: true });
         const gumDur = Number((performance.now() - gumStart).toFixed(2));
@@ -3938,10 +4098,214 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
+  function disarmVuPermBanner() {
+    if (vuPermDisarmTimerId) {
+      clearTimeout(vuPermDisarmTimerId);
+      vuPermDisarmTimerId = null;
+    }
+    vuPermArmed = false;
+    vuPermHardBlockedShown = false;
+    const vuContainer = document.getElementById('recordVUMeterContainer');
+    if (vuContainer) {
+      vuContainer.classList.remove('perm-armed');
+    }
+    if (btnVuPermConfirmBanner) {
+      btnVuPermConfirmBanner.hidden = true;
+      btnVuPermConfirmBanner.classList.remove('is-hard-blocked');
+    }
+    if (vuPermBannerText) {
+      vuPermBannerText.textContent = 'Tap again to allow';
+    }
+    if (btnVuPermStripTrigger) {
+      btnVuPermStripTrigger.setAttribute(
+        'aria-label',
+        'Microphone permission denied. Tap to arm microphone permission request'
+      );
+    }
+  }
+
+  function setVUMeterPermissionDeniedUI(isDenied) {
+    const vuContainer = document.getElementById('recordVUMeterContainer');
+    const dbEl = document.getElementById('recordVUMeterDb');
+    if (isDenied) {
+      micPermissionState = 'denied';
+      disarmVuPermBanner();
+      if (vuContainer) {
+        vuContainer.classList.add('perm-denied');
+        vuContainer.style.opacity = '1';
+        vuContainer.style.filter = 'none';
+        vuContainer.style.pointerEvents = 'auto';
+      }
+      if (vuPermDeniedOverlay) {
+        vuPermDeniedOverlay.hidden = false;
+      }
+      if (dbEl) {
+        dbEl.textContent = 'DENIED';
+      }
+    } else {
+      disarmVuPermBanner();
+      if (vuContainer) {
+        vuContainer.classList.remove('perm-denied', 'perm-armed');
+      }
+      if (vuPermDeniedOverlay) {
+        vuPermDeniedOverlay.hidden = true;
+      }
+    }
+    syncStartRecordingButtonState();
+  }
+
+  async function handleVuPermDeniedTap(e) {
+    if (e) {
+      e.stopPropagation();
+    }
+    if (vuPermRetryInFlight || micPermissionState !== 'denied') return;
+
+    // If showing hard-blocked browser settings hint, a tap dismisses back to Step 1 (keeps 2-tap safety intact)
+    if (vuPermHardBlockedShown) {
+      disarmVuPermBanner();
+      return;
+    }
+
+    // 1st Tap: Arm the protruding left banner ("🎙️ Tap again to allow") without calling getUserMedia yet
+    if (!vuPermArmed) {
+      vuPermArmed = true;
+      const vuContainer = document.getElementById('recordVUMeterContainer');
+      if (vuContainer) {
+        vuContainer.classList.add('perm-armed');
+      }
+      if (vuPermBannerText) {
+        vuPermBannerText.textContent = 'Tap again to allow';
+      }
+      if (btnVuPermConfirmBanner) {
+        btnVuPermConfirmBanner.classList.remove('is-hard-blocked');
+        btnVuPermConfirmBanner.hidden = false;
+      }
+      if (btnVuPermStripTrigger) {
+        btnVuPermStripTrigger.setAttribute('aria-label', 'Tap again to allow microphone access');
+      }
+      if (vuPermDisarmTimerId) clearTimeout(vuPermDisarmTimerId);
+      vuPermDisarmTimerId = setTimeout(() => {
+        disarmVuPermBanner();
+      }, 5500);
+      recDiag('REC_PERM_RETRY_ARMED', {});
+      return;
+    }
+
+    // 2nd Tap: Request microphone permission synchronously inside the user tap gesture!
+    if (vuPermDisarmTimerId) {
+      clearTimeout(vuPermDisarmTimerId);
+      vuPermDisarmTimerId = null;
+    }
+    vuPermArmed = false;
+    vuPermRetryInFlight = true;
+
+    const useAutoGain = recordAutoGain ? recordAutoGain.checked : false;
+    const targetSampleRate = audio.audioCtx ? audio.audioCtx.sampleRate : undefined;
+    const cachedBuiltInId = loadCachedBuiltInMicId();
+    const retryConstraints = {
+      audio: {
+        sampleRate: targetSampleRate ? { ideal: targetSampleRate } : undefined,
+        channelCount: { ideal: 1 },
+        echoCancellation: false,
+        autoGainControl: useAutoGain,
+        noiseSuppression: false
+      }
+    };
+    if (cachedBuiltInId) {
+      retryConstraints.audio.deviceId = { ideal: cachedBuiltInId };
+    }
+
+    audio.isRecordingMode = true;
+    audio.setPlayAndRecordAudioSession();
+    const t0 = performance.now();
+    // Invoke getUserMedia synchronously before any await so iOS WebKit preserves transient user activation!
+    const gumPromise = (navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function')
+      ? navigator.mediaDevices.getUserMedia(retryConstraints)
+      : Promise.reject(new Error('getUserMedia unsupported'));
+
+    try {
+      const stream = await gumPromise;
+      const durMs = Number((performance.now() - t0).toFixed(2));
+      stream.getTracks().forEach(t => t.stop());
+      micPermissionState = 'granted';
+      setVUMeterPermissionDeniedUI(false);
+      recDiag('REC_PERM_RETRY_GRANTED', { durationMs: durMs }, { forcePersist: true });
+      await refreshAudioInputDevices();
+      if (isRecordSetupModalOpen() && activeRecordModalTab === 'record') {
+        await startVUMonitor(true);
+      }
+    } catch (err) {
+      const elapsedMs = Number((performance.now() - t0).toFixed(2));
+      if (isMicPermissionDeniedError(err)) {
+        micPermissionState = 'denied';
+        let permApiDenied = false;
+        if (navigator.permissions && typeof navigator.permissions.query === 'function') {
+          try {
+            const pStatus = await navigator.permissions.query({ name: 'microphone' });
+            permApiDenied = Boolean(pStatus && pStatus.state === 'denied');
+          } catch (_) {}
+        }
+        const isHardBlocked = elapsedMs < 135 || permApiDenied;
+        recDiag('REC_PERM_RETRY_DENIED', {
+          elapsedMs,
+          permApiDenied,
+          isHardBlocked,
+          name: err && err.name ? err.name : undefined
+        }, { level: 'warn', forcePersist: true });
+
+        if (isHardBlocked) {
+          vuPermHardBlockedShown = true;
+          const hintMsg = isIOSorIPad()
+            ? 'Blocked in Safari: tap [≡]/aA → Website Settings → Microphone → Allow'
+            : 'Blocked by browser: allow Microphone in address-bar site settings';
+          if (vuPermBannerText) {
+            vuPermBannerText.textContent = hintMsg;
+          }
+          if (btnVuPermConfirmBanner) {
+            btnVuPermConfirmBanner.classList.add('is-hard-blocked');
+            btnVuPermConfirmBanner.hidden = false;
+          }
+          vuPermDisarmTimerId = setTimeout(() => {
+            disarmVuPermBanner();
+          }, 6000);
+        } else {
+          disarmVuPermBanner();
+        }
+      } else {
+        micPermissionState = 'error';
+        setVUMeterPermissionDeniedUI(false);
+        setVUMeterGrayedOut(true);
+        showToast(`Microphone error: ${err && err.message ? err.message : String(err)}`, 'error', 4500);
+      }
+    } finally {
+      vuPermRetryInFlight = false;
+    }
+  }
+
+  if (btnVuPermStripTrigger) {
+    btnVuPermStripTrigger.addEventListener('click', handleVuPermDeniedTap);
+  }
+  if (btnVuPermConfirmBanner) {
+    btnVuPermConfirmBanner.addEventListener('click', handleVuPermDeniedTap);
+  }
+  document.addEventListener('pointerdown', (e) => {
+    if (!vuPermArmed && !vuPermHardBlockedShown) return;
+    if (vuPermDeniedOverlay && vuPermDeniedOverlay.contains(e.target)) return;
+    disarmVuPermBanner();
+  }, true);
+
   function setVUMeterGrayedOut(isGray) {
     const vuContainer = document.getElementById('recordVUMeterContainer');
     const dbEl = document.getElementById('recordVUMeterDb');
     if (vuContainer) {
+      if (micPermissionState === 'denied') {
+        vuContainer.classList.add('perm-denied');
+        vuContainer.style.opacity = '1';
+        vuContainer.style.filter = 'none';
+        vuContainer.style.pointerEvents = 'auto';
+        if (dbEl) dbEl.textContent = 'DENIED';
+        return;
+      }
       if (isGray) {
         vuContainer.style.opacity = '0.35';
         vuContainer.style.filter = 'grayscale(1)';
@@ -3951,7 +4315,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         vuContainer.style.opacity = '1';
         vuContainer.style.filter = 'none';
         vuContainer.style.pointerEvents = 'auto';
-        if (dbEl && dbEl.textContent === 'INIT') {
+        if (dbEl && (dbEl.textContent === 'INIT' || dbEl.textContent === 'DENIED')) {
           dbEl.textContent = '-∞';
         }
       }
@@ -4150,9 +4514,15 @@ document.addEventListener('DOMContentLoaded', async () => {
         forcePersist: true
       });
 
-      // Audio stack connected: ungray the VU meter & sync sensitivity UI
+      // Audio stack connected: clear any denied state, ungray VU meter & sync sensitivity UI
+      micPermissionState = 'granted';
+      setVUMeterPermissionDeniedUI(false);
       setVUMeterGrayedOut(false);
       updatePeakSensitivityUI();
+      syncRecordDialogMonitorCompensation();
+      if (isRecordSetupModalOpen() && !isRecording && state.recDialogWind && audio.isDialogWindPlaying && ctx.state !== 'running') {
+        ctx.resume().catch(() => {});
+      }
 
       if (vuAnimId) {
         cancelAnimationFrame(vuAnimId);
@@ -4161,17 +4531,25 @@ document.addEventListener('DOMContentLoaded', async () => {
       vuAnimId = requestAnimationFrame(renderVU);
     } catch (err) {
       console.warn('VU meter monitoring stream not available:', err);
+      const isPermDenied = isMicPermissionDeniedError(err);
       recDiag('REC_VU_ERROR', {
         name: err && err.name ? err.name : undefined,
         message: err && err.message ? err.message : String(err),
         constraint: err && err.constraint ? err.constraint : undefined,
+        permissionDenied: isPermDenied,
         durationMs: Number((performance.now() - vuStartPerf).toFixed(2))
       }, {
         level: 'error',
         stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_ERROR : undefined,
         forcePersist: true
       });
-      setVUMeterGrayedOut(true);
+      if (isPermDenied) {
+        setVUMeterPermissionDeniedUI(true);
+      } else {
+        micPermissionState = 'error';
+        setVUMeterPermissionDeniedUI(false);
+        setVUMeterGrayedOut(true);
+      }
     } finally {
       vuIsStarting = false;
     }
@@ -4492,6 +4870,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         optionText: optText
       }, { forcePersist: true });
       resetPreRecTapTest();
+      syncRecordDialogMonitorCompensation();
       startVUMonitor(true);
     });
   }
@@ -5101,7 +5480,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     audio.isRecording = false;
     audio.isRecordingMode = false;
-    if (!audio.isPlaying && typeof audio.setRecordingMonitorCompensation === 'function') {
+    if (typeof audio.setRecordingMonitorCompensation === 'function') {
       audio.setRecordingMonitorCompensation(false);
     }
     audio.setPlaybackAudioSession();
@@ -5949,6 +6328,20 @@ document.addEventListener('DOMContentLoaded', async () => {
         isUsb: activeDevFlags.isUsb,
         deviceLabel: rawDeviceLabel || selectedOptionText
       });
+
+      // Ensure dialog wind loop is stopped; if wind sound was OFF during the dialog, prime the main AudioEngine for ~400ms!
+      if (typeof audio.stopDialogWindLoop === 'function') {
+        audio.stopDialogWindLoop();
+      }
+      if (!wasWindActiveAtRecordStart && typeof audio.primeEngineForRecording === 'function') {
+        const primeStart = performance.now();
+        await audio.primeEngineForRecording(400);
+        recDiag('REC_ENGINE_PRIMED_SILENCE', {
+          durationMs: Number((performance.now() - primeStart).toFixed(2)),
+          windPrefEnabled: Boolean(state.recDialogWind)
+        }, { forcePersist: true });
+      }
+
       setTransportRecordingUI(true);
       if (btnRecord) btnRecord.classList.add('recording');
       if (recordingHUD) {
@@ -6588,17 +6981,26 @@ document.addEventListener('DOMContentLoaded', async () => {
         recDiag('REC_MODAL_OPEN', {
           playhead: Number((audio.playheadPosition || 0).toFixed(3)),
           trackCount: audio.tracks ? audio.tracks.length : 0,
+          recDialogWind: Boolean(state.recDialogWind),
           ctx: inspectAudioCtx(audio.audioCtx)
         }, {
           stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_MODAL_OPEN : undefined,
           forcePersist: true
         });
+        if (audio.isPlaying) {
+          audio.pause();
+        }
+        if (micPermissionState === 'denied') {
+          micPermissionState = 'unknown';
+        }
+        setVUMeterPermissionDeniedUI(false);
         audio.isRecordingMode = true;
         audio.setPlayAndRecordAudioSession();
         populateSyncGuideTracks();
         resetPreRecTapTest();
         updateRecordModalToggles();
         initAutoGainDefault();
+        syncRecordDialogWindButtonUI();
         switchRecordModalTab('record');
 
         // Reset start recording button label and sync enabled/disabled state with Guide Track selection
@@ -6623,8 +7025,12 @@ document.addEventListener('DOMContentLoaded', async () => {
           recordSetupModal.classList.remove('hidden');
           recordSetupModal.style.display = 'flex';
           setVUMeterGrayedOut(true);
-          refreshAudioInputDevices().then(() => {
-            startVUMonitor();
+          syncRecordDialogWindPlayback();
+          refreshAudioInputDevices().then((res) => {
+            syncRecordDialogMonitorCompensation();
+            if ((!res || !res.permissionDenied) && micPermissionState !== 'denied') {
+              startVUMonitor();
+            }
           });
         }
       }
@@ -6633,31 +7039,19 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   if (btnCloseRecordSetupModal && recordSetupModal) {
     btnCloseRecordSetupModal.addEventListener('click', () => {
-      recDiag('REC_MODAL_CLOSED', { via: 'close_btn' });
-      hideGuideTrackEmptyHintPopup(true);
-      stopVUMonitor();
-      recordSetupModal.classList.add('hidden');
-      recordSetupModal.style.display = 'none';
-      audio.isRecordingMode = false;
-      audio.setPlaybackAudioSession();
+      closeRecordSetupModalCleanly('close_btn');
     });
   }
   if (btnCancelRecordSetup && recordSetupModal) {
     btnCancelRecordSetup.addEventListener('click', () => {
-      recDiag('REC_MODAL_CLOSED', { via: 'cancel_btn' });
-      hideGuideTrackEmptyHintPopup(true);
-      stopVUMonitor();
-      recordSetupModal.classList.add('hidden');
-      recordSetupModal.style.display = 'none';
-      audio.isRecordingMode = false;
-      audio.setPlaybackAudioSession();
+      closeRecordSetupModalCleanly('cancel_btn');
     });
   }
   if (btnStartRecordingAction) {
     btnStartRecordingAction.addEventListener('click', () => {
-      // Guard: In NANOdaw sync Option 1, never allow closing the dialog or starting without a valid reference track
+      // Guard: Never allow starting when mic permission is denied or when Option 1 lacks a Guide Track
       if (!canStartRecordingFromModal()) {
-        if (hasOnlyNoneGuideOption()) {
+        if (micPermissionState !== 'denied' && hasOnlyNoneGuideOption()) {
           showGuideTrackEmptyHintPopup();
         }
         syncStartRecordingButtonState();
@@ -6665,6 +7059,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       hideGuideTrackEmptyHintPopup(true);
+      disarmVuPermBanner();
+
+      // Snapshot whether wind loop was keeping the AudioEngine actively running, then fade wind out cleanly
+      wasWindActiveAtRecordStart = Boolean(state.recDialogWind && audio.isDialogWindPlaying);
+      if (typeof audio.stopDialogWindLoop === 'function') {
+        audio.stopDialogWindLoop();
+      }
 
       // 1. Immediate visual feedback on the button
       btnStartRecordingAction.textContent = '⏳ Initializing...';
@@ -6723,12 +7124,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (recordSetupModal) {
     recordSetupModal.addEventListener('click', (e) => {
       if (e.target === recordSetupModal) {
-        hideGuideTrackEmptyHintPopup(true);
-        stopVUMonitor();
-        recordSetupModal.classList.add('hidden');
-        recordSetupModal.style.display = 'none';
-        audio.isRecordingMode = false;
-        audio.setPlaybackAudioSession();
+        closeRecordSetupModalCleanly('backdrop_click');
       }
     });
   }
@@ -7016,6 +7412,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (!state.project) return;
       const exportData = {
         ...state.project,
+        recDialogWind: Boolean(state.recDialogWind),
         markers: state.markers.map(m => ({ name: m.name, time: Number(m.time.toFixed(2)) })),
         tracks: state.project.tracks.map((t, i) => ({
           ...t,

@@ -12,8 +12,43 @@ class StateManager {
     this.currentTime = 0;
     this.selectedTrackIndex = 0;
     this.zoom = 60; // Pixels per second zoom factor
+    this.recDialogWind = this.loadSavedRecDialogWindPref();
     this.listeners = new Set();
     this.debounceTimer = null;
+  }
+
+  loadSavedRecDialogWindPref() {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const raw = localStorage.getItem('nanodaw_rec_wind_enabled_v1');
+        if (raw === '0' || raw === 'false') return false;
+        if (raw === '1' || raw === 'true') return true;
+      }
+    } catch (_) {}
+    return true;
+  }
+
+  saveRecDialogWindPref(enabled) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('nanodaw_rec_wind_enabled_v1', enabled ? '1' : '0');
+      }
+    } catch (_) {}
+  }
+
+  setRecDialogWind(enabled) {
+    const next = Boolean(enabled);
+    const changed = this.recDialogWind !== next;
+    this.recDialogWind = next;
+    if (this.project) {
+      this.project.recDialogWind = next;
+    }
+    this.saveRecDialogWindPref(next);
+    if (changed) {
+      this.notify('rec_dialog_wind_changed', { enabled: next });
+    } else {
+      this.scheduleUrlUpdate();
+    }
   }
 
   setZoom(zoom) {
@@ -124,8 +159,19 @@ class StateManager {
       color: m.color || this.getMarkerColor(idx)
     }));
 
+    // Record-dialog wind preference: Project JSON -> localStorage last choice -> true (URL hash overrides below)
+    if (projectData && typeof projectData.recDialogWind === 'boolean') {
+      this.recDialogWind = projectData.recDialogWind;
+    } else {
+      this.recDialogWind = this.loadSavedRecDialogWindPref();
+    }
+
     // Parse URL hash for override parameters
     this.parseUrlHash();
+
+    if (this.project) {
+      this.project.recDialogWind = Boolean(this.recDialogWind);
+    }
 
     this.notify('project_loaded', { project: this.project });
   }
@@ -220,6 +266,16 @@ class StateManager {
         this.zoom = Math.round(zVal);
       }
     }
+
+    // 7. Record-dialog background wind sound: "w=1" or "w=0"
+    if (params.has('w')) {
+      const wRaw = params.get('w');
+      if (wRaw === '0' || wRaw === 'false') {
+        this.recDialogWind = false;
+      } else if (wRaw === '1' || wRaw === 'true') {
+        this.recDialogWind = true;
+      }
+    }
   }
 
   /**
@@ -266,6 +322,9 @@ class StateManager {
     if (this.zoom) {
       hashParams.set('z', Math.round(this.zoom));
     }
+
+    // Record-dialog background wind sound
+    hashParams.set('w', this.recDialogWind ? '1' : '0');
 
     // Playhead time
     if (includeCurrentTime && this.currentTime > 0) {

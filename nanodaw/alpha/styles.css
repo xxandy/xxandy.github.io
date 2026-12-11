@@ -2717,6 +2717,278 @@ dialog::backdrop {
   }
 }
 
+/* --- VU Meter Permission-Denied Two-Tap UX (Hybrid A + C) --- */
+.record-vu-meter-strip.perm-denied {
+  border-color: rgba(248, 113, 113, 0.72);
+  background: linear-gradient(180deg, rgba(69, 10, 10, 0.58) 0%, rgba(15, 23, 42, 0.88) 100%);
+  box-shadow: 0 0 14px rgba(239, 68, 68, 0.22);
+}
+
+.record-vu-meter-strip.perm-denied > :not(.vu-perm-denied-overlay) {
+  opacity: 0.22;
+  filter: grayscale(1);
+  pointer-events: none;
+}
+
+.vu-perm-denied-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: auto;
+}
+
+.vu-perm-denied-overlay[hidden] {
+  display: none !important;
+}
+
+.vu-perm-strip-btn {
+  width: 100%;
+  height: 100%;
+  padding: 5px 2px 4px;
+  margin: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.15s ease;
+}
+
+.vu-perm-strip-btn:hover {
+  background: rgba(239, 68, 68, 0.14);
+}
+
+.vu-perm-strip-btn:focus-visible {
+  outline: 2px solid #f87171;
+  outline-offset: 2px;
+}
+
+.vu-perm-top-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  background: rgba(127, 29, 29, 0.72);
+  border: 1px solid rgba(248, 113, 113, 0.55);
+  box-shadow: 0 2px 8px rgba(239, 68, 68, 0.32);
+  flex-shrink: 0;
+}
+
+.vu-perm-mid-retry {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1.5px solid rgba(251, 191, 36, 0.8);
+  color: #fde047;
+  font-size: 21px;
+  font-weight: 800;
+  line-height: 1;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.65), 0 0 10px rgba(251, 191, 36, 0.28);
+  transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+}
+
+.vu-perm-strip-btn:hover .vu-perm-mid-retry,
+.record-vu-meter-strip.perm-armed .vu-perm-mid-retry {
+  transform: rotate(35deg) scale(1.08);
+  border-color: #38bdf8;
+  color: #e0f2fe;
+  background: rgba(12, 74, 110, 0.95);
+}
+
+.vu-perm-bottom-tag {
+  font-size: 7.5px;
+  font-weight: 800;
+  letter-spacing: 0.35px;
+  font-family: var(--font-mono, monospace);
+  color: #fca5a5;
+  text-transform: uppercase;
+  line-height: 1.1;
+}
+
+/* Protruding left banner attached seamlessly to the VU strip */
+.vu-perm-protrude-banner {
+  position: absolute;
+  right: calc(100% - 1px);
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-block-size: 36px;
+  padding: 7px 12px 7px 10px;
+  border-radius: 8px 0 0 8px;
+  border: 1px solid rgba(248, 113, 113, 0.78);
+  border-right: 0;
+  background: linear-gradient(90deg, rgba(30, 41, 59, 0.98) 0%, rgba(69, 10, 10, 0.96) 100%);
+  color: #fff;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: -6px 6px 18px rgba(0, 0, 0, 0.6), 0 0 12px rgba(239, 68, 68, 0.25);
+  animation: vuPermSlideOut 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.vu-perm-protrude-banner[hidden] {
+  display: none !important;
+}
+
+.vu-perm-protrude-banner:hover {
+  background: linear-gradient(90deg, rgba(15, 118, 110, 0.97) 0%, rgba(17, 94, 89, 0.97) 100%);
+  border-color: #34d399;
+}
+
+.vu-perm-protrude-banner:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+.vu-perm-protrude-banner.is-hard-blocked {
+  white-space: normal;
+  text-align: left;
+  inline-size: max-content;
+  max-inline-size: min(236px, calc(100vw - 88px));
+  overflow-wrap: break-word;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(15, 23, 42, 0.98);
+  border-color: rgba(251, 191, 36, 0.8);
+  color: #fef3c7;
+}
+
+.vu-perm-banner-mic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fca5a5;
+  flex-shrink: 0;
+}
+
+.vu-perm-protrude-banner:hover .vu-perm-banner-mic {
+  color: #6ee7b7;
+}
+
+.vu-perm-protrude-banner.is-hard-blocked .vu-perm-banner-mic {
+  color: #fbbf24;
+}
+
+@keyframes vuPermSlideOut {
+  from {
+    opacity: 0;
+    transform: translate(8px, -50%);
+  }
+  to {
+    opacity: 1;
+    transform: translate(0, -50%);
+  }
+}
+
+/* --- Record Dialog Unified Bottom Row & Wind Sound Toggle Button --- */
+.record-modal-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.record-modal-footer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.btn-rec-wind-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 36px;
+  min-block-size: 36px;
+  padding: 6px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.14);
+  color: #38bdf8;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.18);
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.btn-rec-wind-toggle:hover {
+  background: rgba(56, 189, 248, 0.24);
+  border-color: rgba(56, 189, 248, 0.75);
+}
+
+.btn-rec-wind-toggle[aria-pressed="false"] {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--border-color);
+  color: var(--text-muted);
+  box-shadow: none;
+}
+
+.btn-rec-wind-toggle[aria-pressed="false"]:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-secondary);
+}
+
+.btn-rec-wind-toggle:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+.btn-rec-wind-toggle .rec-wind-off-slash {
+  display: none;
+}
+
+.btn-rec-wind-toggle[aria-pressed="false"] .rec-wind-off-slash {
+  display: block;
+  stroke: #f87171;
+  stroke-width: 2.2;
+}
+
+@media (pointer: coarse) {
+  .btn-rec-wind-toggle::after {
+    content: "";
+    position: absolute;
+    inset: -4px;
+  }
+  .vu-perm-protrude-banner {
+    min-block-size: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vu-perm-protrude-banner {
+    animation: none;
+  }
+  .vu-perm-mid-retry {
+    transition: none;
+  }
+}
+
+
 
 
 
