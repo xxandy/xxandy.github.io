@@ -1396,6 +1396,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   let vuStream = null;
   let vuIsStarting = false;
+  let vuStartEpoch = 0;
+  let pendingVuRestartRequest = null;
   let lastKnownAudioInputSignature = null;
   let activeEnumeratePromise = null;
 
@@ -1410,6 +1412,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   if (navigator.mediaDevices && typeof navigator.mediaDevices.addEventListener === 'function') {
     navigator.mediaDevices.addEventListener('devicechange', async () => {
+      // Capture in-flight probe/VU flags BEFORE awaiting enumerateDevices()!
+      // On first-ever iOS Safari getUserMedia(), WebKit unlocks device labels ("" -> "iPhone Microphone")
+      // and fires a synthetic 'devicechange' while activeEnumeratePromise / vuIsStarting is in progress.
+      const enumWasInFlight = Boolean(activeEnumeratePromise);
+      const vuWasStarting = Boolean(vuIsStarting || vuPermRetryInFlight);
+
       let devs = [];
       let summary = [];
       try {
@@ -1422,15 +1430,19 @@ document.addEventListener('DOMContentLoaded', async () => {
       const newInputSig = buildAudioInputSignature(devs);
       const inputsChanged = (lastKnownAudioInputSignature === null) || (newInputSig !== lastKnownAudioInputSignature);
       const vuLive = Boolean(vuStream && vuStream.active && vuStream.getAudioTracks && vuStream.getAudioTracks().length > 0 && vuStream.getAudioTracks()[0].readyState === 'live');
-      const modalOpen = Boolean(!isRecording && recordSetupModal && !recordSetupModal.classList.contains('hidden') && recordSetupModal.style.display !== 'none');
+      const modalOpen = Boolean(!isRecording && !isRecordingStarting && recordSetupModal && !recordSetupModal.classList.contains('hidden') && recordSetupModal.style.display !== 'none');
 
-      // iOS/iPadOS Safari fires a synthetic 'devicechange' ~50–450ms after every getUserMedia() route switch
-      // (and often reorders the active input to index 0) even when physical audioinput devices have not changed.
-      // Ignoring unchanged devicechange events breaks the self-restarting getUserMedia -> devicechange -> stopVUMonitor loop!
+      // iOS/iPadOS Safari fires a synthetic 'devicechange' on first-time permission/label unlock and ~50–450ms
+      // after every getUserMedia() route switch. Never let a synthetic devicechange race an active enumeration
+      // or tear down an in-flight startVUMonitor()!
       let ignoredReason = null;
       if (modalOpen) {
-        if ((vuIsStarting || activeEnumeratePromise) && !inputsChanged) {
-          ignoredReason = 'self_gum_in_progress';
+        if (enumWasInFlight || activeEnumeratePromise) {
+          ignoredReason = 'self_enumerate_probe_in_progress';
+        } else if (vuWasStarting || vuIsStarting || vuPermRetryInFlight) {
+          if (!inputsChanged) {
+            ignoredReason = 'self_gum_in_progress';
+          }
         } else if (!inputsChanged && vuLive) {
           ignoredReason = 'inputs_unchanged_stream_live';
         }
@@ -1442,6 +1454,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         inputsChanged,
         vuLive,
         vuIsStarting,
+        enumWasInFlight,
         ignoredReason,
         devices: summary,
         ctx: inspectAudioCtx(recAudioCtx || audio.audioCtx)
@@ -1457,11 +1470,26 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       // Real hot-plug support (e.g. USB-C audio interface plugged in or unplugged while Record Setup modal is open)
-      const activeTrackDevId = vuLive ? (vuStream.getAudioTracks()[0].getSettings?.()?.deviceId || '') : '';
       const enumRes = await refreshAudioInputDevices();
-      if (activeRecordModalTab === 'record' && (!enumRes || !enumRes.permissionDenied) && micPermissionState !== 'denied') {
+      if (
+        isRecordSetupModalOpen() &&
+        !isRecording &&
+        !isRecordingStarting &&
+        activeRecordModalTab === 'record' &&
+        (!enumRes || !enumRes.permissionDenied) &&
+        micPermissionState !== 'denied'
+      ) {
+        const vuLiveNow = Boolean(vuStream && vuStream.active && vuStream.getAudioTracks && vuStream.getAudioTracks().length > 0 && vuStream.getAudioTracks()[0].readyState === 'live');
+        const activeTrackDevIdNow = vuLiveNow ? (vuStream.getAudioTracks()[0].getSettings?.()?.deviceId || '') : '';
         const nextSelectedDevId = recordDeviceSelect ? recordDeviceSelect.value : '';
-        const shouldForceRestart = !vuLive || Boolean(nextSelectedDevId && activeTrackDevId && nextSelectedDevId !== activeTrackDevId);
+        const deviceSwitched = Boolean(nextSelectedDevId && activeTrackDevIdNow && nextSelectedDevId !== activeTrackDevIdNow);
+        if (vuIsStarting) {
+          if (deviceSwitched) {
+            pendingVuRestartRequest = { forceRestart: true };
+          }
+          return;
+        }
+        const shouldForceRestart = !vuLiveNow || deviceSwitched;
         startVUMonitor(shouldForceRestart);
       }
     });
@@ -1882,15 +1910,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     workletInitCtx = ctx;
     workletInitPromise = (async () => {
       const t0 = performance.now();
-      recDiag('REC_WORKLET_ADDMODULE_START', { url: 'js/recorder-worklet.js?v=90', ctx: inspectAudioCtx(ctx) }, {
+      recDiag('REC_WORKLET_ADDMODULE_START', { url: 'js/recorder-worklet.js?v=91', ctx: inspectAudioCtx(ctx) }, {
         stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_WORKLET_LOAD : undefined,
         phase: window.PROFILER_PHASE ? window.PROFILER_PHASE.START : 0,
         forcePersist: true
       });
       try {
-        await ctx.audioWorklet.addModule('js/recorder-worklet.js?v=90');
+        await ctx.audioWorklet.addModule('js/recorder-worklet.js?v=91');
         const dur = Number((performance.now() - t0).toFixed(2));
-        console.log('[Recorder] AudioWorklet registered from js/recorder-worklet.js?v=90');
+        console.log('[Recorder] AudioWorklet registered from js/recorder-worklet.js?v=91');
         recDiag('REC_WORKLET_ADDMODULE_OK', { source: 'external_file', durationMs: dur, ctxState: ctx.state }, {
           stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_WORKLET_LOAD : undefined,
           phase: window.PROFILER_PHASE ? window.PROFILER_PHASE.END : 1,
@@ -4492,6 +4520,17 @@ document.addEventListener('DOMContentLoaded', async () => {
       vuStreamMaxCapCh >= currentSel.neededChannels
     );
 
+    // CRITICAL: Check vuIsStarting BEFORE calling stopVUMonitor()!
+    // Otherwise a concurrent startVUMonitor(true) (e.g. from iOS Safari's synthetic devicechange during
+    // await stabilizeOutputAfterCaptureInit()) would set vuStream = null and return early, crashing the
+    // in-flight startVUMonitor() at ctx.createMediaStreamSource(vuStream)!
+    if (vuIsStarting) {
+      if (forceRestart || needsMoreChannels) {
+        pendingVuRestartRequest = { forceRestart: true };
+      }
+      return;
+    }
+
     if (forceRestart || needsMoreChannels) {
       stopVUMonitor(false);
     }
@@ -4509,8 +4548,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
 
-    if (vuIsStarting) return;
+    const myVuEpoch = ++vuStartEpoch;
     vuIsStarting = true;
+    pendingVuRestartRequest = null;
     invalidateDialogEngineReady();
     setVUMeterGrayedOut(true);
     const vuStartPerf = performance.now();
@@ -4571,34 +4611,20 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       const gumDur = Number((performance.now() - vuStartPerf).toFixed(2));
       const currentModal = document.getElementById('recordSetupModal');
-      if (!currentModal || currentModal.classList.contains('hidden') || currentModal.style.display === 'none') {
-        stream.getTracks().forEach(t => t.stop());
-        vuIsStarting = false;
-        recDiag('REC_VU_ABORTED_MODAL_CLOSED', { gumDur });
+      if (
+        myVuEpoch !== vuStartEpoch ||
+        !currentModal ||
+        currentModal.classList.contains('hidden') ||
+        currentModal.style.display === 'none'
+      ) {
+        try { stream.getTracks().forEach(t => t.stop()); } catch (_) {}
+        recDiag('REC_VU_ABORTED_MODAL_CLOSED', { gumDur, epochSuperseded: myVuEpoch !== vuStartEpoch });
         return;
       }
 
-      if (vuSource) {
-        try { vuSource.disconnect(); } catch (_) {}
-        vuSource = null;
-      }
-      if (vuSplitter) {
-        try { vuSplitter.disconnect(); } catch (_) {}
-        vuSplitter = null;
-      }
-      if (vuAnalysers.length > 0) {
-        vuAnalysers.forEach(a => { try { a.disconnect(); } catch (_) {} });
-        vuAnalysers = [];
-      }
-      vuAnalyser = null;
-      if (vuStream && vuStream !== stream) {
-        try { vuStream.getTracks().forEach(t => t.stop()); } catch (_) {}
-      }
-
-      vuStream = stream;
       const ctx = audio.getOrCreateAudioContext();
       if (!ctx) {
-        vuIsStarting = false;
+        try { stream.getTracks().forEach(t => t.stop()); } catch (_) {}
         recDiag('REC_VU_NO_AUDIO_CTX', {}, { level: 'error', forcePersist: true });
         return;
       }
@@ -4618,14 +4644,36 @@ document.addEventListener('DOMContentLoaded', async () => {
         recDiag('REC_VU_CTX_RESUME_DONE', { stateAfter: ctx.state, durationMs: Number((performance.now() - resStart).toFixed(2)) });
       }
 
-      if (!currentModal || currentModal.classList.contains('hidden') || currentModal.style.display === 'none') {
-        stream.getTracks().forEach(t => t.stop());
-        vuStream = null;
-        vuIsStarting = false;
+      if (
+        myVuEpoch !== vuStartEpoch ||
+        !currentModal ||
+        currentModal.classList.contains('hidden') ||
+        currentModal.style.display === 'none'
+      ) {
+        try { stream.getTracks().forEach(t => t.stop()); } catch (_) {}
         return;
       }
 
-      vuSource = ctx.createMediaStreamSource(vuStream);
+      // Tear down any previous VU graph & commit vuStream synchronously right before createMediaStreamSource(stream)
+      if (vuSource) {
+        try { vuSource.disconnect(); } catch (_) {}
+        vuSource = null;
+      }
+      if (vuSplitter) {
+        try { vuSplitter.disconnect(); } catch (_) {}
+        vuSplitter = null;
+      }
+      if (vuAnalysers.length > 0) {
+        vuAnalysers.forEach(a => { try { a.disconnect(); } catch (_) {} });
+        vuAnalysers = [];
+      }
+      vuAnalyser = null;
+      if (vuStream && vuStream !== stream) {
+        try { vuStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+      }
+
+      vuStream = stream;
+      vuSource = ctx.createMediaStreamSource(stream);
       try {
         vuSource.channelInterpretation = 'discrete';
       } catch (_) {}
@@ -4662,11 +4710,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         preserveValue: true
       });
 
-      // If the restored saved preference requires >1 channel on iOS (where initial probe was 1ch), upgrade stream once seamlessly
+      // If the restored saved preference requires >1 channel on iOS (where initial probe was 1ch), upgrade stream once seamlessly via finally queue
       const postPopulateSel = parseChannelSelection(recordChannelSelect ? recordChannelSelect.value : 'mono:0');
       if (isIOSorIPad() && postPopulateSel.neededChannels > detectedStreamCh && maxCapCh >= postPopulateSel.neededChannels && !forceRestart) {
-        vuIsStarting = false;
-        startVUMonitor(true);
+        pendingVuRestartRequest = { forceRestart: true };
         return;
       }
 
@@ -4737,6 +4784,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     } finally {
       vuIsStarting = false;
       syncStartRecordingButtonState();
+      if (
+        pendingVuRestartRequest &&
+        isRecordSetupModalOpen() &&
+        !isRecording &&
+        !isRecordingStarting &&
+        activeRecordModalTab === 'record'
+      ) {
+        const req = pendingVuRestartRequest;
+        pendingVuRestartRequest = null;
+        startVUMonitor(Boolean(req.forceRestart));
+      }
     }
   }
 
@@ -4990,6 +5048,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function stopVUMonitor(preserveStream = false) {
+    vuStartEpoch++;
+    pendingVuRestartRequest = null;
     if (!preserveStream) {
       invalidateDialogEngineReady();
     }
