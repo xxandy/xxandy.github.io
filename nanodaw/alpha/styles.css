@@ -2602,11 +2602,16 @@ dialog::backdrop {
   display: inline-flex;
 }
 
+.start-rec-btn-wrap:has(.btn-start-record:disabled) {
+  cursor: not-allowed;
+}
+
 .btn-start-record {
   background: #ef4444;
   color: #fff;
   font-weight: 600;
   box-shadow: 0 0 12px rgba(239, 68, 68, 0.4);
+  transition: background 0.16s ease, color 0.16s ease, opacity 0.16s ease, filter 0.16s ease, box-shadow 0.16s ease;
 }
 
 .btn-start-record:hover:not(:disabled) {
@@ -2614,12 +2619,22 @@ dialog::backdrop {
   box-shadow: 0 0 15px rgba(239, 68, 68, 0.55);
 }
 
-.btn:disabled,
-.btn-start-record:disabled {
+.btn:disabled {
   opacity: 0.38;
   box-shadow: none !important;
   filter: grayscale(0.35);
   cursor: not-allowed;
+}
+
+.btn-start-record:disabled {
+  background: rgba(100, 116, 139, 0.32);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: rgba(226, 232, 240, 0.55);
+  opacity: 0.78;
+  filter: grayscale(1);
+  box-shadow: none !important;
+  cursor: not-allowed;
+  pointer-events: none;
 }
 
 /* Disappearing Guide Track Guidance Popup */

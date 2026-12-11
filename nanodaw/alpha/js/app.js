@@ -170,6 +170,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     btnPlay.addEventListener('click', () => {
       if (isRecording) {
         stopRecording();
+      } else if (isRecordingStarting || transportRecModeActive) {
+        cancelRecording('stopped_during_start');
       } else {
         audio.togglePlay();
       }
@@ -742,12 +744,27 @@ document.addEventListener('DOMContentLoaded', async () => {
   const recordAutoGain = document.getElementById('recordAutoGain');
   const recordAutoGainBadge = document.getElementById('recordAutoGainBadge');
 
-  // Microphone permission state & two-tap VU permission-denied UX state
+  // Microphone permission state, full-duplex dialog readiness & two-tap VU permission-denied UX state
   let micPermissionState = 'unknown'; // 'unknown' | 'granted' | 'denied' | 'error'
   let vuPermArmed = false;
   let vuPermHardBlockedShown = false;
   let vuPermDisarmTimerId = null;
   let vuPermRetryInFlight = false;
+  let isRecordingStarting = false;
+  let recordingFlowEpoch = 0;
+  let workletSettledCtx = null;
+  let dialogFullDuplexClockVerified = false;
+  let duplexVerifyTimerId = null;
+  let reusableEnumeratedStream = null;
+
+  function disposeReusableEnumeratedStream() {
+    if (reusableEnumeratedStream) {
+      try {
+        reusableEnumeratedStream.getTracks().forEach(t => t.stop());
+      } catch (_) {}
+      reusableEnumeratedStream = null;
+    }
+  }
 
   function isMicPermissionDeniedError(err) {
     if (!err) return false;
@@ -763,6 +780,104 @@ document.addEventListener('DOMContentLoaded', async () => {
       !recordSetupModal.classList.contains('hidden') &&
       recordSetupModal.style.display !== 'none'
     );
+  }
+
+  function isVuCaptureLive() {
+    if (!vuStream || !vuStream.active || !vuSource || !vuAnalyser) return false;
+    const tracks = typeof vuStream.getAudioTracks === 'function' ? vuStream.getAudioTracks() : [];
+    return tracks.length > 0 && tracks[0].readyState === 'live';
+  }
+
+  function isDialogPlaybackSilenceLive() {
+    return Boolean(
+      audio &&
+      audio.audioCtx &&
+      audio.audioCtx.state === 'running' &&
+      audio.isDialogSilencePlaying &&
+      audio.dialogSilenceSource
+    );
+  }
+
+  function isRecordDialogEngineReady() {
+    if (micPermissionState !== 'granted') return false;
+    if (activeEnumeratePromise || vuIsStarting || vuPermRetryInFlight) return false;
+    if (!isVuCaptureLive()) return false;
+    if (!isDialogPlaybackSilenceLive()) return false;
+    if (workletInitPromise && workletSettledCtx !== audio.audioCtx) return false;
+    return Boolean(dialogFullDuplexClockVerified);
+  }
+
+  function invalidateDialogEngineReady() {
+    if (duplexVerifyTimerId) {
+      clearTimeout(duplexVerifyTimerId);
+      duplexVerifyTimerId = null;
+    }
+    dialogFullDuplexClockVerified = false;
+    if (typeof syncStartRecordingButtonState === 'function') {
+      syncStartRecordingButtonState();
+    }
+  }
+
+  function scheduleFullDuplexReadinessCheck() {
+    if (duplexVerifyTimerId) {
+      clearTimeout(duplexVerifyTimerId);
+      duplexVerifyTimerId = null;
+    }
+    let baselineCtxTime = null;
+    const tick = () => {
+      duplexVerifyTimerId = null;
+      if (!isRecordSetupModalOpen() || isRecording || isRecordingStarting) return;
+      if (micPermissionState === 'denied' || micPermissionState === 'error') {
+        dialogFullDuplexClockVerified = false;
+        syncStartRecordingButtonState();
+        return;
+      }
+
+      if (audio.isDialogSilencePlaying && audio.audioCtx && (audio.audioCtx.state === 'suspended' || audio.audioCtx.state === 'interrupted')) {
+        audio.audioCtx.resume().catch(() => {});
+      }
+
+      const workletReady = !workletInitPromise || workletSettledCtx === audio.audioCtx;
+      const prereqsLive = (
+        micPermissionState === 'granted' &&
+        !activeEnumeratePromise &&
+        !vuIsStarting &&
+        !vuPermRetryInFlight &&
+        workletReady &&
+        isVuCaptureLive() &&
+        isDialogPlaybackSilenceLive()
+      );
+
+      if (!prereqsLive) {
+        baselineCtxTime = null;
+        dialogFullDuplexClockVerified = false;
+        syncStartRecordingButtonState();
+        duplexVerifyTimerId = setTimeout(tick, 25);
+        return;
+      }
+
+      const curTime = Number(audio.audioCtx.currentTime || 0);
+      if (baselineCtxTime === null) {
+        baselineCtxTime = curTime;
+        duplexVerifyTimerId = setTimeout(tick, 25);
+        return;
+      }
+
+      const advancedSec = curTime - baselineCtxTime;
+      if (advancedSec >= 0.025) {
+        dialogFullDuplexClockVerified = true;
+        recDiag('REC_DIALOG_FULL_DUPLEX_READY', {
+          ctxTimeAdvanceSec: Number(advancedSec.toFixed(4)),
+          sampleRate: audio.audioCtx.sampleRate
+        });
+        syncStartRecordingButtonState();
+        return;
+      }
+
+      duplexVerifyTimerId = setTimeout(tick, 20);
+    };
+
+    duplexVerifyTimerId = setTimeout(tick, 15);
   }
 
   function syncRecordDialogMonitorCompensation() {
@@ -1754,6 +1869,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   async function ensureRecorderWorklet(ctx) {
     if (!ctx || !ctx.audioWorklet || typeof ctx.audioWorklet.addModule !== 'function') {
+      workletSettledCtx = ctx || null;
       recDiag('REC_WORKLET_UNSUPPORTED', { ctx: inspectAudioCtx(ctx) }, {
         level: 'warn',
         stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_WORKLET_LOAD : undefined,
@@ -1766,15 +1882,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     workletInitCtx = ctx;
     workletInitPromise = (async () => {
       const t0 = performance.now();
-      recDiag('REC_WORKLET_ADDMODULE_START', { url: 'js/recorder-worklet.js?v=87', ctx: inspectAudioCtx(ctx) }, {
+      recDiag('REC_WORKLET_ADDMODULE_START', { url: 'js/recorder-worklet.js?v=90', ctx: inspectAudioCtx(ctx) }, {
         stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_WORKLET_LOAD : undefined,
         phase: window.PROFILER_PHASE ? window.PROFILER_PHASE.START : 0,
         forcePersist: true
       });
       try {
-        await ctx.audioWorklet.addModule('js/recorder-worklet.js?v=87');
+        await ctx.audioWorklet.addModule('js/recorder-worklet.js?v=90');
         const dur = Number((performance.now() - t0).toFixed(2));
-        console.log('[Recorder] AudioWorklet registered from js/recorder-worklet.js?v=87');
+        console.log('[Recorder] AudioWorklet registered from js/recorder-worklet.js?v=90');
         recDiag('REC_WORKLET_ADDMODULE_OK', { source: 'external_file', durationMs: dur, ctxState: ctx.state }, {
           stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_WORKLET_LOAD : undefined,
           phase: window.PROFILER_PHASE ? window.PROFILER_PHASE.END : 1,
@@ -2152,6 +2268,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             forcePersist: true
           });
           return false;
+        }
+      } finally {
+        workletSettledCtx = ctx;
+        if (typeof syncStartRecordingButtonState === 'function') {
+          syncStartRecordingButtonState();
         }
       }
     })();
@@ -2653,8 +2774,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return !syncGuideTrackSelect || syncGuideTrackSelect.options.length <= 1;
   }
 
-  function canStartRecordingFromModal() {
-    if (micPermissionState === 'denied') return false;
+  function isGuideTrackRequirementMet() {
     const isNanodawSync = record2PassSync ? record2PassSync.checked : true;
     const isTrackOption = guideModeTrack ? guideModeTrack.checked : false;
     if (!(isNanodawSync && isTrackOption)) return true;
@@ -2664,14 +2784,26 @@ document.addEventListener('DOMContentLoaded', async () => {
     return Number.isInteger(gIdx) && gIdx >= 0 && Boolean(audio.tracks && audio.tracks[gIdx]);
   }
 
+  function canStartRecordingFromModal() {
+    if (isRecording || isRecordingStarting) return false;
+    if (!isRecordDialogEngineReady()) return false;
+    return isGuideTrackRequirementMet();
+  }
+
   function syncStartRecordingButtonState() {
-    if (!btnStartRecordingAction || isRecording) return;
-    const canStart = canStartRecordingFromModal();
+    if (!btnStartRecordingAction || isRecording || isRecordingStarting) return;
+    const engineReady = isRecordDialogEngineReady();
+    const guideOk = isGuideTrackRequirementMet();
+    const canStart = engineReady && guideOk;
     btnStartRecordingAction.disabled = !canStart;
+    btnStartRecordingAction.setAttribute('aria-busy', engineReady ? 'false' : 'true');
+    btnStartRecordingAction.textContent = engineReady ? 'Start Recording' : '⏳ Start Recording';
     if (canStart) {
       btnStartRecordingAction.title = '';
     } else if (micPermissionState === 'denied') {
       btnStartRecordingAction.title = 'Microphone permission is denied — allow microphone access first';
+    } else if (!engineReady) {
+      btnStartRecordingAction.title = 'Initializing playback and recording engine...';
     } else {
       btnStartRecordingAction.title = 'Select or generate a Guide Track first, or choose Metronome Synth Beats';
     }
@@ -3021,7 +3153,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   if (startRecBtnWrap) {
     startRecBtnWrap.addEventListener('pointerdown', () => {
-      if (btnStartRecordingAction && btnStartRecordingAction.disabled && !canStartRecordingFromModal() && hasOnlyNoneGuideOption()) {
+      if (
+        btnStartRecordingAction &&
+        btnStartRecordingAction.disabled &&
+        isRecordDialogEngineReady() &&
+        !isGuideTrackRequirementMet() &&
+        hasOnlyNoneGuideOption()
+      ) {
         showGuideTrackEmptyHintPopup();
       }
     });
@@ -3045,6 +3183,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     recDiag('REC_MODAL_CLOSED', { via });
     hideGuideTrackEmptyHintPopup(true);
     disarmVuPermBanner();
+    invalidateDialogEngineReady();
+    disposeReusableEnumeratedStream();
     if (typeof audio.stopDialogSilenceLoop === 'function') {
       audio.stopDialogSilenceLoop();
     }
@@ -3154,6 +3294,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     activeEnumeratePromise = (async () => {
     const enumStart = performance.now();
     let probePermissionDenied = false;
+    let heldProbeStream = null;
     try {
       // Ensure iOS audioSession is in play-and-record mode BEFORE enumerating/probing
       audio.isRecordingMode = true;
@@ -3233,16 +3374,25 @@ document.addEventListener('DOMContentLoaded', async () => {
           const tempStream = await navigator.mediaDevices.getUserMedia(probeConstraints);
           const probeSpec = inspectMediaStream(tempStream);
           const probedLabel = tempStream.getAudioTracks?.()?.[0]?.label || '';
-          tempStream.getTracks().forEach(t => t.stop());
+          const probeFlags = classifyInputDeviceLabel(probedLabel);
+          const needsBtRecovery = Boolean(isIOSorIPad() && !probeFlags.isInternal && !probeFlags.isUsb);
+          if (needsBtRecovery) {
+            tempStream.getTracks().forEach(t => t.stop());
+          } else {
+            // Keep probe stream alive to hand directly into startVUMonitor() without a 2nd getUserMedia() spin-up!
+            heldProbeStream = tempStream;
+          }
           const probeDur = Number((performance.now() - probeStart).toFixed(2));
           micPermissionState = 'granted';
           setVUMeterPermissionDeniedUI(false);
-          recDiag('REC_PERMISSION_PROBE_OK', { durationMs: probeDur, stream: probeSpec }, {
+          recDiag('REC_PERMISSION_PROBE_OK', { durationMs: probeDur, keptAliveForVu: !needsBtRecovery, stream: probeSpec }, {
             stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_PERMISSION_PROBE : undefined,
             phase: window.PROFILER_PHASE ? window.PROFILER_PHASE.END : 1,
             duration: probeDur
           });
-          await recoverFromBluetoothHfpProbe(probedLabel);
+          if (needsBtRecovery) {
+            await recoverFromBluetoothHfpProbe(probedLabel);
+          }
           devices = await navigator.mediaDevices.enumerateDevices();
           audioInputs = devices.filter(d => d.kind === 'audioinput');
         } catch (e1) {
@@ -3265,16 +3415,24 @@ document.addEventListener('DOMContentLoaded', async () => {
               const fallbackStream = await navigator.mediaDevices.getUserMedia({ audio: true });
               const fbSpec = inspectMediaStream(fallbackStream);
               const fbLabel = fallbackStream.getAudioTracks?.()?.[0]?.label || '';
-              fallbackStream.getTracks().forEach(t => t.stop());
+              const fbFlags = classifyInputDeviceLabel(fbLabel);
+              const fbNeedsBtRecovery = Boolean(isIOSorIPad() && !fbFlags.isInternal && !fbFlags.isUsb);
+              if (fbNeedsBtRecovery) {
+                fallbackStream.getTracks().forEach(t => t.stop());
+              } else {
+                heldProbeStream = fallbackStream;
+              }
               const probeDur = Number((performance.now() - probeStart).toFixed(2));
               micPermissionState = 'granted';
               setVUMeterPermissionDeniedUI(false);
-              recDiag('REC_PERMISSION_PROBE_FALLBACK_OK', { durationMs: probeDur, stream: fbSpec }, {
+              recDiag('REC_PERMISSION_PROBE_FALLBACK_OK', { durationMs: probeDur, keptAliveForVu: !fbNeedsBtRecovery, stream: fbSpec }, {
                 stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_PERMISSION_PROBE : undefined,
                 phase: window.PROFILER_PHASE ? window.PROFILER_PHASE.END : 1,
                 duration: probeDur
               });
-              await recoverFromBluetoothHfpProbe(fbLabel);
+              if (fbNeedsBtRecovery) {
+                await recoverFromBluetoothHfpProbe(fbLabel);
+              }
               devices = await navigator.mediaDevices.enumerateDevices();
               audioInputs = devices.filter(d => d.kind === 'audioinput');
             } catch (e2) {
@@ -3409,9 +3567,34 @@ document.addEventListener('DOMContentLoaded', async () => {
           });
         }
       }
+      // Hand off heldProbeStream to startVUMonitor() if modal is still open and device matches (saves a full 2nd getUserMedia cycle)
+      if (heldProbeStream) {
+        const selectedIdNow = recordDeviceSelect ? recordDeviceSelect.value : '';
+        const heldTrack = heldProbeStream.getAudioTracks?.()?.[0];
+        const heldDevId = heldTrack?.getSettings?.()?.deviceId || '';
+        const canAdopt = (
+          isRecordSetupModalOpen() &&
+          heldProbeStream.active &&
+          heldTrack &&
+          heldTrack.readyState === 'live' &&
+          (!selectedIdNow || !heldDevId || heldDevId === selectedIdNow || audioInputs.length <= 1)
+        );
+        if (canAdopt) {
+          disposeReusableEnumeratedStream();
+          reusableEnumeratedStream = heldProbeStream;
+          heldProbeStream = null;
+        } else {
+          try { heldProbeStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+          heldProbeStream = null;
+        }
+      }
       syncRecordDialogMonitorCompensation();
       return { permissionDenied: probePermissionDenied };
     } catch (err) {
+      if (heldProbeStream) {
+        try { heldProbeStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+        heldProbeStream = null;
+      }
       console.warn('Failed to enumerate audio devices:', err);
       recDiag('REC_ENUMERATE_ERROR', {
         error: err && err.message ? err.message : String(err)
@@ -3419,6 +3602,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       return { permissionDenied: probePermissionDenied };
     } finally {
       activeEnumeratePromise = null;
+      syncStartRecordingButtonState();
     }
     })();
     return await activeEnumeratePromise;
@@ -4190,10 +4374,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       const stream = await gumPromise;
       const durMs = Number((performance.now() - t0).toFixed(2));
-      stream.getTracks().forEach(t => t.stop());
+      const probedLabel = stream.getAudioTracks?.()?.[0]?.label || '';
+      const probeFlags = classifyInputDeviceLabel(probedLabel);
+      const needsBtBounce = Boolean(isIOSorIPad() && !probeFlags.isInternal && !probeFlags.isUsb);
+      if (needsBtBounce) {
+        stream.getTracks().forEach(t => t.stop());
+      } else {
+        disposeReusableEnumeratedStream();
+        reusableEnumeratedStream = stream;
+      }
       micPermissionState = 'granted';
       setVUMeterPermissionDeniedUI(false);
-      recDiag('REC_PERM_RETRY_GRANTED', { durationMs: durMs }, { forcePersist: true });
+      recDiag('REC_PERM_RETRY_GRANTED', { durationMs: durMs, reusedStream: !needsBtBounce }, { forcePersist: true });
       await refreshAudioInputDevices();
       if (isRecordSetupModalOpen() && activeRecordModalTab === 'record') {
         await startVUMonitor(true);
@@ -4243,6 +4435,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     } finally {
       vuPermRetryInFlight = false;
+      syncStartRecordingButtonState();
     }
   }
 
@@ -4308,6 +4501,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       setVUMeterGrayedOut(false);
       updatePeakSensitivityUI();
       updateChannelStatusBadge();
+      syncRecordDialogSilencePlayback();
+      scheduleFullDuplexReadinessCheck();
       if (!vuAnimId) {
         vuAnimId = requestAnimationFrame(renderVU);
       }
@@ -4316,6 +4511,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     if (vuIsStarting) return;
     vuIsStarting = true;
+    invalidateDialogEngineReady();
     setVUMeterGrayedOut(true);
     const vuStartPerf = performance.now();
 
@@ -4329,28 +4525,50 @@ document.addEventListener('DOMContentLoaded', async () => {
       const vuCtx = audio.getOrCreateAudioContext();
       const targetSampleRate = vuCtx ? vuCtx.sampleRate : undefined;
 
-      recDiag('REC_VU_GUM_START', {
-        forceRestart,
-        selectedOptionText,
-        rawDeviceLabel,
-        channelSelection: currentSel,
-        selectedDeviceIdPrefix: selectedDeviceId ? String(selectedDeviceId).slice(0, 12) : '',
-        ctx: inspectAudioCtx(vuCtx)
-      }, {
-        stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_VU_START : undefined,
-        phase: window.PROFILER_PHASE ? window.PROFILER_PHASE.START : 0,
-        forcePersist: true
-      });
+      // Adopt pre-opened enumeration probe stream directly if it is live and matches device + channel count (zero 2nd getUserMedia stall!)
+      let stream = null;
+      if (reusableEnumeratedStream) {
+        const candidate = reusableEnumeratedStream;
+        reusableEnumeratedStream = null;
+        const candTrack = candidate.getAudioTracks?.()?.[0];
+        const candDevId = candTrack?.getSettings?.()?.deviceId || '';
+        const candCh = getStreamActualChannels(candidate);
+        const matchesDevice = !selectedDeviceId || !candDevId || candDevId === selectedDeviceId;
+        if (candidate.active && candTrack && candTrack.readyState === 'live' && matchesDevice && candCh >= currentSel.neededChannels) {
+          stream = candidate;
+          recDiag('REC_VU_ADOPTED_PROBE_STREAM', {
+            deviceLabel: candTrack.label || rawDeviceLabel,
+            channels: candCh
+          });
+        } else {
+          try { candidate.getTracks().forEach(t => t.stop()); } catch (_) {}
+        }
+      }
 
-      const stream = await acquireMultiChannelMicStream({
-        deviceId: selectedDeviceId,
-        deviceLabel: rawDeviceLabel || selectedOptionText,
-        useAutoGain,
-        channelSel: currentSel,
-        targetSampleRate,
-        exactDevice: Boolean(selectedDeviceId),
-        diagPrefix: 'REC_VU_GUM'
-      });
+      if (!stream) {
+        recDiag('REC_VU_GUM_START', {
+          forceRestart,
+          selectedOptionText,
+          rawDeviceLabel,
+          channelSelection: currentSel,
+          selectedDeviceIdPrefix: selectedDeviceId ? String(selectedDeviceId).slice(0, 12) : '',
+          ctx: inspectAudioCtx(vuCtx)
+        }, {
+          stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_VU_START : undefined,
+          phase: window.PROFILER_PHASE ? window.PROFILER_PHASE.START : 0,
+          forcePersist: true
+        });
+
+        stream = await acquireMultiChannelMicStream({
+          deviceId: selectedDeviceId,
+          deviceLabel: rawDeviceLabel || selectedOptionText,
+          useAutoGain,
+          channelSel: currentSel,
+          targetSampleRate,
+          exactDevice: Boolean(selectedDeviceId),
+          diagPrefix: 'REC_VU_GUM'
+        });
+      }
       const gumDur = Number((performance.now() - vuStartPerf).toFixed(2));
       const currentModal = document.getElementById('recordSetupModal');
       if (!currentModal || currentModal.classList.contains('hidden') || currentModal.style.display === 'none') {
@@ -4478,15 +4696,16 @@ document.addEventListener('DOMContentLoaded', async () => {
         forcePersist: true
       });
 
-      // Audio stack connected: clear any denied state, ungray VU meter & sync sensitivity UI
+      // Audio stack connected: clear any denied state, ungray VU meter, start full-duplex play(silence) & verify readiness
       micPermissionState = 'granted';
       setVUMeterPermissionDeniedUI(false);
       setVUMeterGrayedOut(false);
       updatePeakSensitivityUI();
-      syncRecordDialogMonitorCompensation();
+      syncRecordDialogSilencePlayback();
       if (isRecordSetupModalOpen() && !isRecording && audio.isDialogSilencePlaying && ctx.state !== 'running') {
         ctx.resume().catch(() => {});
       }
+      scheduleFullDuplexReadinessCheck();
 
       if (vuAnimId) {
         cancelAnimationFrame(vuAnimId);
@@ -4507,6 +4726,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_ERROR : undefined,
         forcePersist: true
       });
+      invalidateDialogEngineReady();
       if (isPermDenied) {
         setVUMeterPermissionDeniedUI(true);
       } else {
@@ -4516,6 +4736,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     } finally {
       vuIsStarting = false;
+      syncStartRecordingButtonState();
     }
   }
 
@@ -4759,12 +4980,19 @@ document.addEventListener('DOMContentLoaded', async () => {
           dbEl.textContent = `${Math.round(displayDb)}`;
         }
       }
+      if (dialogFullDuplexClockVerified && (!isVuCaptureLive() || !isDialogPlaybackSilenceLive())) {
+        invalidateDialogEngineReady();
+        scheduleFullDuplexReadinessCheck();
+      }
     }
 
     vuAnimId = requestAnimationFrame(renderVU);
   }
 
   function stopVUMonitor(preserveStream = false) {
+    if (!preserveStream) {
+      invalidateDialogEngineReady();
+    }
     const hadStream = Boolean(vuStream);
     if (vuAnimId) {
       cancelAnimationFrame(vuAnimId);
@@ -5432,9 +5660,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     hideGuideTrackEmptyHintPopup(true);
     if (btnRecord) btnRecord.classList.remove('recording');
     isRecording = false;
+    isRecordingStarting = false;
+    recordingFlowEpoch++;
     recordingState = 'idle';
     if (btnStartRecordingAction) {
-      btnStartRecordingAction.textContent = 'Start Recording';
       syncStartRecordingButtonState();
     }
     setTransportRecordingUI(false);
@@ -5451,6 +5680,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function cancelRecording(reason = 'user_cancelled') {
+    recordingFlowEpoch++;
+    isRecordingStarting = false;
     recDiag('REC_CANCELLED', {
       reason,
       recordingState,
@@ -5464,10 +5695,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     audio.isRecordingMode = false;
     audio.setPlaybackAudioSession();
     audio.stop();
-    if (btnStartRecordingAction) {
-      btnStartRecordingAction.textContent = 'Start Recording';
-      btnStartRecordingAction.disabled = false;
-    }
     cleanupRecordingNodes();
     showToast('Recording cancelled', 'info');
   }
@@ -6175,6 +6402,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     }
 
+    const myFlowEpoch = ++recordingFlowEpoch;
+    isRecordingStarting = true;
+    const isFlowCancelled = () => (myFlowEpoch !== recordingFlowEpoch);
+
     try {
       // 1. Enter recording mode and switch iOS AudioSession to play-and-record
       audio.isRecordingMode = true;
@@ -6203,6 +6434,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           forcePersist: true
         });
         await recAudioCtx.resume();
+        if (isFlowCancelled()) return;
         const resumeDur = Number((performance.now() - resumeStart).toFixed(2));
         recDiag('REC_FLOW_CTX_RESUME_DONE', {
           durationMs: resumeDur,
@@ -6253,9 +6485,17 @@ document.addEventListener('DOMContentLoaded', async () => {
           exactDevice: Boolean(deviceId),
           diagPrefix: 'REC_FLOW_GUM'
         });
+        if (isFlowCancelled()) {
+          if (recStream) {
+            try { recStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+            recStream = null;
+          }
+          return;
+        }
         if (isIOSorIPad() && typeof audio.stabilizeOutputAfterCaptureInit === 'function') {
           const stabStart = performance.now();
           await audio.stabilizeOutputAfterCaptureInit();
+          if (isFlowCancelled()) return;
           recDiag('REC_FLOW_IOS_OUTPUT_STABILIZED', {
             durationMs: Number((performance.now() - stabStart).toFixed(2)),
             ctxState: recAudioCtx ? recAudioCtx.state : 'none'
@@ -6282,6 +6522,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
 
       isRecording = true;
+      isRecordingStarting = false;
       const activeDevFlags = classifyInputDeviceLabel(rawDeviceLabel || selectedOptionText);
       const enableIosRecMonitorBoost = Boolean(isIOSorIPad() && !activeDevFlags.isUsb);
       if (typeof audio.setRecordingMonitorCompensation === 'function') {
@@ -6300,6 +6541,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (typeof audio.primeEngineForRecording === 'function') {
         const primeStart = performance.now();
         await audio.primeEngineForRecording(150);
+        if (isFlowCancelled() || !isRecording) return;
         recDiag('REC_ENGINE_PRIMED_SILENCE', {
           durationMs: Number((performance.now() - primeStart).toFixed(2)),
           targetPrimeMs: 150
@@ -6480,6 +6722,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       forcePersist: true
     });
 
+    recordingFlowEpoch++;
+    isRecordingStarting = false;
     isRecording = false; // Immediately disable to prevent re-entrant calls
     setTransportRecordingUI(false);
     audio.isRecording = false;
@@ -6953,6 +7197,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (audio.isPlaying) {
           audio.pause();
         }
+        invalidateDialogEngineReady();
+        disposeReusableEnumeratedStream();
         if (micPermissionState === 'denied') {
           micPermissionState = 'unknown';
         }
@@ -6965,18 +7211,20 @@ document.addEventListener('DOMContentLoaded', async () => {
         initAutoGainDefault();
         switchRecordModalTab('record');
 
-        // Reset start recording button label and sync enabled/disabled state with Guide Track selection
+        // Lock Start Recording with hourglass immediately until play(silence), record capture, and permissions are all live
         hideGuideTrackEmptyHintPopup(true);
-        if (btnStartRecordingAction) {
-          btnStartRecordingAction.textContent = 'Start Recording';
-        }
         syncStartRecordingButtonState();
 
-        // Proactively pre-allocate standby buffers and pre-warm AudioWorklet ahead of time!
+        // Proactively pre-allocate standby buffers, unlock AudioContext on user gesture, and pre-warm AudioWorklet!
         pass2AudioStore.prepareAheadOfTime(4);
         pass2AudioStoreR.prepareAheadOfTime(2);
         const preCtx = audio.getOrCreateAudioContext();
-        if (preCtx) ensureRecorderWorklet(preCtx);
+        audio.ensureAudioContextUnlocked();
+        if (preCtx) {
+          ensureRecorderWorklet(preCtx).finally(() => {
+            syncStartRecordingButtonState();
+          });
+        }
 
         // Pre-warm chunk decoding for all tracks at current playhead so multi-track playback starts instantly
         if (audio.prioritizeSeek) {
@@ -6987,11 +7235,15 @@ document.addEventListener('DOMContentLoaded', async () => {
           recordSetupModal.classList.remove('hidden');
           recordSetupModal.style.display = 'flex';
           setVUMeterGrayedOut(true);
-          syncRecordDialogSilencePlayback();
+          syncStartRecordingButtonState();
           refreshAudioInputDevices().then((res) => {
             syncRecordDialogMonitorCompensation();
             if ((!res || !res.permissionDenied) && micPermissionState !== 'denied') {
               startVUMonitor();
+            } else {
+              // Even if mic permission was denied, keep dialog silent playback warm for Metronome Track tab & retry
+              syncRecordDialogSilencePlayback();
+              syncStartRecordingButtonState();
             }
           });
         }
@@ -7011,17 +7263,20 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   if (btnStartRecordingAction) {
     btnStartRecordingAction.addEventListener('click', () => {
-      // Guard: Never allow starting when mic permission is denied or when Option 1 lacks a Guide Track
+      // Guard: Strictly block starting until play(silence), record capture, and mic permissions are all ready (plus Option 1 Guide Track)
       if (!canStartRecordingFromModal()) {
-        if (micPermissionState !== 'denied' && hasOnlyNoneGuideOption()) {
+        if (isRecordDialogEngineReady() && !isGuideTrackRequirementMet() && hasOnlyNoneGuideOption()) {
           showGuideTrackEmptyHintPopup();
         }
         syncStartRecordingButtonState();
         return;
       }
 
+      isRecordingStarting = true;
       hideGuideTrackEmptyHintPopup(true);
       disarmVuPermBanner();
+      invalidateDialogEngineReady();
+      disposeReusableEnumeratedStream();
       if (typeof audio.stopDialogSilenceLoop === 'function') {
         audio.stopDialogSilenceLoop();
       }
