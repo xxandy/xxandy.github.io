@@ -145,13 +145,12 @@ class AudioEngine {
     this.activeSources = new Set();
     this.playbackEpoch = 0;
 
-    // Record-dialog background light wind loop & recording engine priming state
-    this.dialogWindBuffer = null;
-    this.dialogWindBufferSampleRate = 0;
-    this.dialogWindSource = null;
-    this.dialogWindGain = null;
-    this.isDialogWindPlaying = false;
-    this.dialogWindStopTimer = null;
+    // Record-dialog continuous silent playback loop & recording engine priming state
+    this.dialogSilenceBuffer = null;
+    this.dialogSilenceBufferSampleRate = 0;
+    this.dialogSilenceSource = null;
+    this.dialogSilenceGain = null;
+    this.isDialogSilencePlaying = false;
 
     // Subscribe to state updates
     this.state.subscribe((type, payload) => this.handleStateChange(type, payload));
@@ -384,7 +383,7 @@ class AudioEngine {
             });
           }
           if (
-            this.isDialogWindPlaying &&
+            this.isDialogSilencePlaying &&
             (this.isRecordingMode || this.isRecording) &&
             (ctxRef.state === 'suspended' || ctxRef.state === 'interrupted') &&
             (typeof document === 'undefined' || document.visibilityState === 'visible')
@@ -470,164 +469,60 @@ class AudioEngine {
   }
 
   /**
-   * Synthesize and cache a seamless 8-second stereo procedural light wind AudioBuffer.
-   * Periodic LFO sweeps + 1-second equal-power loop crossfade ensure zero loop-seam click
-   * and zero sharp transients (so open-speaker wind playback never trips sync peak detection).
+   * Create and cache a 2-second silent AudioBuffer (-140 dBFS alternating sub-LSB dither so
+   * CoreAudio / Bluetooth output hardware never power-gates the stream, while remaining 100%
+   * inaudible with zero acoustic bleed into beat/peak detection).
    */
-  getOrCreateDialogWindBuffer() {
+  getOrCreateDialogSilenceBuffer() {
     const ctx = this.getOrCreateAudioContext();
     if (!ctx) return null;
     const sr = ctx.sampleRate || 44100;
-    if (this.dialogWindBuffer && this.dialogWindBufferSampleRate === sr) {
-      return this.dialogWindBuffer;
+    if (this.dialogSilenceBuffer && this.dialogSilenceBufferSampleRate === sr) {
+      return this.dialogSilenceBuffer;
     }
 
-    const loopSec = 8.0;
-    const xfadeSec = 1.0;
-    const loopLen = Math.round(loopSec * sr);
-    const xfadeLen = Math.round(xfadeSec * sr);
-    const totalLen = loopLen + xfadeLen;
-    const twoPi = Math.PI * 2;
-
-    const synthChannel = (seedInit) => {
-      let seed = seedInit >>> 0;
-      const rand = () => {
-        seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
-        const u1 = (seed >>> 8) / 16777216;
-        seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
-        const u2 = (seed >>> 8) / 16777216;
-        return (u1 + u2) - 1.0; // Triangular zero-mean [-1, 1]
-      };
-
-      const raw = new Float32Array(totalLen);
-      let bp1 = 0, lp1 = 0;
-      let bp2 = 0, lp2 = 0;
-      let smoothOut = 0;
-      const q1Inv = 1 / 1.85;
-      const q2Inv = 1 / 1.45;
-      const postLpAlpha = Math.min(0.45, (twoPi * 1350) / sr);
-
-      for (let i = 0; i < totalLen; i++) {
-        // Periodic over loopSec so LFO modulation matches across the crossfade boundary
-        const phase = twoPi * ((i % loopLen) / loopLen);
-        const f1 = 235 + 90 * Math.sin(phase) + 42 * Math.sin(2 * phase + 0.7);
-        const f2 = 560 + 165 * Math.sin(phase + 1.35) + 65 * Math.sin(3 * phase + 0.3);
-        const env1 = 0.74 + 0.26 * Math.sin(phase - 0.55);
-        const env2 = 0.62 + 0.38 * Math.sin(2 * phase + 1.1);
-
-        const w1 = Math.min(0.45, (twoPi * f1) / sr);
-        const w2 = Math.min(0.55, (twoPi * f2) / sr);
-        const n = rand();
-
-        // Chamberlin state-variable bandpass filters
-        const hp1 = n - lp1 - q1Inv * bp1;
-        bp1 += w1 * hp1;
-        lp1 += w1 * bp1;
-
-        const hp2 = n - lp2 - q2Inv * bp2;
-        bp2 += w2 * hp2;
-        lp2 += w2 * bp2;
-
-        const sample = bp1 * env1 * 0.78 + bp2 * env2 * 0.26;
-        smoothOut += postLpAlpha * (sample - smoothOut);
-        raw[i] = smoothOut;
-      }
-
-      // Fold tail [loopLen .. loopLen+xfadeLen) onto head [0 .. xfadeLen) with equal-power crossfade
-      const out = new Float32Array(loopLen);
-      for (let i = 0; i < loopLen; i++) {
-        if (i < xfadeLen) {
-          const u = i / xfadeLen;
-          const fadeIn = Math.sin(u * Math.PI * 0.5);
-          const fadeOut = Math.cos(u * Math.PI * 0.5);
-          out[i] = raw[i] * fadeIn + raw[loopLen + i] * fadeOut;
-        } else {
-          out[i] = raw[i];
-        }
-      }
-      return out;
-    };
-
-    const baseCore = synthChannel(0x9e3779b9);
-    const sideL = synthChannel(0x85ebca6b);
-    const sideR = synthChannel(0xc2b2ae35);
-
-    const buf = ctx.createBuffer(2, loopLen, sr);
-    const chL = buf.getChannelData(0);
-    const chR = buf.getChannelData(1);
-
-    let sumSq = 0;
-    for (let i = 0; i < loopLen; i++) {
-      const l = baseCore[i] * 0.78 + sideL[i] * 0.22;
-      const r = baseCore[i] * 0.78 + sideR[i] * 0.22;
-      chL[i] = l;
-      chR[i] = r;
-      sumSq += 0.5 * (l * l + r * r);
+    const frames = Math.max(1, Math.round(sr * 2.0));
+    const buf = ctx.createBuffer(1, frames, sr);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < frames; i++) {
+      ch[i] = (i & 1) ? 1e-7 : -1e-7;
     }
 
-    const rms = Math.sqrt(sumSq / Math.max(1, loopLen)) || 1;
-    const targetBufferRms = 0.12;
-    const norm = targetBufferRms / rms;
-    for (let i = 0; i < loopLen; i++) {
-      chL[i] = Math.max(-0.95, Math.min(0.95, chL[i] * norm));
-      chR[i] = Math.max(-0.95, Math.min(0.95, chR[i] * norm));
-    }
-
-    this.dialogWindBuffer = buf;
-    this.dialogWindBufferSampleRate = sr;
+    this.dialogSilenceBuffer = buf;
+    this.dialogSilenceBufferSampleRate = sr;
     return buf;
   }
 
   /**
-   * Start playing the continuous light wind loop through NANOdaw's main masterGain bus.
-   * Keeps AudioContext + PlayAndRecord output pipeline active while the Record dialog is open
-   * and lets iOS users adjust the separate PlayAndRecord volume before hitting Record.
+   * Continuously play silence in a loop through NANOdaw's main masterGain bus while the
+   * Record dialog is open (on either Audio Record or Metronome Track tab).
+   * Keeps AudioContext + PlayAndRecord output pipeline active so iOS users can adjust
+   * record-time playback volume in the dialog and avoids cold-starting the engine on Record.
    */
-  startDialogWindLoop() {
+  startDialogSilenceLoop() {
     const ctx = this.getOrCreateAudioContext();
     if (!ctx || !this.masterGain) return false;
-
-    if (this.dialogWindStopTimer) {
-      clearTimeout(this.dialogWindStopTimer);
-      this.dialogWindStopTimer = null;
-    }
 
     this.ensureAudioContextUnlocked();
     if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
       ctx.resume().catch(() => {});
     }
 
-    if (this.isDialogWindPlaying && this.dialogWindSource && this.dialogWindGain) {
+    if (this.isDialogSilencePlaying && this.dialogSilenceSource && this.dialogSilenceGain) {
       return true;
     }
 
-    // Clean up any lingering fading-out wind nodes before starting fresh
-    if (this.dialogWindSource) {
-      try { this.dialogWindSource.stop(0); } catch (_) {}
-      try { this.dialogWindSource.disconnect(); } catch (_) {}
-      this.dialogWindSource = null;
-    }
-    if (this.dialogWindGain) {
-      try { this.dialogWindGain.disconnect(); } catch (_) {}
-      this.dialogWindGain = null;
-    }
+    this.stopDialogSilenceLoop();
 
-    const windBuf = this.getOrCreateDialogWindBuffer();
-    if (!windBuf) return false;
+    const silenceBuf = this.getOrCreateDialogSilenceBuffer();
+    if (!silenceBuf) return false;
 
     const gainNode = ctx.createGain();
-    const targetGain = 0.42; // Gentle light breeze (~-26 dBFS RMS into masterGain)
-    const now = ctx.currentTime || 0;
-    try {
-      gainNode.gain.setValueAtTime(0.0001, now);
-      gainNode.gain.linearRampToValueAtTime(targetGain, now + 0.08);
-    } catch (_) {
-      gainNode.gain.value = targetGain;
-    }
+    gainNode.gain.value = 1.0;
     gainNode.connect(this.masterGain);
 
     const src = ctx.createBufferSource();
-    src.buffer = windBuf;
+    src.buffer = silenceBuf;
     src.loop = true;
     src.connect(gainNode);
     try {
@@ -637,69 +532,33 @@ class AudioEngine {
       return false;
     }
 
-    this.dialogWindSource = src;
-    this.dialogWindGain = gainNode;
-    this.isDialogWindPlaying = true;
+    this.dialogSilenceSource = src;
+    this.dialogSilenceGain = gainNode;
+    this.isDialogSilencePlaying = true;
     return true;
   }
 
   /**
-   * Smoothly stop the Record-dialog wind loop without suspending AudioContext
-   * (so transitioning into real recording stays hot and seamless).
+   * Stop the Record-dialog silent loop cleanly without suspending AudioContext.
    */
-  stopDialogWindLoop(immediate = false) {
-    if (this.dialogWindStopTimer) {
-      clearTimeout(this.dialogWindStopTimer);
-      this.dialogWindStopTimer = null;
+  stopDialogSilenceLoop() {
+    this.isDialogSilencePlaying = false;
+    if (this.dialogSilenceSource) {
+      try { this.dialogSilenceSource.stop(0); } catch (_) {}
+      try { this.dialogSilenceSource.disconnect(); } catch (_) {}
+      this.dialogSilenceSource = null;
     }
-    this.isDialogWindPlaying = false;
-
-    const src = this.dialogWindSource;
-    const gainNode = this.dialogWindGain;
-    this.dialogWindSource = null;
-    this.dialogWindGain = null;
-
-    if (!src && !gainNode) return;
-
-    const cleanup = () => {
-      if (src) {
-        try { src.stop(0); } catch (_) {}
-        try { src.disconnect(); } catch (_) {}
-      }
-      if (gainNode) {
-        try { gainNode.disconnect(); } catch (_) {}
-      }
-    };
-
-    if (immediate || !this.audioCtx || this.audioCtx.state !== 'running' || !gainNode) {
-      cleanup();
-      return;
+    if (this.dialogSilenceGain) {
+      try { this.dialogSilenceGain.disconnect(); } catch (_) {}
+      this.dialogSilenceGain = null;
     }
-
-    const fadeSec = 0.028;
-    try {
-      const now = this.audioCtx.currentTime || 0;
-      const cur = typeof gainNode.gain.value === 'number' ? gainNode.gain.value : 0.42;
-      gainNode.gain.cancelScheduledValues(now);
-      gainNode.gain.setValueAtTime(cur, now);
-      gainNode.gain.linearRampToValueAtTime(0.0001, now + fadeSec);
-    } catch (_) {
-      cleanup();
-      return;
-    }
-
-    this.dialogWindStopTimer = setTimeout(() => {
-      this.dialogWindStopTimer = null;
-      cleanup();
-    }, Math.ceil(fadeSec * 1000) + 12);
   }
 
   /**
-   * Prime NANOdaw's main AudioEngine output pipeline for ~400ms via masterGain when
-   * starting a real recording with the dialog wind sound turned OFF.
-   * Uses -120 dBFS alternating dither so mobile/Bluetooth drivers never gate pure-zero silence.
+   * Give NANOdaw's main AudioEngine output pipeline ~150ms of active silent breathing room
+   * via masterGain during the state transition into real recording.
    */
-  async primeEngineForRecording(durationMs = 400) {
+  async primeEngineForRecording(durationMs = 150) {
     const ctx = this.getOrCreateAudioContext();
     if (!ctx || !this.masterGain) return;
 
@@ -710,13 +569,13 @@ class AudioEngine {
       } catch (_) {}
     }
 
-    const durSec = Math.max(0.05, durationMs / 1000);
+    const durSec = Math.max(0.02, durationMs / 1000);
     const sr = ctx.sampleRate || 44100;
     const frames = Math.max(1, Math.round(sr * durSec));
     const buf = ctx.createBuffer(1, frames, sr);
     const ch = buf.getChannelData(0);
     for (let i = 0; i < frames; i++) {
-      ch[i] = (i & 1) ? 1e-6 : -1e-6;
+      ch[i] = (i & 1) ? 1e-7 : -1e-7;
     }
 
     const primeGain = ctx.createGain();

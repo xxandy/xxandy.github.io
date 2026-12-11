@@ -733,7 +733,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   const metroDuration = document.getElementById('metroDuration');
   const btnGoMetronome = document.getElementById('btnGoMetronome');
   const btnCancelMetronome = document.getElementById('btnCancelMetronome');
-  const btnRecordDialogWind = document.getElementById('btnRecordDialogWind');
   const recordTabFooterActions = document.getElementById('recordTabFooterActions');
   const metroTabFooterActions = document.getElementById('metroTabFooterActions');
   const vuPermDeniedOverlay = document.getElementById('vuPermDeniedOverlay');
@@ -749,7 +748,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   let vuPermHardBlockedShown = false;
   let vuPermDisarmTimerId = null;
   let vuPermRetryInFlight = false;
-  let wasWindActiveAtRecordStart = false;
 
   function isMicPermissionDeniedError(err) {
     if (!err) return false;
@@ -767,12 +765,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     );
   }
 
-  function syncRecordDialogWindButtonUI() {
-    if (!btnRecordDialogWind) return;
-    const enabled = Boolean(state.recDialogWind);
-    btnRecordDialogWind.setAttribute('aria-pressed', enabled ? 'true' : 'false');
-  }
-
   function syncRecordDialogMonitorCompensation() {
     if (typeof audio.setRecordingMonitorCompensation !== 'function') return;
     if (!isRecordSetupModalOpen() && !isRecording) {
@@ -785,18 +777,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     audio.setRecordingMonitorCompensation(enableBoost);
   }
 
-  function syncRecordDialogWindPlayback() {
+  function syncRecordDialogSilencePlayback() {
     if (isRecordSetupModalOpen() && !isRecording) {
       syncRecordDialogMonitorCompensation();
-      if (state.recDialogWind) {
-        if (typeof audio.startDialogWindLoop === 'function') {
-          audio.startDialogWindLoop();
-        }
-      } else if (typeof audio.stopDialogWindLoop === 'function') {
-        audio.stopDialogWindLoop();
+      if (typeof audio.startDialogSilenceLoop === 'function') {
+        audio.startDialogSilenceLoop();
       }
-    } else if (typeof audio.stopDialogWindLoop === 'function') {
-      audio.stopDialogWindLoop();
+    } else if (typeof audio.stopDialogSilenceLoop === 'function') {
+      audio.stopDialogSilenceLoop();
     }
   }
 
@@ -3057,8 +3045,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     recDiag('REC_MODAL_CLOSED', { via });
     hideGuideTrackEmptyHintPopup(true);
     disarmVuPermBanner();
-    if (typeof audio.stopDialogWindLoop === 'function') {
-      audio.stopDialogWindLoop();
+    if (typeof audio.stopDialogSilenceLoop === 'function') {
+      audio.stopDialogSilenceLoop();
     }
     stopVUMonitor();
     if (recordSetupModal) {
@@ -3072,35 +3060,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     audio.setPlaybackAudioSession();
   }
 
-  if (btnRecordDialogWind) {
-    syncRecordDialogWindButtonUI();
-    btnRecordDialogWind.addEventListener('click', () => {
-      const next = !Boolean(state.recDialogWind);
-      if (typeof state.setRecDialogWind === 'function') {
-        state.setRecDialogWind(next);
-      } else {
-        state.recDialogWind = next;
-      }
-      syncRecordDialogWindButtonUI();
-      syncRecordDialogWindPlayback();
-      recDiag('REC_DIALOG_WIND_TOGGLED', { enabled: next });
-    });
-  }
-
-  state.subscribe((changeType) => {
-    if (changeType === 'project_loaded' || changeType === 'rec_dialog_wind_changed') {
-      syncRecordDialogWindButtonUI();
-      if (isRecordSetupModalOpen() && !isRecording) {
-        syncRecordDialogWindPlayback();
-      }
-    }
-  });
-
   // Tab Switcher and Metronome Generation Listeners
   if (tabBtnRecord) {
     tabBtnRecord.addEventListener('click', () => {
       switchRecordModalTab('record');
-      syncRecordDialogWindPlayback();
+      syncRecordDialogSilencePlayback();
       if (micPermissionState !== 'denied') {
         startVUMonitor();
       }
@@ -3109,7 +3073,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (tabBtnMetronome) {
     tabBtnMetronome.addEventListener('click', () => {
       switchRecordModalTab('metronome');
-      syncRecordDialogWindPlayback();
+      syncRecordDialogSilencePlayback();
     });
   }
 
@@ -3168,7 +3132,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       resetPreRecTapTest();
       switchRecordModalTab('record');
       syncStartRecordingButtonState();
-      syncRecordDialogWindPlayback();
+      syncRecordDialogSilencePlayback();
       if (micPermissionState !== 'denied') {
         startVUMonitor();
       }
@@ -3256,7 +3220,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           }
           await new Promise(r => setTimeout(r, 220));
           audio.setPlayAndRecordAudioSession();
-          if (audio.isDialogWindPlaying && audio.audioCtx && (audio.audioCtx.state === 'suspended' || audio.audioCtx.state === 'interrupted')) {
+          if (audio.isDialogSilencePlaying && audio.audioCtx && (audio.audioCtx.state === 'suspended' || audio.audioCtx.state === 'interrupted')) {
             audio.audioCtx.resume().catch(() => {});
           }
           recDiag('REC_PERMISSION_PROBE_BT_HFP_RECOVERED', { probedLabel }, { forcePersist: true });
@@ -4520,7 +4484,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       setVUMeterGrayedOut(false);
       updatePeakSensitivityUI();
       syncRecordDialogMonitorCompensation();
-      if (isRecordSetupModalOpen() && !isRecording && state.recDialogWind && audio.isDialogWindPlaying && ctx.state !== 'running') {
+      if (isRecordSetupModalOpen() && !isRecording && audio.isDialogSilencePlaying && ctx.state !== 'running') {
         ctx.resume().catch(() => {});
       }
 
@@ -6329,16 +6293,16 @@ document.addEventListener('DOMContentLoaded', async () => {
         deviceLabel: rawDeviceLabel || selectedOptionText
       });
 
-      // Ensure dialog wind loop is stopped; if wind sound was OFF during the dialog, prime the main AudioEngine for ~400ms!
-      if (typeof audio.stopDialogWindLoop === 'function') {
-        audio.stopDialogWindLoop();
+      // Stop the dialog silent loop and always give the main AudioEngine ~150ms of silent breathing room during the state transition
+      if (typeof audio.stopDialogSilenceLoop === 'function') {
+        audio.stopDialogSilenceLoop();
       }
-      if (!wasWindActiveAtRecordStart && typeof audio.primeEngineForRecording === 'function') {
+      if (typeof audio.primeEngineForRecording === 'function') {
         const primeStart = performance.now();
-        await audio.primeEngineForRecording(400);
+        await audio.primeEngineForRecording(150);
         recDiag('REC_ENGINE_PRIMED_SILENCE', {
           durationMs: Number((performance.now() - primeStart).toFixed(2)),
-          windPrefEnabled: Boolean(state.recDialogWind)
+          targetPrimeMs: 150
         }, { forcePersist: true });
       }
 
@@ -6981,7 +6945,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         recDiag('REC_MODAL_OPEN', {
           playhead: Number((audio.playheadPosition || 0).toFixed(3)),
           trackCount: audio.tracks ? audio.tracks.length : 0,
-          recDialogWind: Boolean(state.recDialogWind),
           ctx: inspectAudioCtx(audio.audioCtx)
         }, {
           stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_MODAL_OPEN : undefined,
@@ -7000,7 +6963,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         resetPreRecTapTest();
         updateRecordModalToggles();
         initAutoGainDefault();
-        syncRecordDialogWindButtonUI();
         switchRecordModalTab('record');
 
         // Reset start recording button label and sync enabled/disabled state with Guide Track selection
@@ -7025,7 +6987,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           recordSetupModal.classList.remove('hidden');
           recordSetupModal.style.display = 'flex';
           setVUMeterGrayedOut(true);
-          syncRecordDialogWindPlayback();
+          syncRecordDialogSilencePlayback();
           refreshAudioInputDevices().then((res) => {
             syncRecordDialogMonitorCompensation();
             if ((!res || !res.permissionDenied) && micPermissionState !== 'denied') {
@@ -7060,11 +7022,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       hideGuideTrackEmptyHintPopup(true);
       disarmVuPermBanner();
-
-      // Snapshot whether wind loop was keeping the AudioEngine actively running, then fade wind out cleanly
-      wasWindActiveAtRecordStart = Boolean(state.recDialogWind && audio.isDialogWindPlaying);
-      if (typeof audio.stopDialogWindLoop === 'function') {
-        audio.stopDialogWindLoop();
+      if (typeof audio.stopDialogSilenceLoop === 'function') {
+        audio.stopDialogSilenceLoop();
       }
 
       // 1. Immediate visual feedback on the button
@@ -7412,7 +7371,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (!state.project) return;
       const exportData = {
         ...state.project,
-        recDialogWind: Boolean(state.recDialogWind),
         markers: state.markers.map(m => ({ name: m.name, time: Number(m.time.toFixed(2)) })),
         tracks: state.project.tracks.map((t, i) => ({
           ...t,
