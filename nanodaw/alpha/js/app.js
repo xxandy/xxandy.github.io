@@ -384,6 +384,74 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
   window.getPinchStretch = () => timeline.pinchStretchWaveform;
 
+  function isRealtimeTracingEnabled() {
+    return Boolean(
+      window.zoomProfiler &&
+      typeof window.zoomProfiler.isRealtimeTracing === 'function' &&
+      window.zoomProfiler.isRealtimeTracing()
+    );
+  }
+
+  const overlayBtnToggleTracingMode = document.getElementById('overlayBtnToggleTracingMode');
+  function updateTracingModeBtnUI() {
+    if (!overlayBtnToggleTracingMode) return;
+    const isRealtime = isRealtimeTracingEnabled();
+    overlayBtnToggleTracingMode.textContent = isRealtime ? 'Realtime Audio' : 'Interactive';
+    overlayBtnToggleTracingMode.style.color = isRealtime ? '#38bdf8' : 'var(--text-secondary)';
+    overlayBtnToggleTracingMode.style.borderColor = isRealtime ? 'rgba(56, 189, 248, 0.4)' : 'var(--border-subtle)';
+  }
+
+  function applyTracingMode(mode, announceToast = false) {
+    const applied = (window.zoomProfiler && typeof window.zoomProfiler.setTracingMode === 'function')
+      ? window.zoomProfiler.setTracingMode(mode)
+      : 'interactive';
+    const isRealtime = applied === 'realtime';
+    updateTracingModeBtnUI();
+    if (typeof recWorkletNode !== 'undefined' && recWorkletNode && recWorkletNode.port) {
+      try {
+        recWorkletNode.port.postMessage({ type: 'set_config', realtimeTracing: isRealtime });
+      } catch (_) {}
+    }
+    if (typeof isRecording !== 'undefined' && isRecording) {
+      if (isRealtime && !recStreamHealthTimerId) {
+        recStreamHealthTimerId = setInterval(() => {
+          if (!isRecording || !isRealtimeTracingEnabled()) return;
+          if (!audio.isPlaying && typeof audio.sampleStreamHealthTick === 'function') {
+            audio.sampleStreamHealthTick(0);
+          }
+        }, 62);
+      } else if (!isRealtime && recStreamHealthTimerId) {
+        clearInterval(recStreamHealthTimerId);
+        recStreamHealthTimerId = null;
+      }
+    }
+    if (announceToast) {
+      showToast(
+        isRealtime
+          ? 'Tracing: Realtime Audio (stream & buffer diagnostics ON)'
+          : 'Tracing: Interactive (zero active-stream overhead)',
+        'info',
+        2600
+      );
+    }
+    return applied;
+  }
+  updateTracingModeBtnUI();
+
+  if (overlayBtnToggleTracingMode) {
+    overlayBtnToggleTracingMode.addEventListener('click', () => {
+      const nextMode = isRealtimeTracingEnabled() ? 'interactive' : 'realtime';
+      applyTracingMode(nextMode, true);
+    });
+  }
+
+  window.setTracingMode = (mode) => applyTracingMode(mode, false);
+  window.getTracingMode = () => (
+    window.zoomProfiler && typeof window.zoomProfiler.getTracingMode === 'function'
+      ? window.zoomProfiler.getTracingMode()
+      : 'interactive'
+  );
+
   function triggerProfileDownload(triggerSource = 'manual') {
     if (!window.zoomProfiler) {
       showToast('Profiler not initialized', 'error');
@@ -1167,7 +1235,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   if (btnHudGetLog) {
     const preDumpHudTelemetry = () => {
-      if (isRecording && recWorkletNode && recWorkletNode.port) {
+      if (isRecording && isRealtimeTracingEnabled() && recWorkletNode && recWorkletNode.port) {
         try {
           recWorkletNode.port.postMessage({ type: 'ping_diag' });
           recWorkletNode.port.postMessage({ type: 'dump_stream_telemetry' });
@@ -1184,6 +1252,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   let isRecording = false;
   let recordingState = 'idle'; // 'idle', 'sync_preroll', 'pass2_prelude', 'recording_take'
+
+  if (window.zoomProfiler && typeof window.zoomProfiler.setStreamActiveChecker === 'function') {
+    window.zoomProfiler.setStreamActiveChecker(() => Boolean(isRecording || audio.isPlaying));
+  }
   let recStream = null;
   let recAudioCtx = null;
   let recMicSource = null;
@@ -1358,13 +1430,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     let lastChunks = recChunksReceivedTotal;
     let tickIndex = 0;
 
-    // Sample WebAudio output cushion & clock continuity at ~16Hz even when solo recording without backing playback
-    recStreamHealthTimerId = setInterval(() => {
-      if (!isRecording) return;
-      if (!audio.isPlaying && typeof audio.sampleStreamHealthTick === 'function') {
-        audio.sampleStreamHealthTick(0);
-      }
-    }, 62);
+    // Sample WebAudio output cushion & clock continuity at ~16Hz only when Realtime Audio tracing is enabled
+    if (isRealtimeTracingEnabled()) {
+      recStreamHealthTimerId = setInterval(() => {
+        if (!isRecording || !isRealtimeTracingEnabled()) return;
+        if (!audio.isPlaying && typeof audio.sampleStreamHealthTick === 'function') {
+          audio.sampleStreamHealthTick(0);
+        }
+      }, 62);
+    }
 
     recDiagWatchdogId = setInterval(() => {
       if (!isRecording) {
@@ -1372,7 +1446,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
       tickIndex++;
-      if (recWorkletNode && recWorkletNode.port) {
+      const realtimeActive = isRealtimeTracingEnabled();
+      if (realtimeActive && recWorkletNode && recWorkletNode.port) {
         try { recWorkletNode.port.postMessage({ type: 'ping_diag' }); } catch (_) {}
       }
 
@@ -1381,6 +1456,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       const chunksDelta = recChunksReceivedTotal - lastChunks;
       lastCtxTime = curCtxTime;
       lastChunks = recChunksReceivedTotal;
+
+      const isClockStalled = (recAudioCtx && recAudioCtx.state === 'running' && ctxDelta < 0.02);
+      const isChunkStalled = (tickIndex >= 2 && chunksDelta === 0 && (recordingState === 'sync_preroll' || recordingState === 'pass2_prelude' || recordingState === 'recording_take'));
+
+      if (!isClockStalled && !isChunkStalled && !realtimeActive) {
+        return;
+      }
 
       const trk = (recStream && recStream.getAudioTracks && recStream.getAudioTracks()[0]) || null;
       const snapshot = {
@@ -1399,9 +1481,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         playhead: Number((audio.playheadPosition || 0).toFixed(3)),
         worklet: lastWorkletDiagReport
       };
-
-      const isClockStalled = (recAudioCtx && recAudioCtx.state === 'running' && ctxDelta < 0.02);
-      const isChunkStalled = (tickIndex >= 2 && chunksDelta === 0 && (recordingState === 'sync_preroll' || recordingState === 'pass2_prelude' || recordingState === 'recording_take'));
 
       if (isClockStalled || isChunkStalled) {
         recDiag('REC_STREAM_STALL_DETECTED', {
@@ -1927,7 +2006,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return buf;
   }
 
-  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=93';
+  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=94';
   let workletInitPromise = null;
   let workletInitCtx = null;
 
@@ -2513,30 +2592,34 @@ document.addEventListener('DOMContentLoaded', async () => {
             const len = data.length || chunk.length;
             recChunksReceivedTotal++;
 
-            const chunkArrivePerfMs = performance.now();
-            const interChunkMs = recLastChunkPerfMs > 0 ? Math.max(0, chunkArrivePerfMs - recLastChunkPerfMs) : 0;
-            recLastChunkPerfMs = chunkArrivePerfMs;
+            let chunkArrivePerfMs = 0;
             let chunkPeak = 0;
-            const stride = len > 512 ? 8 : 2;
-            for (let i = 0; i < len; i += stride) {
-              const a = chunk[i] < 0 ? -chunk[i] : chunk[i];
-              if (a > chunkPeak) chunkPeak = a;
-              if (chunkR) {
-                const aR = chunkR[i] < 0 ? -chunkR[i] : chunkR[i];
-                if (aR > chunkPeak) chunkPeak = aR;
+            const realtimeChunkTrace = isRealtimeTracingEnabled();
+            if (realtimeChunkTrace || !recFirstChunkLogged) {
+              chunkArrivePerfMs = performance.now();
+              const interChunkMs = recLastChunkPerfMs > 0 ? Math.max(0, chunkArrivePerfMs - recLastChunkPerfMs) : 0;
+              recLastChunkPerfMs = chunkArrivePerfMs;
+              const stride = len > 512 ? 8 : 2;
+              for (let i = 0; i < len; i += stride) {
+                const a = chunk[i] < 0 ? -chunk[i] : chunk[i];
+                if (a > chunkPeak) chunkPeak = a;
+                if (chunkR) {
+                  const aR = chunkR[i] < 0 ? -chunkR[i] : chunkR[i];
+                  if (aR > chunkPeak) chunkPeak = aR;
+                }
               }
-            }
-            if (window.zoomProfiler && typeof window.zoomProfiler.recordRecChunkArrival === 'function') {
-              const sr = (recAudioCtx && recAudioCtx.sampleRate) ? recAudioCtx.sampleRate : 48000;
-              const nominalMs = (len / sr) * 1000;
-              window.zoomProfiler.recordRecChunkArrival(
-                chunkArrivePerfMs,
-                interChunkMs,
-                recAudioCtx ? recAudioCtx.currentTime : 0,
-                len,
-                chunkPeak,
-                nominalMs
-              );
+              if (realtimeChunkTrace && window.zoomProfiler && typeof window.zoomProfiler.recordRecChunkArrival === 'function') {
+                const sr = (recAudioCtx && recAudioCtx.sampleRate) ? recAudioCtx.sampleRate : 48000;
+                const nominalMs = (len / sr) * 1000;
+                window.zoomProfiler.recordRecChunkArrival(
+                  chunkArrivePerfMs,
+                  interChunkMs,
+                  recAudioCtx ? recAudioCtx.currentTime : 0,
+                  len,
+                  chunkPeak,
+                  nominalMs
+                );
+              }
             }
 
             if (!recFirstChunkLogged) {
@@ -2591,6 +2674,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       recWorkletNode.port.postMessage({
         type: 'set_config',
         isRecording: true,
+        realtimeTracing: isRealtimeTracingEnabled(),
         channelMode: chCfg.mode,
         selectedChannel: chCfg.ch,
         stereoLeftChannel: chCfg.left,
@@ -6940,12 +7024,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     const recChCfg = { ...(activeRecordingChannelConfig || { raw: 'mono:0', mode: 'mono', ch: 0, left: 0, right: 0, neededChannels: 1 }) };
     const isStereoTake = (recChCfg.mode === 'stereo');
 
-    // Flush any pending trailing audio and single-shot zero-GC audio-thread stream telemetry from worklet
+    // Flush any pending trailing audio and (when Realtime tracing is active) single-shot audio-thread stream telemetry
     if (recWorkletNode) {
       try {
-        recWorkletNode.port.postMessage({ type: 'ping_diag' });
+        if (isRealtimeTracingEnabled()) {
+          recWorkletNode.port.postMessage({ type: 'ping_diag' });
+        }
         recWorkletNode.port.postMessage({ type: 'flush' });
-        recWorkletNode.port.postMessage({ type: 'dump_stream_telemetry' });
+        if (isRealtimeTracingEnabled()) {
+          recWorkletNode.port.postMessage({ type: 'dump_stream_telemetry' });
+        }
       } catch (_) {}
     }
     await new Promise(r => setTimeout(r, 24));

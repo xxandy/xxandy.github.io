@@ -207,6 +207,7 @@
 
   const STORAGE_KEY_ACTIVE = 'nanodaw_rec_diag_v1';
   const STORAGE_KEY_PREV_HANG = 'nanodaw_rec_prev_hang_v1';
+  const STORAGE_KEY_TRACING_MODE = 'nanodaw_tracing_mode_v1';
 
   class ZoomProfiler {
     constructor() {
@@ -217,6 +218,12 @@
       this.currentOpType = 0;
       this.activeStepStarts = new Map(); // key -> start timestamp
       this.opStartTime = 0;
+
+      // Tracing mode: 'interactive' (default: zero active-stream overhead) | 'realtime' (continuous buffer & stream telemetry)
+      this.tracingMode = this._loadTracingMode();
+      this._streamActiveChecker = null;
+      this._longTaskObserver = null;
+      this._longTaskObserving = false;
 
       // Structured diagnostic ring buffer for rich recording / device / WebAudio telemetry
       this.diagLogs = [];
@@ -246,7 +253,51 @@
 
       this._recoverUnfinishedSession();
       this.initWasm();
-      this._initLongTaskObserver();
+      this._syncLongTaskObserver();
+    }
+
+    _loadTracingMode() {
+      if (typeof localStorage === 'undefined') return 'interactive';
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY_TRACING_MODE);
+        return raw === 'realtime' ? 'realtime' : 'interactive';
+      } catch (_) {
+        return 'interactive';
+      }
+    }
+
+    getTracingMode() {
+      return this.tracingMode;
+    }
+
+    isRealtimeTracing() {
+      return this.tracingMode === 'realtime';
+    }
+
+    setTracingMode(mode) {
+      const normalized = mode === 'realtime' ? 'realtime' : 'interactive';
+      this.tracingMode = normalized;
+      if (typeof localStorage !== 'undefined') {
+        try {
+          localStorage.setItem(STORAGE_KEY_TRACING_MODE, normalized);
+        } catch (_) {}
+      }
+      this.resetStreamWindow();
+      this._syncLongTaskObserver();
+      return this.tracingMode;
+    }
+
+    setStreamActiveChecker(fn) {
+      this._streamActiveChecker = typeof fn === 'function' ? fn : null;
+    }
+
+    _isStreamCurrentlyActive() {
+      if (!this._streamActiveChecker) return false;
+      try {
+        return Boolean(this._streamActiveChecker());
+      } catch (_) {
+        return false;
+      }
     }
 
     _makeEmptyOutStats() {
@@ -278,26 +329,43 @@
       };
     }
 
-    _initLongTaskObserver() {
+    _syncLongTaskObserver() {
       if (typeof PerformanceObserver === 'undefined') return;
-      try {
-        const obs = new PerformanceObserver((list) => {
-          const entries = list.getEntries();
-          for (let i = 0; i < entries.length; i++) {
-            const e = entries[i];
-            const slot = (this._ltWrite % this._ltCap) * 2;
-            this._ltRing[slot] = e.startTime;
-            this._ltRing[slot + 1] = e.duration;
-            this._ltWrite++;
-            this.logEvent(STEP.AUDIO_LONGTASK, {
-              opType: OP.SYSTEM,
-              duration: e.duration,
-              extraData: Math.round(e.duration)
+      if (this.tracingMode === 'realtime') {
+        if (!this._longTaskObserver) {
+          try {
+            this._longTaskObserver = new PerformanceObserver((list) => {
+              if (this.tracingMode !== 'realtime') return;
+              const entries = list.getEntries();
+              for (let i = 0; i < entries.length; i++) {
+                const e = entries[i];
+                const slot = (this._ltWrite % this._ltCap) * 2;
+                this._ltRing[slot] = e.startTime;
+                this._ltRing[slot + 1] = e.duration;
+                this._ltWrite++;
+                this.logEvent(STEP.AUDIO_LONGTASK, {
+                  opType: OP.SYSTEM,
+                  duration: e.duration,
+                  extraData: Math.round(e.duration)
+                });
+              }
             });
+          } catch (_) {
+            this._longTaskObserver = null;
           }
-        });
-        obs.observe({ entryTypes: ['longtask'] });
-      } catch (_) {}
+        }
+        if (this._longTaskObserver && !this._longTaskObserving) {
+          try {
+            this._longTaskObserver.observe({ entryTypes: ['longtask'] });
+            this._longTaskObserving = true;
+          } catch (_) {}
+        }
+      } else if (this._longTaskObserver && this._longTaskObserving) {
+        try {
+          this._longTaskObserver.disconnect();
+        } catch (_) {}
+        this._longTaskObserving = false;
+      }
     }
 
     resetStreamWindow() {
@@ -310,6 +378,7 @@
      * modeFlag: 1 = playback, 2 = recording (no playback), 3 = full-duplex playback + recording
      */
     recordOutputTick(nowPerfMs, ctxTimeSec, outputCushionMs, rafGapMs, minChunkLookaheadSec, modeFlag) {
+      if (this.tracingMode !== 'realtime') return;
       const slot = (this._outWrite % this._outCap) * 6;
       this._outRing[slot] = nowPerfMs;
       this._outRing[slot + 1] = ctxTimeSec;
@@ -384,6 +453,7 @@
      * Zero-allocation hot-path record of each 4096-frame audio chunk arriving from Recorder AudioWorklet.
      */
     recordRecChunkArrival(nowPerfMs, interChunkMs, ctxTimeSec, frames, peakAmp, nominalMs) {
+      if (this.tracingMode !== 'realtime') return;
       const slot = (this._chunkWrite % this._chunkCap) * 5;
       this._chunkRing[slot] = nowPerfMs;
       this._chunkRing[slot + 1] = interChunkMs;
@@ -493,6 +563,7 @@
       const meanInterChunk = interSamples > 0 ? Number((cs.sumInterChunkMs / interSamples).toFixed(2)) : null;
 
       return {
+        tracingMode: this.tracingMode,
         outputStream: {
           summary: {
             ticksRecorded: os.tickCount,
@@ -543,10 +614,10 @@
       } catch (e) {}
     }
 
-    _persistDiagSnapshot(force = false) {
+    _persistDiagSnapshot(force = false, minIntervalMs = 750) {
       if (typeof localStorage === 'undefined') return;
       const now = performance.now();
-      if (!force && now - this._lastPersistMs < 750) return;
+      if (!force && now - this._lastPersistMs < minIntervalMs) return;
       this._lastPersistMs = now;
       try {
         const recentEntries = this.diagLogs.slice(-220);
@@ -593,6 +664,12 @@
       Object.assign(this.recordingSession, patch, {
         updatedAt: new Date().toISOString()
       });
+      if (this._isStreamCurrentlyActive()) {
+        if (this.tracingMode === 'realtime') {
+          this._persistDiagSnapshot(false, 2500);
+        }
+        return;
+      }
       this._persistDiagSnapshot(forcePersist);
     }
 
@@ -649,10 +726,19 @@
         });
       }
 
-      const forcePersist = Boolean(options.forcePersist || level === 'error' || level === 'warn');
-      this._persistDiagSnapshot(forcePersist);
+      const isUrgent = Boolean(level === 'error' || level === 'warn');
+      const streamingNow = this._isStreamCurrentlyActive();
 
-      if (typeof console !== 'undefined') {
+      if (streamingNow && !isUrgent) {
+        if (this.tracingMode === 'realtime') {
+          this._persistDiagSnapshot(false, 2500);
+        }
+      } else {
+        const forcePersist = Boolean(options.forcePersist || isUrgent);
+        this._persistDiagSnapshot(forcePersist);
+      }
+
+      if (typeof console !== 'undefined' && (!streamingNow || isUrgent)) {
         const fn = level === 'error' ? console.error : level === 'warn' ? console.warn : console.log;
         try {
           fn.call(console, `[RecDiag +${entry.t_ms.toFixed(1)}ms] ${stage}`, detail);
@@ -976,6 +1062,7 @@
           }
         },
         meta: {
+          tracingMode: this.tracingMode,
           totalRecorded: totalCount,
           bufferCapacity: capacity,
           bufferWrapped: totalCount > capacity,

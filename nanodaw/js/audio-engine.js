@@ -120,11 +120,17 @@ class AudioEngine {
     this.state = stateManager;
     this.audioCtx = null;
     this.masterGain = null;
+    this.recMonitorBoostGain = null;
+    this.recMonitorLimiter = null;
+    this.recMonitorCompensationActive = false;
+    this.recMonitorMakeupLinear = 2.5; // +8.0 dB clean makeup gain to counteract iOS AVAudioSessionModeVideoChat ducking
     this.masterAnalyser = null;
     this.masterVolume = 1.0;
     this.tracks = []; // Array of { index, name, url, offset, duration, buffer, gainNode, analyserNode, sourceNode, color }
 
     this.isPlaying = false;
+    this.isRecording = false;
+    this.isRecordingMode = false;
     this.playheadPosition = 0; // In seconds
     this.playbackStartTime = 0; // audioCtx.currentTime when playback started
     this.playbackStartOffset = 0; // Playhead position when playback started
@@ -134,9 +140,24 @@ class AudioEngine {
     this.loopEnd = 0;
 
     this.rafId = null;
+    this.drainTimerId = null;
     this.eventListeners = new Map();
     this.activeSources = new Set();
     this.playbackEpoch = 0;
+
+    // Record-dialog continuous silent playback loop & recording engine priming state
+    this.dialogSilenceBuffer = null;
+    this.dialogSilenceBufferSampleRate = 0;
+    this.dialogSilenceSource = null;
+    this.dialogSilenceGain = null;
+    this.isDialogSilencePlaying = false;
+
+    const ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+    this.isAndroidPlatform = /Android/i.test(ua);
+    this.isIOSPlatform = /iPad|iPhone|iPod/.test(ua) || (typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    this._analyserScratch = new Uint8Array(256);
+    this._lastRafPerfMs = 0;
+    this._telemetryFrameCounter = 0;
 
     // Subscribe to state updates
     this.state.subscribe((type, payload) => this.handleStateChange(type, payload));
@@ -149,19 +170,153 @@ class AudioEngine {
   }
 
   setPlaybackAudioSession() {
+    if (this.isRecording || this.isRecordingMode) {
+      this.setPlayAndRecordAudioSession();
+      return;
+    }
     if (typeof navigator !== 'undefined' && navigator.audioSession) {
+      const prevType = navigator.audioSession.type;
       try {
-        navigator.audioSession.type = 'playback';
+        if (prevType !== 'playback') {
+          navigator.audioSession.type = 'playback';
+          if (typeof window !== 'undefined' && window.zoomProfiler && window.zoomProfiler.logDiag) {
+            window.zoomProfiler.logDiag('AUDIO_SESSION_TYPE_CHANGED', {
+              from: prevType || 'unset',
+              to: navigator.audioSession.type,
+              isRecording: this.isRecording,
+              isRecordingMode: this.isRecordingMode
+            }, { stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_AUDIO_SESSION_SET : undefined, extraData: 1 });
+          }
+        }
       } catch (e) {
         console.warn('Setting navigator.audioSession failed:', e);
+        if (typeof window !== 'undefined' && window.zoomProfiler && window.zoomProfiler.logDiag) {
+          window.zoomProfiler.logDiag('AUDIO_SESSION_TYPE_ERROR', {
+            attempted: 'playback',
+            prevType: prevType || 'unset',
+            error: e && e.message ? e.message : String(e)
+          }, { level: 'warn' });
+        }
       }
     }
   }
 
+  setPlayAndRecordAudioSession() {
+    if (typeof navigator !== 'undefined' && navigator.audioSession) {
+      const prevType = navigator.audioSession.type;
+      try {
+        if (prevType !== 'play-and-record') {
+          navigator.audioSession.type = 'play-and-record';
+          if (typeof window !== 'undefined' && window.zoomProfiler && window.zoomProfiler.logDiag) {
+            window.zoomProfiler.logDiag('AUDIO_SESSION_TYPE_CHANGED', {
+              from: prevType || 'unset',
+              to: navigator.audioSession.type,
+              isRecording: this.isRecording,
+              isRecordingMode: this.isRecordingMode
+            }, { stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_AUDIO_SESSION_SET : undefined, extraData: 2 });
+          }
+        }
+      } catch (e) {
+        console.warn('Setting navigator.audioSession play-and-record failed:', e);
+        if (typeof window !== 'undefined' && window.zoomProfiler && window.zoomProfiler.logDiag) {
+          window.zoomProfiler.logDiag('AUDIO_SESSION_TYPE_ERROR', {
+            attempted: 'play-and-record',
+            prevType: prevType || 'unset',
+            error: e && e.message ? e.message : String(e)
+          }, { level: 'warn' });
+        }
+      }
+    }
+  }
+
+  cancelPendingDrain() {
+    if (this.drainTimerId) {
+      clearTimeout(this.drainTimerId);
+      this.drainTimerId = null;
+    }
+  }
+
+  /**
+   * Estimate current system + Bluetooth output pipeline latency in seconds using Web Audio APIs.
+   * Used to keep the visible playhead aligned closer to audible output and to size buffer drain windows.
+   */
+  getEstimatedOutputLatencySec() {
+    const ctx = this.audioCtx;
+    if (!ctx) return 0;
+    let renderAheadSec = 0;
+    if (typeof ctx.getOutputTimestamp === 'function') {
+      try {
+        const ts = ctx.getOutputTimestamp();
+        if (ts && typeof ts.contextTime === 'number' && ts.contextTime > 0 && typeof ts.performanceTime === 'number' && ts.performanceTime > 0) {
+          const nowPerf = performance.now();
+          const projectedCtxTime = ts.contextTime + Math.max(0, (nowPerf - ts.performanceTime) / 1000);
+          renderAheadSec = Math.max(0, Math.min(1.0, ctx.currentTime - projectedCtxTime));
+        }
+      } catch (_) {}
+    }
+    const baseLat = (typeof ctx.baseLatency === 'number' && Number.isFinite(ctx.baseLatency) && ctx.baseLatency > 0) ? ctx.baseLatency : 0;
+    const outLat = (typeof ctx.outputLatency === 'number' && Number.isFinite(ctx.outputLatency) && ctx.outputLatency > 0) ? ctx.outputLatency : 0;
+    const totalLat = outLat + Math.max(baseLat, renderAheadSec);
+    return Math.max(0, Math.min(1.2, totalLat));
+  }
+
+  /**
+   * Exact Web Audio render-head position (ahead of audible output by output latency).
+   * Used internally for chunk lookahead scheduling so audio buffers never underrun.
+   */
+  getRenderPlayheadPosition() {
+    if (this.isPlaying && this.audioCtx) {
+      const elapsed = Math.max(0, this.audioCtx.currentTime - this.playbackStartTime);
+      return this.playbackStartOffset + elapsed;
+    }
+    return this.playheadPosition;
+  }
+
+  /**
+   * Ensure WebKit / iOS CoreAudio WebAudio output routing and unity master gain are active after getUserMedia()
+   * configures AVAudioSessionCategoryPlayAndRecord — without forcing a ~800ms ctx.suspend() + ctx.resume() stall
+   * when AudioContext is already running in play-and-record mode.
+   */
+  async stabilizeOutputAfterCaptureInit() {
+    const ctx = this.getOrCreateAudioContext();
+    if (!ctx || this.isPlaying) return;
+    this.setPlayAndRecordAudioSession();
+    try {
+      if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+        await ctx.resume();
+      }
+    } catch (_) {}
+    this.applyRecordingMonitorRouting();
+    if (this.masterGain) {
+      try {
+        this.masterGain.gain.cancelScheduledValues(0);
+        this.masterGain.gain.value = this.masterVolume;
+        if (ctx.state === 'running') {
+          this.masterGain.gain.setValueAtTime(this.masterVolume, ctx.currentTime);
+        }
+      } catch (_) {}
+    }
+    this.updateAllGains();
+  }
+
   initTouchUnlockListeners() {
-    const unlockHandler = () => {
-      this.setPlaybackAudioSession();
-      this.ensureAudioContextUnlocked();
+    const unlockHandler = (evt) => {
+      const targetEl = (evt && evt.target && typeof evt.target.closest === 'function') ? evt.target : null;
+      if (!this.isRecording && !this.isRecordingMode && targetEl && targetEl.closest('#btnRecord')) {
+        // Defer creating/resuming AudioContext until #btnRecord's click handler sets 'play-and-record'
+        // so iOS CoreAudio never boots a 'playback' AudioUnit on touchstart 45ms before reconfiguring to 'play-and-record'.
+        return;
+      }
+      if (this.isRecording || this.isRecordingMode) {
+        this.setPlayAndRecordAudioSession();
+      } else {
+        this.setPlaybackAudioSession();
+      }
+      // Once the initial WebKit gesture unlock has succeeded, do NOT resume a stopped/suspended AudioContext
+      // on casual pointer/seek touches — prevents waking CoreAudio outside explicit play/record actions.
+      if (!this.silentBufferUnlocked || this.isPlaying || this.isRecording || this.isRecordingMode) {
+        this.ensureAudioContextUnlocked();
+      }
     };
 
     ['touchstart', 'touchend', 'pointerdown', 'mousedown', 'click', 'keydown'].forEach(evt => {
@@ -170,7 +325,11 @@ class AudioEngine {
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
-        this.setPlaybackAudioSession();
+        if (this.isRecording || this.isRecordingMode) {
+          this.setPlayAndRecordAudioSession();
+        } else {
+          this.setPlaybackAudioSession();
+        }
         if (this.audioCtx && this.isPlaying) {
           if (this.audioCtx.state === 'suspended' || this.audioCtx.state === 'interrupted') {
             this.audioCtx.resume().catch(() => {});
@@ -178,6 +337,101 @@ class AudioEngine {
         }
       }
     });
+  }
+
+  /**
+   * Platform-tuned AudioContext buffer headroom (seconds):
+   * - Android: 55ms (~20 WebAudio 128-frame quanta in Chromium's PushPullFIFO) to absorb big.LITTLE CPU governor dips
+   * - iOS/iPadOS: 30ms (~10-11 quanta, up from 2.67ms 'interactive') for extra headroom on older iPhones/iPads
+   * - Desktop: 25ms (~1024 frames) for glitch-free multitrack mixing
+   */
+  getTargetAudioLatencyHint() {
+    if (this.isAndroidPlatform) return 0.055;
+    if (this.isIOSPlatform) return 0.030;
+    return 0.025;
+  }
+
+  /**
+   * Future schedule lead-in (seconds) when starting/seeking multitrack playback so every track's
+   * AudioBufferSourceNode.start(when, offset) locks onto the exact same future hardware sample frame.
+   */
+  getPlaybackScheduleLeadSec() {
+    if (this.isAndroidPlatform) return 0.045;
+    if (this.isIOSPlatform) return 0.028;
+    return 0.020;
+  }
+
+  /**
+   * Zero-allocation stream health probe: measures WebAudio output FIFO cushion via getOutputTimestamp(),
+   * minimum decoded chunk lookahead across active tracks, and main-thread rAF frame gap.
+   */
+  sampleStreamHealthTick(rafGapMs = 0) {
+    if (
+      typeof window === 'undefined' ||
+      !window.zoomProfiler ||
+      typeof window.zoomProfiler.isRealtimeTracing !== 'function' ||
+      !window.zoomProfiler.isRealtimeTracing() ||
+      typeof window.zoomProfiler.recordOutputTick !== 'function'
+    ) return;
+    const ctx = this.audioCtx;
+    if (!ctx || ctx.state !== 'running') return;
+
+    const nowPerf = performance.now();
+    let cushionMs = -1;
+    if (typeof ctx.getOutputTimestamp === 'function') {
+      try {
+        const ts = ctx.getOutputTimestamp();
+        if (ts && typeof ts.contextTime === 'number' && ts.contextTime > 0 && typeof ts.performanceTime === 'number' && ts.performanceTime > 0) {
+          const projectedCtx = ts.contextTime + Math.max(0, (nowPerf - ts.performanceTime) / 1000);
+          cushionMs = Math.max(0, (ctx.currentTime - projectedCtx) * 1000);
+        }
+      } catch (_) {}
+    }
+
+    let minLookaheadSec = -1;
+    if (this.isPlaying && this.tracks && this.tracks.length > 0) {
+      const renderPos = this.getRenderPlayheadPosition();
+      const states = this.state ? this.state.tracksState : null;
+      let hasAnySolo = false;
+      if (states) {
+        for (let i = 0; i < states.length; i++) {
+          if (states[i] && states[i].solo) { hasAnySolo = true; break; }
+        }
+      }
+      for (let i = 0; i < this.tracks.length; i++) {
+        const trk = this.tracks[i];
+        if (!trk || !trk.chunks || trk.chunks.length === 0) continue;
+        const st = states && states[i] ? states[i] : null;
+        if (st && (st.mute || (hasAnySolo && !st.solo))) continue;
+        const trkEnd = (trk.offset || 0) + (trk.duration || 0);
+        if (renderPos >= trkEnd - 0.02) continue;
+        const rel = Math.max(0, renderPos - (trk.offset || 0));
+        const curIdx = this.getTrackChunkIndexAtTime(trk, rel);
+        let contiguousEndRel = rel;
+        let foundDecoded = false;
+        for (let k = curIdx; k < trk.chunks.length; k++) {
+          const c = trk.chunks[k];
+          if (c && c.status === 'decoded' && c.buffer) {
+            contiguousEndRel = c.startTime + c.duration;
+            foundDecoded = true;
+          } else {
+            break;
+          }
+        }
+        if (!foundDecoded) {
+          minLookaheadSec = 0;
+          break;
+        }
+        const ahead = (contiguousEndRel >= (trk.duration || 0) - 0.05) ? 999 : Math.max(0, contiguousEndRel - rel);
+        if (minLookaheadSec < 0 || ahead < minLookaheadSec) {
+          minLookaheadSec = ahead;
+        }
+      }
+    }
+
+    const modeFlag = (this.isPlaying ? 1 : 0) | (this.isRecording ? 2 : 0);
+    if (modeFlag === 0) return;
+    window.zoomProfiler.recordOutputTick(nowPerf, ctx.currentTime, cushionMs, rafGapMs, minLookaheadSec, modeFlag);
   }
 
   /**
@@ -190,24 +444,294 @@ class AudioEngine {
         console.error('Web Audio API is not supported in this browser.');
         return null;
       }
-      this.audioCtx = new AudioCtxClass();
+      const targetLatencyHint = this.getTargetAudioLatencyHint();
+      let appliedHint = targetLatencyHint;
+      try {
+        this.audioCtx = new AudioCtxClass({ latencyHint: targetLatencyHint });
+      } catch (_) {
+        const categoryFallback = this.isAndroidPlatform ? 'playback' : 'balanced';
+        appliedHint = categoryFallback;
+        try {
+          this.audioCtx = new AudioCtxClass({ latencyHint: categoryFallback });
+        } catch (__) {
+          appliedHint = 'default';
+          try {
+            this.audioCtx = new AudioCtxClass();
+          } catch (___) {
+            this.audioCtx = null;
+          }
+        }
+      }
+
+      if (this.audioCtx) {
+        const ctxRef = this.audioCtx;
+        if (typeof window !== 'undefined' && window.zoomProfiler && window.zoomProfiler.logDiag) {
+          window.zoomProfiler.logDiag('AUDIO_CTX_CREATED', {
+            state: ctxRef.state,
+            sampleRate: ctxRef.sampleRate,
+            requestedLatencyHint: appliedHint,
+            baseLatency: typeof ctxRef.baseLatency === 'number' ? Number(ctxRef.baseLatency.toFixed(5)) : null,
+            outputLatency: typeof ctxRef.outputLatency === 'number' ? Number(ctxRef.outputLatency.toFixed(5)) : null,
+            destChannelCount: ctxRef.destination ? ctxRef.destination.channelCount : null,
+            destMaxChannelCount: ctxRef.destination ? ctxRef.destination.maxChannelCount : null,
+            destChannelCountMode: ctxRef.destination ? ctxRef.destination.channelCountMode : null
+          }, {
+            stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_AUDIO_CTX_INIT : undefined,
+            extraData: ctxRef.sampleRate || 0
+          });
+        }
+        ctxRef.addEventListener('statechange', () => {
+          if (typeof window !== 'undefined' && window.zoomProfiler && window.zoomProfiler.logDiag) {
+            const stateCode = ctxRef.state === 'running' ? 1 : ctxRef.state === 'suspended' ? 2 : ctxRef.state === 'interrupted' ? 3 : 4;
+            window.zoomProfiler.logDiag('AUDIO_CTX_STATECHANGE', {
+              state: ctxRef.state,
+              currentTime: Number((ctxRef.currentTime || 0).toFixed(4)),
+              sampleRate: ctxRef.sampleRate,
+              destChannelCount: ctxRef.destination ? ctxRef.destination.channelCount : null,
+              destMaxChannelCount: ctxRef.destination ? ctxRef.destination.maxChannelCount : null,
+              isRecording: this.isRecording,
+              isRecordingMode: this.isRecordingMode,
+              isPlaying: this.isPlaying
+            }, {
+              level: ctxRef.state === 'interrupted' ? 'warn' : 'info',
+              stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_AUDIO_CTX_STATE : undefined,
+              extraData: stateCode,
+              forcePersist: this.isRecording || this.isRecordingMode
+            });
+          }
+          if (
+            this.isDialogSilencePlaying &&
+            (this.isRecordingMode || this.isRecording) &&
+            (ctxRef.state === 'suspended' || ctxRef.state === 'interrupted') &&
+            (typeof document === 'undefined' || document.visibilityState === 'visible')
+          ) {
+            ctxRef.resume().catch(() => {});
+          }
+        });
+      }
 
       this.masterGain = this.audioCtx.createGain();
       this.masterGain.gain.value = this.masterVolume;
+
+      this.recMonitorBoostGain = this.audioCtx.createGain();
+      this.recMonitorBoostGain.gain.value = 1.0;
+
+      if (typeof this.audioCtx.createDynamicsCompressor === 'function') {
+        this.recMonitorLimiter = this.audioCtx.createDynamicsCompressor();
+        try {
+          const t0 = this.audioCtx.currentTime || 0;
+          this.recMonitorLimiter.threshold.setValueAtTime(-1.5, t0);
+          this.recMonitorLimiter.knee.setValueAtTime(3.0, t0);
+          this.recMonitorLimiter.ratio.setValueAtTime(20.0, t0);
+          this.recMonitorLimiter.attack.setValueAtTime(0.001, t0);
+          this.recMonitorLimiter.release.setValueAtTime(0.060, t0);
+        } catch (_) {}
+      }
 
       this.masterAnalyser = this.audioCtx.createAnalyser();
       this.masterAnalyser.fftSize = 128;
       this.masterAnalyser.smoothingTimeConstant = 0.8;
 
-      // Direct parallel routing (masterGain -> destination, masterGain -> masterAnalyser)
-      this.masterGain.connect(this.audioCtx.destination);
+      // Apply clean output routing (bit-exact direct to destination unless iOS PlayAndRecord makeup is active)
       this.masterGain.connect(this.masterAnalyser);
+      this.applyRecordingMonitorRouting();
 
       // Connect any existing tracks to the new audio graph
       this.reconnectAllTrackNodes();
     }
 
     return this.audioCtx;
+  }
+
+  /**
+   * Wire masterGain either directly to destination (bit-exact 1.0 unity in normal playback & USB interfaces)
+   * or through the limiter-protected makeup stage on iOS non-USB routes during recording (counteracting
+   * WebKit's hardcoded AVAudioSessionModeVideoChat attenuation in MediaSessionManagerCocoa).
+   */
+  applyRecordingMonitorRouting() {
+    if (!this.audioCtx || !this.masterGain) return;
+    try { this.masterGain.disconnect(); } catch (_) {}
+    if (this.masterAnalyser) {
+      try { this.masterGain.connect(this.masterAnalyser); } catch (_) {}
+    }
+    if (this.recMonitorBoostGain) {
+      try { this.recMonitorBoostGain.disconnect(); } catch (_) {}
+    }
+    if (this.recMonitorLimiter) {
+      try { this.recMonitorLimiter.disconnect(); } catch (_) {}
+    }
+
+    if (this.recMonitorCompensationActive && this.recMonitorBoostGain) {
+      this.recMonitorBoostGain.gain.value = this.recMonitorMakeupLinear;
+      this.masterGain.connect(this.recMonitorBoostGain);
+      if (this.recMonitorLimiter) {
+        this.recMonitorBoostGain.connect(this.recMonitorLimiter);
+        this.recMonitorLimiter.connect(this.audioCtx.destination);
+      } else {
+        this.recMonitorBoostGain.connect(this.audioCtx.destination);
+      }
+    } else {
+      if (this.recMonitorBoostGain) {
+        this.recMonitorBoostGain.gain.value = 1.0;
+      }
+      this.masterGain.connect(this.audioCtx.destination);
+    }
+  }
+
+  setRecordingMonitorCompensation(enabled) {
+    const next = Boolean(enabled);
+    if (this.recMonitorCompensationActive === next) return;
+    this.recMonitorCompensationActive = next;
+    this.applyRecordingMonitorRouting();
+  }
+
+  /**
+   * Create and cache a 2-second silent AudioBuffer (-140 dBFS alternating sub-LSB dither so
+   * CoreAudio / Bluetooth output hardware never power-gates the stream, while remaining 100%
+   * inaudible with zero acoustic bleed into beat/peak detection).
+   */
+  getOrCreateDialogSilenceBuffer() {
+    const ctx = this.getOrCreateAudioContext();
+    if (!ctx) return null;
+    const sr = ctx.sampleRate || 44100;
+    if (this.dialogSilenceBuffer && this.dialogSilenceBufferSampleRate === sr) {
+      return this.dialogSilenceBuffer;
+    }
+
+    const frames = Math.max(1, Math.round(sr * 2.0));
+    const buf = ctx.createBuffer(1, frames, sr);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < frames; i++) {
+      ch[i] = (i & 1) ? 1e-7 : -1e-7;
+    }
+
+    this.dialogSilenceBuffer = buf;
+    this.dialogSilenceBufferSampleRate = sr;
+    return buf;
+  }
+
+  /**
+   * Continuously play silence in a loop through NANOdaw's main masterGain bus while the
+   * Record dialog is open (on either Audio Record or Metronome Track tab).
+   * Keeps AudioContext + PlayAndRecord output pipeline active so iOS users can adjust
+   * record-time playback volume in the dialog and avoids cold-starting the engine on Record.
+   */
+  startDialogSilenceLoop() {
+    const ctx = this.getOrCreateAudioContext();
+    if (!ctx || !this.masterGain) return false;
+
+    this.ensureAudioContextUnlocked();
+    if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+      ctx.resume().catch(() => {});
+    }
+
+    if (!this.isPlaying && this.masterGain) {
+      try {
+        this.masterGain.gain.cancelScheduledValues(0);
+        this.masterGain.gain.value = this.masterVolume;
+        if (ctx.state === 'running') {
+          this.masterGain.gain.setValueAtTime(this.masterVolume, ctx.currentTime);
+        }
+      } catch (_) {}
+    }
+
+    if (this.isDialogSilencePlaying && this.dialogSilenceSource && this.dialogSilenceGain) {
+      return true;
+    }
+
+    this.stopDialogSilenceLoop();
+
+    const silenceBuf = this.getOrCreateDialogSilenceBuffer();
+    if (!silenceBuf) return false;
+
+    const gainNode = ctx.createGain();
+    gainNode.gain.value = 1.0;
+    gainNode.connect(this.masterGain);
+
+    const src = ctx.createBufferSource();
+    src.buffer = silenceBuf;
+    src.loop = true;
+    src.connect(gainNode);
+    try {
+      src.start(0);
+    } catch (_) {
+      try { gainNode.disconnect(); } catch (__) {}
+      return false;
+    }
+
+    this.dialogSilenceSource = src;
+    this.dialogSilenceGain = gainNode;
+    this.isDialogSilencePlaying = true;
+    return true;
+  }
+
+  /**
+   * Stop the Record-dialog silent loop cleanly without suspending AudioContext.
+   */
+  stopDialogSilenceLoop() {
+    this.isDialogSilencePlaying = false;
+    if (this.dialogSilenceSource) {
+      try { this.dialogSilenceSource.stop(0); } catch (_) {}
+      try { this.dialogSilenceSource.disconnect(); } catch (_) {}
+      this.dialogSilenceSource = null;
+    }
+    if (this.dialogSilenceGain) {
+      try { this.dialogSilenceGain.disconnect(); } catch (_) {}
+      this.dialogSilenceGain = null;
+    }
+  }
+
+  /**
+   * Give NANOdaw's main AudioEngine output pipeline ~150ms of active silent breathing room
+   * via masterGain during the state transition into real recording.
+   */
+  async primeEngineForRecording(durationMs = 150) {
+    const ctx = this.getOrCreateAudioContext();
+    if (!ctx || !this.masterGain) return;
+
+    this.ensureAudioContextUnlocked();
+    if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+      try {
+        await ctx.resume();
+      } catch (_) {}
+    }
+
+    const durSec = Math.max(0.02, durationMs / 1000);
+    const sr = ctx.sampleRate || 44100;
+    const frames = Math.max(1, Math.round(sr * durSec));
+    const buf = ctx.createBuffer(1, frames, sr);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < frames; i++) {
+      ch[i] = (i & 1) ? 1e-7 : -1e-7;
+    }
+
+    const primeGain = ctx.createGain();
+    primeGain.gain.value = 1.0;
+    primeGain.connect(this.masterGain);
+
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(primeGain);
+    try {
+      src.start(0);
+    } catch (_) {
+      try { primeGain.disconnect(); } catch (__) {}
+      return;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, Math.round(durSec * 1000)));
+    try { src.stop(0); } catch (_) {}
+    try { src.disconnect(); } catch (_) {}
+    try { primeGain.disconnect(); } catch (_) {}
+  }
+
+  getMonitorOutputNode() {
+    const ctx = this.getOrCreateAudioContext();
+    if (!ctx) return null;
+    if (this.recMonitorCompensationActive && this.recMonitorBoostGain) {
+      return this.recMonitorBoostGain;
+    }
+    return ctx.destination;
   }
 
   ensureAudioContextUnlocked() {
@@ -430,14 +954,27 @@ class AudioEngine {
 
     this.emit('initial_playback_ready', { time: initialPlayhead });
 
-    // Phase 2: Stream remaining chunks progressively across tracks
-    const maxChunks = Math.max(...this.tracks.map(t => t.chunks ? t.chunks.length : 0));
+    // Phase 2: Stream remaining chunks progressively across tracks (deferring non-urgent main-thread WASM decodes
+    // while recording or playing with >= 35s already buffered ahead to avoid mobile CPU/GC contention)
+    const maxChunks = Math.max(0, ...this.tracks.map(t => t.chunks ? t.chunks.length : 0));
     for (let k = 0; k < maxChunks; k++) {
       for (let t of this.tracks) {
-        if (t.chunks && t.chunks[k] && t.chunks[k].status === 'undecoded') {
+        while (t.chunks && t.chunks[k] && t.chunks[k].status === 'undecoded') {
+          if (this.isRecording || this.isPlaying) {
+            const renderPos = this.getRenderPlayheadPosition();
+            const chunkTimelineStart = (t.offset || 0) + t.chunks[k].startTime;
+            if (this.isRecording && !this.isPlaying) {
+              await new Promise(r => setTimeout(r, 220));
+              continue;
+            }
+            if (chunkTimelineStart - renderPos > 35.0) {
+              await new Promise(r => setTimeout(r, 200));
+              continue;
+            }
+          }
           await this.decodeTrackChunk(t.index, k);
-          // 8ms micro-yield keeps UI 60fps silky smooth
-          await new Promise(r => setTimeout(r, 8));
+          await new Promise(r => setTimeout(r, (this.isPlaying || this.isRecording) ? 28 : 10));
+          break;
         }
       }
     }
@@ -463,6 +1000,43 @@ class AudioEngine {
         const val = channelData[s];
         if (val < min) min = val;
         if (val > max) max = val;
+      }
+      minPeaks[p] = min === 1.0 ? 0 : min;
+      maxPeaks[p] = max === -1.0 ? 0 : max;
+    }
+    return { minPeaks, maxPeaks, totalPoints };
+  }
+
+  /**
+   * Compute waveform peaks across ALL channels of an AudioBuffer slice (so Right-only stereo signals render properly)
+   */
+  computeBufferSlicePeaks(audioBuffer, startFrame, endFrame, duration, pointsPerSec = 80) {
+    const numChannels = Math.max(1, audioBuffer.numberOfChannels || 1);
+    if (numChannels === 1) {
+      return this.computePeaks(audioBuffer.getChannelData(0).subarray(startFrame, endFrame), duration, pointsPerSec);
+    }
+    const sliceLen = Math.max(0, endFrame - startFrame);
+    const totalPoints = Math.max(10, Math.floor(duration * pointsPerSec));
+    const samplesPerPoint = Math.max(1, Math.floor(sliceLen / totalPoints));
+    const minPeaks = new Float32Array(totalPoints);
+    const maxPeaks = new Float32Array(totalPoints);
+    const channels = [];
+    for (let ch = 0; ch < numChannels; ch++) {
+      channels.push(audioBuffer.getChannelData(ch).subarray(startFrame, endFrame));
+    }
+
+    for (let p = 0; p < totalPoints; p++) {
+      let min = 1.0;
+      let max = -1.0;
+      const start = p * samplesPerPoint;
+      const end = Math.min((p + 1) * samplesPerPoint, sliceLen);
+      for (let ch = 0; ch < numChannels; ch++) {
+        const chArr = channels[ch];
+        for (let s = start; s < end; s += 4) {
+          const val = chArr[s];
+          if (val < min) min = val;
+          if (val > max) max = val;
+        }
       }
       minPeaks[p] = min === 1.0 ? 0 : min;
       maxPeaks[p] = max === -1.0 ? 0 : max;
@@ -557,25 +1131,26 @@ class AudioEngine {
    */
   async decodeTrackChunk(trackIndex, chunkIndex) {
     const track = this.tracks[trackIndex];
-    if (!track || !track.chunks || !track.chunks[chunkIndex]) return;
+    if (!track || track._deleted || !track.chunks || !track.chunks[chunkIndex]) return;
     const chunk = track.chunks[chunkIndex];
     if (chunk.status === 'decoded') return chunk;
     if (chunk.decodePromise) return chunk.decodePromise;
 
     chunk.status = 'loading';
-    this.emit('chunk_loading', { trackIndex, chunkIndex });
+    this.emit('chunk_loading', { trackIndex: track.index, chunkIndex });
 
     chunk.decodePromise = (async () => {
       const _chunkDecodeStart = performance.now();
       if (typeof window !== 'undefined' && window.zoomProfiler && window.zoomProfiler.logEvent && window.PROFILER_STEP) {
         window.zoomProfiler.logEvent(window.PROFILER_STEP.CHUNK_DECODE_START, {
           opType: window.PROFILER_OP ? window.PROFILER_OP.PROJECT : 7,
-          trackIndex,
+          trackIndex: track.index,
           extraData: chunkIndex
         });
       }
       try {
         const bytes = await track.loader.ensureBuffer();
+        if (track._deleted) return null;
         this.ensureAudioContextUnlocked();
 
         // Detect actual media duration if not explicitly specified in project JSON
@@ -586,7 +1161,7 @@ class AudioEngine {
             track.durationDetected = true;
             this.syncTrackChunks(track);
             this.emit('track_duration_updated', {
-              trackIndex,
+              trackIndex: track.index,
               duration: track.duration,
               totalDuration: this.getTotalDuration()
             });
@@ -636,7 +1211,7 @@ class AudioEngine {
               }
               chunk.buffer = chunkBuf;
               chunk.duration = frames / fullBuf.sampleRate;
-              const p = this.computePeaks(fullBuf.getChannelData(0).subarray(startFrame, endFrame), chunk.duration);
+              const p = this.computeBufferSlicePeaks(fullBuf, startFrame, endFrame, chunk.duration);
               chunk.minPeaks = p.minPeaks;
               chunk.maxPeaks = p.maxPeaks;
               chunk.totalPoints = p.totalPoints;
@@ -673,7 +1248,7 @@ class AudioEngine {
             }
             chunk.buffer = chunkBuf;
             chunk.duration = frames / fullBuf.sampleRate;
-            const p = this.computePeaks(fullBuf.getChannelData(0).subarray(startFrame, endFrame), chunk.duration);
+            const p = this.computeBufferSlicePeaks(fullBuf, startFrame, endFrame, chunk.duration);
             chunk.minPeaks = p.minPeaks;
             chunk.maxPeaks = p.maxPeaks;
             chunk.totalPoints = p.totalPoints;
@@ -733,7 +1308,8 @@ class AudioEngine {
           }
         }
 
-        this.emit('chunk_decoded', { trackIndex, chunkIndex, chunk });
+        if (track._deleted) return null;
+        this.emit('chunk_decoded', { trackIndex: track.index, chunkIndex, chunk });
 
         if (typeof window !== 'undefined' && window.zoomProfiler && window.zoomProfiler.logEvent && window.PROFILER_STEP) {
           window.zoomProfiler.logEvent(window.PROFILER_STEP.CHUNK_DECODE_END, {
@@ -744,11 +1320,11 @@ class AudioEngine {
           });
         }
 
-        // If currently playing, seamlessly schedule this newly ready chunk only if within lookahead!
+        // If currently playing, seamlessly schedule this newly ready chunk if within 2-chunk lookahead!
         if (this.isPlaying) {
-          const relTime = Math.max(0, this.playheadPosition - track.offset);
+          const relTime = Math.max(0, this.getRenderPlayheadPosition() - track.offset);
           const currentChunkIdx = this.getTrackChunkIndexAtTime(track, relTime);
-          if (chunkIndex === currentChunkIdx || chunkIndex === currentChunkIdx + 1) {
+          if (chunkIndex >= currentChunkIdx && chunkIndex <= currentChunkIdx + 2) {
             this.scheduleSingleChunk(track, chunk);
           }
         }
@@ -774,8 +1350,8 @@ class AudioEngine {
       const relTime = Math.max(0, targetTime - track.offset);
       const targetChunkIdx = this.getTrackChunkIndexAtTime(track, relTime);
 
-      // Prioritize target chunk and immediate adjacent chunks
-      for (let k of [targetChunkIdx, targetChunkIdx + 1]) {
+      // Prioritize target chunk and next 2 chunks (~40-60s ahead)
+      for (let k of [targetChunkIdx, targetChunkIdx + 1, targetChunkIdx + 2]) {
         if (track.chunks[k] && track.chunks[k].status === 'undecoded') {
           this.decodeTrackChunk(trackIndex, k);
         }
@@ -845,7 +1421,8 @@ class AudioEngine {
   /**
    * Start multitrack playback from current playhead position
    */
-  play() {
+  play(when = null) {
+    this.cancelPendingDrain();
     this.setPlaybackAudioSession();
     this.ensureAudioContextUnlocked();
 
@@ -856,11 +1433,12 @@ class AudioEngine {
       this.audioCtx.resume().catch(() => {});
     }
 
-    // Reconnect track audio nodes cleanly and restore master volume
+    // Reconnect track audio nodes cleanly and restore exact master volume (both direct property & AudioParam timeline)
     this.reconnectAllTrackNodes();
     if (this.masterGain) {
       try {
-        this.masterGain.gain.cancelScheduledValues(this.audioCtx.currentTime);
+        this.masterGain.gain.cancelScheduledValues(0);
+        this.masterGain.gain.value = this.masterVolume;
         this.masterGain.gain.setValueAtTime(this.masterVolume, this.audioCtx.currentTime);
       } catch (e) {}
     }
@@ -872,8 +1450,17 @@ class AudioEngine {
 
     this.playbackEpoch++;
     this.isPlaying = true;
-    this.playbackStartTime = this.audioCtx.currentTime;
+    const leadSec = this.getPlaybackScheduleLeadSec();
+    const startAudioTime = (typeof when === 'number' && when >= this.audioCtx.currentTime)
+      ? when
+      : (this.audioCtx.currentTime + leadSec);
+    this.playbackStartTime = startAudioTime;
     this.playbackStartOffset = this.playheadPosition;
+    this._lastRafPerfMs = 0;
+    this._telemetryFrameCounter = 0;
+    if (typeof window !== 'undefined' && window.zoomProfiler && typeof window.zoomProfiler.resetStreamWindow === 'function') {
+      window.zoomProfiler.resetStreamWindow();
+    }
 
     // Ensure chunks at playhead are prioritized
     this.prioritizeSeek(this.playheadPosition);
@@ -898,7 +1485,7 @@ class AudioEngine {
 
     const chunkStart = track.offset + chunk.startTime;
     const chunkEnd = chunkStart + chunk.duration;
-    const currentPlayhead = this.playheadPosition;
+    const currentPlayhead = this.getRenderPlayheadPosition();
 
     if (currentPlayhead >= chunkEnd) return; // In the past
 
@@ -915,15 +1502,21 @@ class AudioEngine {
 
       const audioNow = this.audioCtx.currentTime;
       const chunkAudioStartTime = this.playbackStartTime + (chunkStart - this.playbackStartOffset);
+      // Lock onto playbackStartTime when starting/seeking in the future, or add a 4ms IPC cushion on mid-stream catch-up
+      const effectiveStartWhen = this.playbackStartTime >= audioNow
+        ? this.playbackStartTime
+        : (audioNow + 0.004);
 
-      if (chunkAudioStartTime > audioNow) {
+      if (chunkAudioStartTime >= effectiveStartWhen) {
         // Scheduled in the future at the exact hardware timestamp
+        source._scheduledStartTime = chunkAudioStartTime;
         source.start(chunkAudioStartTime, 0);
       } else {
-        // Currently playing right now; offset into the chunk buffer
-        const offsetInChunk = audioNow - chunkAudioStartTime;
+        // Starts mid-chunk at effectiveStartWhen with sample-exact buffer offset across all tracks
+        const offsetInChunk = effectiveStartWhen - chunkAudioStartTime;
         if (offsetInChunk < chunk.duration) {
-          source.start(0, Math.max(0, offsetInChunk));
+          source._scheduledStartTime = effectiveStartWhen;
+          source.start(effectiveStartWhen, Math.max(0, offsetInChunk));
         } else {
           if (this.activeSources) this.activeSources.delete(source);
           track.sourceNodes.delete(chunk.index);
@@ -963,8 +1556,8 @@ class AudioEngine {
         const relTime = Math.max(0, currentPos - track.offset);
         const currentChunkIdx = this.getTrackChunkIndexAtTime(track, relTime);
 
-        // Schedule only current and immediate next chunk (lookahead)
-        for (let k of [currentChunkIdx, currentChunkIdx + 1]) {
+        // Schedule current and next 2 chunks (~40-60s queued ahead in WebAudio)
+        for (let k of [currentChunkIdx, currentChunkIdx + 1, currentChunkIdx + 2]) {
           const chunk = track.chunks[k];
           if (chunk && chunk.status === 'decoded' && chunk.buffer) {
             this.scheduleSingleChunk(track, chunk);
@@ -989,11 +1582,15 @@ class AudioEngine {
             }
           };
 
-          const audioNow = this.audioCtx.currentTime;
-          if (this.playheadPosition < offset) {
-            source.start(audioNow + (offset - this.playheadPosition), 0);
-          } else {
-            source.start(audioNow, this.playheadPosition - offset);
+          const audioRefTime = Math.max(this.audioCtx.currentTime + 0.004, this.playbackStartTime);
+          const playheadAtRef = this.playbackStartOffset + Math.max(0, audioRefTime - this.playbackStartTime);
+          if (playheadAtRef < offset) {
+            const startAt = audioRefTime + (offset - playheadAtRef);
+            source._scheduledStartTime = startAt;
+            source.start(startAt, 0);
+          } else if (playheadAtRef - offset < duration) {
+            source._scheduledStartTime = audioRefTime;
+            source.start(audioRefTime, playheadAtRef - offset);
           }
         }
       }
@@ -1005,26 +1602,21 @@ class AudioEngine {
    */
   checkScheduleLookahead() {
     if (!this.isPlaying || !this.audioCtx) return;
-    const CHUNK_DURATION = 20.0;
+    const renderPos = this.getRenderPlayheadPosition();
 
     this.tracks.forEach(track => {
       if (!track || !track.chunks || !track.gainNode) return;
-      const relTime = Math.max(0, this.playheadPosition - track.offset);
+      const relTime = Math.max(0, renderPos - track.offset);
       const currentChunkIdx = this.getTrackChunkIndexAtTime(track, relTime);
 
-      // Ensure current chunk is scheduled
-      const curChunk = track.chunks[currentChunkIdx];
-      if (curChunk && curChunk.status === 'decoded' && curChunk.buffer) {
-        if (!track.sourceNodes || !track.sourceNodes.has(currentChunkIdx)) {
-          this.scheduleSingleChunk(track, curChunk);
-        }
-      }
-
-      // Lookahead: ensure next chunk is scheduled
-      const nextChunk = track.chunks[currentChunkIdx + 1];
-      if (nextChunk && nextChunk.status === 'decoded' && nextChunk.buffer) {
-        if (!track.sourceNodes || !track.sourceNodes.has(currentChunkIdx + 1)) {
-          this.scheduleSingleChunk(track, nextChunk);
+      // Ensure current and next 2 chunks are scheduled ahead of time
+      for (let off = 0; off <= 2; off++) {
+        const idx = currentChunkIdx + off;
+        const cand = track.chunks[idx];
+        if (cand && cand.status === 'decoded' && cand.buffer) {
+          if (!track.sourceNodes || !track.sourceNodes.has(idx)) {
+            this.scheduleSingleChunk(track, cand);
+          }
         }
       }
 
@@ -1049,48 +1641,29 @@ class AudioEngine {
   }
 
   /**
-   * Complete hardware audio engine shutdown and voice reset without resetting playhead position
+   * Natural end-of-song stop: lets all already-enqueued OS / Bluetooth audio finish draining to speakers
+   * without chopping the tail or suspending AudioContext mid-drain (so zero buffered audio is trapped).
    */
-  stop() {
-    if (!this.isPlaying && (!this.audioCtx || this.audioCtx.state === 'suspended')) return;
+  finishPlaybackAtEnd(totalDur) {
+    if (!this.isPlaying) return;
+    this.cancelPendingDrain();
     this.isPlaying = false;
     this.playbackEpoch++;
     const currentEpoch = this.playbackEpoch;
 
-    // 1. Stop playhead tracker immediately so UI and timecode freeze on current position
     this.stopPlayheadTracker();
+    this.playheadPosition = totalDur;
+    this.state.setCurrentTime(totalDur);
+    this.emit('playback_stopped', { time: totalDur });
+    this.emit('time_update', { time: totalDur });
 
-    // 2. Preserve playhead position (do NOT reset to 0)
-    this.state.setCurrentTime(this.playheadPosition);
-    this.emit('playback_stopped', { time: this.playheadPosition });
-    this.emit('time_update', { time: this.playheadPosition });
+    // Keep AudioContext running (while finished sources naturally emit 0.0 silence) long enough for even
+    // unreported 400–600ms Bluetooth A2DP buffers to completely drain and flush with zeros before suspending!
+    const estLatSec = this.getEstimatedOutputLatencySec();
+    const drainMs = Math.round(Math.max(850, (estLatSec + 0.50) * 1000));
 
-    if (typeof window !== 'undefined' && window.zoomProfiler && window.zoomProfiler.logEvent && window.PROFILER_STEP) {
-      window.zoomProfiler.logEvent(window.PROFILER_STEP.AUDIO_PAUSE, {
-        opType: window.PROFILER_OP ? window.PROFILER_OP.TRANSPORT : 5,
-        extraData: Math.round(this.playheadPosition * 100)
-      });
-    }
-
-    // 3. Hardware-level smooth 20ms de-click ramp to zero so DAC never clicks
-    if (this.masterGain && this.audioCtx && this.audioCtx.state === 'running') {
-      try {
-        const now = this.audioCtx.currentTime;
-        this.masterGain.gain.cancelScheduledValues(now);
-        this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now);
-        this.masterGain.gain.linearRampToValueAtTime(0, now + 0.02);
-        // Schedule all playing sources to stop at now + 0.025 (when volume is already 0)
-        this.stopAllSources(now + 0.025);
-      } catch (e) {
-        this.stopAllSources(0);
-      }
-    } else {
-      this.stopAllSources(0);
-    }
-
-    // 4. Complete voice reset and suspend context after the 25ms de-click completes
-    setTimeout(() => {
-      // If user started playing again during the de-click fade, do NOT tear down!
+    this.drainTimerId = setTimeout(() => {
+      this.drainTimerId = null;
       if (this.isPlaying || this.playbackEpoch !== currentEpoch) return;
 
       this.stopAllSources(0);
@@ -1107,12 +1680,136 @@ class AudioEngine {
         }
       });
 
-      if (this.audioCtx && (this.audioCtx.state === 'running' || this.audioCtx.state === 'interrupted')) {
+      if (!this.isRecording && !this.isRecordingMode && this.audioCtx && (this.audioCtx.state === 'running' || this.audioCtx.state === 'interrupted')) {
         try {
           this.audioCtx.suspend().catch(() => {});
         } catch (e) {}
       }
+    }, drainMs);
+  }
+
+  /**
+   * Manual Stop: immediately recalls all recallable future/active Web Audio sources, then keeps AudioContext
+   * pumping pure digital 0.0 silence until any un-recallable OS / Bluetooth output FIFO buffers fully drain.
+   * Guarantees zero leftover buffered audio can ever play unsolicited on a later seek or touch.
+   */
+  stop() {
+    if (!this.isPlaying && (!this.audioCtx || this.audioCtx.state === 'suspended')) return;
+    this.cancelPendingDrain();
+    this.isPlaying = false;
+    this.playbackEpoch++;
+    const currentEpoch = this.playbackEpoch;
+
+    // 1. Stop playhead tracker immediately so UI and timecode freeze on current audible position
+    this.stopPlayheadTracker();
+
+    // 2. Preserve playhead position (do NOT reset to 0)
+    this.state.setCurrentTime(this.playheadPosition);
+    this.emit('playback_stopped', { time: this.playheadPosition });
+    this.emit('time_update', { time: this.playheadPosition });
+
+    if (typeof window !== 'undefined' && window.zoomProfiler && window.zoomProfiler.logEvent && window.PROFILER_STEP) {
+      window.zoomProfiler.logEvent(window.PROFILER_STEP.AUDIO_PAUSE, {
+        opType: window.PROFILER_OP ? window.PROFILER_OP.TRANSPORT : 5,
+        extraData: Math.round(this.playheadPosition * 100)
+      });
+    }
+
+    // 3. Immediately recall any future scheduled lookahead sources before they emit a single sample,
+    //    and apply a fast 15ms anti-click ramp to 0 on currently-playing sources.
+    const estLatSec = this.getEstimatedOutputLatencySec();
+    if (this.masterGain && this.audioCtx && this.audioCtx.state === 'running') {
+      try {
+        const now = this.audioCtx.currentTime;
+        const recallFutureSource = (source) => {
+          if (source && typeof source._scheduledStartTime === 'number' && source._scheduledStartTime > now + 0.005) {
+            try {
+              source.onended = null;
+              source.stop(0);
+              source.disconnect();
+            } catch (_) {}
+            if (this.activeSources) this.activeSources.delete(source);
+            return true;
+          }
+          return false;
+        };
+        if (this.activeSources) {
+          for (const source of Array.from(this.activeSources)) {
+            recallFutureSource(source);
+          }
+        }
+        this.tracks.forEach(track => {
+          if (!track) return;
+          if (track.sourceNodes) {
+            for (const [idx, source] of Array.from(track.sourceNodes.entries())) {
+              if (recallFutureSource(source)) {
+                track.sourceNodes.delete(idx);
+              }
+            }
+          }
+          if (track.sourceNode && recallFutureSource(track.sourceNode)) {
+            track.sourceNode = null;
+          }
+        });
+        this.masterGain.gain.cancelScheduledValues(now);
+        this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now);
+        this.masterGain.gain.linearRampToValueAtTime(0, now + 0.015);
+        this.stopAllSources(now + 0.020);
+      } catch (e) {
+        this.stopAllSources(0);
+      }
+    } else {
+      this.stopAllSources(0);
+    }
+
+    // 4a. Disconnect all Web Audio source nodes right after the 20ms anti-click ramp so output is pure 0.0 silence
+    setTimeout(() => {
+      if (this.isPlaying || this.playbackEpoch !== currentEpoch) return;
+      this.stopAllSources(0);
+      if (!this.isRecording && !this.isRecordingMode && !this.isDialogSilencePlaying) {
+        if (this.masterGain) {
+          try { this.masterGain.gain.value = 0; } catch (_) {}
+        }
+        if (this.recMonitorCompensationActive) {
+          this.setRecordingMonitorCompensation(false);
+        }
+      } else if (this.masterGain && this.audioCtx) {
+        try {
+          this.masterGain.gain.cancelScheduledValues(0);
+          this.masterGain.gain.value = this.masterVolume;
+          if (this.audioCtx.state === 'running') {
+            this.masterGain.gain.setValueAtTime(this.masterVolume, this.audioCtx.currentTime);
+          }
+        } catch (_) {}
+      }
     }, 28);
+
+    // 4b. Keep AudioContext running pure digital silence until all un-recallable OS / Bluetooth FIFO buffers
+    //     have completely drained out to speakers, THEN disconnect idle track nodes and suspend AudioContext!
+    const drainMs = Math.round(Math.max(850, (estLatSec + 0.50) * 1000));
+    this.drainTimerId = setTimeout(() => {
+      this.drainTimerId = null;
+      if (this.isPlaying || this.playbackEpoch !== currentEpoch) return;
+
+      this.tracks.forEach(track => {
+        if (track) {
+          if (track.gainNode) {
+            try { track.gainNode.disconnect(); } catch (e) {}
+            track.gainNode = null;
+          }
+          if (track.analyserNode) {
+            try { track.analyserNode.disconnect(); } catch (e) {}
+            track.analyserNode = null;
+          }
+        }
+      });
+
+      if (!this.isRecording && !this.isRecordingMode && this.audioCtx && (this.audioCtx.state === 'running' || this.audioCtx.state === 'interrupted')) {
+        try {
+          this.audioCtx.suspend().catch(() => {});
+        } catch (e) {}
+      }
+    }, drainMs);
   }
 
   /**
@@ -1128,6 +1825,8 @@ class AudioEngine {
       } catch (e) {}
       this.audioCtx = null;
       this.masterGain = null;
+      this.recMonitorBoostGain = null;
+      this.recMonitorLimiter = null;
       this.masterAnalyser = null;
       this.silentBufferUnlocked = false;
     }
@@ -1223,8 +1922,11 @@ class AudioEngine {
 
     if (this.isPlaying && this.audioCtx) {
       this.playbackEpoch++;
-      this.playbackStartTime = this.audioCtx.currentTime;
+      this.playbackStartTime = this.audioCtx.currentTime + this.getPlaybackScheduleLeadSec();
       this.playbackStartOffset = this.playheadPosition;
+      if (typeof window !== 'undefined' && window.zoomProfiler && typeof window.zoomProfiler.resetStreamWindow === 'function') {
+        window.zoomProfiler.resetStreamWindow();
+      }
       this.scheduleTrackSources();
     }
 
@@ -1320,32 +2022,52 @@ class AudioEngine {
    * High frequency loop to update playhead position and handle end of playback / loop
    */
   startPlayheadTracker() {
+    this._lastRafPerfMs = performance.now();
+    this._telemetryFrameCounter = 0;
     const tick = () => {
       if (!this.isPlaying || !this.audioCtx) return;
 
-      const elapsed = this.audioCtx.currentTime - this.playbackStartTime;
-      const currentPos = this.playbackStartOffset + elapsed;
-      this.playheadPosition = currentPos;
-
-      // Check loop / song end
-      const totalDur = this.getTotalDuration();
-      const endThreshold = this.isLooping ? this.loopEnd : totalDur;
-
-      if (currentPos >= endThreshold) {
-        if (this.isLooping) {
-          this.performSeamlessLoop();
-        } else {
-          this.playheadPosition = totalDur;
-          this.stop();
-          return;
+      if (window.zoomProfiler && typeof window.zoomProfiler.isRealtimeTracing === 'function' && window.zoomProfiler.isRealtimeTracing()) {
+        const nowPerf = performance.now();
+        const rafGapMs = this._lastRafPerfMs > 0 ? Math.max(0, nowPerf - this._lastRafPerfMs) : 0;
+        this._lastRafPerfMs = nowPerf;
+        this._telemetryFrameCounter++;
+        if ((this._telemetryFrameCounter % 3) === 1 || rafGapMs > 28) {
+          this.sampleStreamHealthTick(rafGapMs);
         }
       }
 
-      // Check lookahead scheduling
-      this.checkScheduleLookahead();
+      const rawElapsed = Math.max(0, this.audioCtx.currentTime - this.playbackStartTime);
+      const renderPos = this.playbackStartOffset + rawElapsed;
 
-      // Proactively prioritize decoding ahead of playhead
-      this.prioritizeSeek(this.playheadPosition + 15.0);
+      // Offset visible playhead by system-reported output latency during normal playback so UI aligns closer to heard sound
+      const outputLatSec = this.isRecording ? 0 : this.getEstimatedOutputLatencySec();
+      const audibleElapsed = Math.max(0, rawElapsed - outputLatSec);
+      const audiblePos = this.playbackStartOffset + audibleElapsed;
+
+      const totalDur = this.getTotalDuration();
+      const endThreshold = this.isLooping ? this.loopEnd : totalDur;
+
+      if (this.isLooping) {
+        if (renderPos >= endThreshold) {
+          this.performSeamlessLoop();
+          this.rafId = requestAnimationFrame(tick);
+          return;
+        }
+        this.playheadPosition = Math.min(endThreshold, audiblePos);
+      } else {
+        if (audiblePos >= endThreshold) {
+          this.finishPlaybackAtEnd(totalDur);
+          return;
+        }
+        this.playheadPosition = Math.min(totalDur, audiblePos);
+      }
+
+      // Check lookahead scheduling using the Web Audio render head (only while renderPos is still inside project duration)
+      if (renderPos < totalDur) {
+        this.checkScheduleLookahead();
+        this.prioritizeSeek(renderPos + 24.0);
+      }
 
       this.emit('time_update', { time: this.playheadPosition });
       this.rafId = requestAnimationFrame(tick);
@@ -1360,20 +2082,28 @@ class AudioEngine {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    this._lastRafPerfMs = 0;
+    if (typeof window !== 'undefined' && window.zoomProfiler && typeof window.zoomProfiler.resetStreamWindow === 'function') {
+      window.zoomProfiler.resetStreamWindow();
+    }
   }
 
   /**
-   * Get real-time peak levels for VU meters
+   * Get real-time peak levels for VU meters (zero-allocation reusable scratch buffer)
    */
   getTrackPeak(index) {
     const track = this.tracks[index];
     if (!track || !track.analyserNode || !this.isPlaying) return 0;
 
-    const data = new Uint8Array(track.analyserNode.frequencyBinCount);
+    const binCount = track.analyserNode.frequencyBinCount || 32;
+    if (!this._analyserScratch || this._analyserScratch.length < binCount) {
+      this._analyserScratch = new Uint8Array(Math.max(256, binCount));
+    }
+    const data = this._analyserScratch.subarray(0, binCount);
     track.analyserNode.getByteTimeDomainData(data);
 
     let maxVal = 0;
-    for (let i = 0; i < data.length; i++) {
+    for (let i = 0; i < binCount; i++) {
       const val = Math.abs((data[i] - 128) / 128);
       if (val > maxVal) maxVal = val;
     }
@@ -1382,14 +2112,444 @@ class AudioEngine {
 
   getMasterPeak() {
     if (!this.masterAnalyser || !this.isPlaying) return 0;
-    const data = new Uint8Array(this.masterAnalyser.frequencyBinCount);
+    const binCount = this.masterAnalyser.frequencyBinCount || 64;
+    if (!this._analyserScratch || this._analyserScratch.length < binCount) {
+      this._analyserScratch = new Uint8Array(Math.max(256, binCount));
+    }
+    const data = this._analyserScratch.subarray(0, binCount);
     this.masterAnalyser.getByteTimeDomainData(data);
 
     let maxVal = 0;
-    for (let i = 0; i < data.length; i++) {
+    for (let i = 0; i < binCount; i++) {
       const val = Math.abs((data[i] - 128) / 128);
       if (val > maxVal) maxVal = val;
     }
     return maxVal;
+  }
+
+  /**
+   * Add a recorded audio buffer as a new track
+   */
+  addRecordedTrack(name, audioBuffer, offset = 0, color = '#ef4444', insertIndex = null, extraMetadata = {}) {
+    const CHUNK_DURATION = 20.0;
+    const duration = audioBuffer.duration;
+    const numChunks = Math.max(1, Math.ceil(duration / CHUNK_DURATION));
+    const chunks = [];
+    const sampleRate = audioBuffer.sampleRate;
+
+    for (let k = 0; k < numChunks; k++) {
+      const chunkStartSec = k * CHUNK_DURATION;
+      const chunkDurSec = Math.min(CHUNK_DURATION, duration - chunkStartSec);
+      const startSample = Math.floor(chunkStartSec * sampleRate);
+      const endSample = Math.min(audioBuffer.length, Math.floor((chunkStartSec + chunkDurSec) * sampleRate));
+      const chunkSamples = Math.max(1, endSample - startSample);
+
+      let chunkBuffer = null;
+      const ctx = this.getOrCreateAudioContext() || new (window.AudioContext || window.webkitAudioContext)();
+      if (chunkSamples > 0) {
+        chunkBuffer = ctx.createBuffer(audioBuffer.numberOfChannels, chunkSamples, sampleRate);
+        for (let ch = 0; ch < audioBuffer.numberOfChannels; ch++) {
+          chunkBuffer.getChannelData(ch).set(audioBuffer.getChannelData(ch).subarray(startSample, endSample));
+        }
+      }
+
+      const peaks = this.computeBufferSlicePeaks(audioBuffer, startSample, endSample, chunkDurSec);
+
+      chunks.push({
+        index: k,
+        startTime: chunkStartSec,
+        duration: chunkDurSec,
+        status: 'decoded',
+        buffer: chunkBuffer,
+        minPeaks: peaks.minPeaks,
+        maxPeaks: peaks.maxPeaks,
+        totalPoints: peaks.totalPoints
+      });
+    }
+
+    const idx = (insertIndex !== null && insertIndex !== undefined && insertIndex >= 0 && insertIndex <= this.tracks.length)
+      ? insertIndex
+      : this.tracks.length;
+
+    const trackData = {
+      index: idx,
+      name: name || `Take ${idx + 1}`,
+      url: '',
+      offset: Math.max(0, Number(offset) || 0),
+      duration,
+      hasExplicitDuration: true,
+      durationDetected: true,
+      chunks,
+      loader: null,
+      mp3Decoder: null,
+      fullAudioBuffer: audioBuffer,
+      fullAudioPromise: Promise.resolve(audioBuffer),
+      sourceNodes: new Map(),
+      gainNode: null,
+      analyserNode: null,
+      sourceNode: null,
+      color: color || '#ef4444',
+      ...extraMetadata
+    };
+
+    this.tracks.splice(idx, 0, trackData);
+    this.tracks.forEach((t, i) => { t.index = i; });
+    this.reconnectAllTrackNodes();
+
+    const totalDuration = this.getTotalDuration();
+    if (this.loopEnd < totalDuration) this.loopEnd = totalDuration;
+
+    if (this.state) {
+      this.state.insertTrack({
+        name: trackData.name,
+        url: '',
+        offset: trackData.offset,
+        duration,
+        color: trackData.color,
+        ...extraMetadata
+      }, { volume: 1.0, mute: false, solo: false }, idx);
+    }
+
+    this.emit('track_added', { trackIndex: idx, track: trackData, totalDuration });
+    return trackData;
+  }
+
+  /**
+   * Irreversibly delete a track at trackIndex, stopping & disconnecting its Web Audio nodes
+   */
+  deleteTrack(trackIndex) {
+    if (trackIndex < 0 || trackIndex >= this.tracks.length) return null;
+    const removedTrack = this.tracks[trackIndex];
+    if (removedTrack) {
+      removedTrack._deleted = true;
+      if (removedTrack.sourceNodes) {
+        for (const [, src] of removedTrack.sourceNodes) {
+          try {
+            src.onended = null;
+            src.stop(0);
+          } catch (_) {}
+          try { src.disconnect(); } catch (_) {}
+          if (this.activeSources) this.activeSources.delete(src);
+        }
+        removedTrack.sourceNodes.clear();
+      }
+      if (removedTrack.sourceNode) {
+        try {
+          removedTrack.sourceNode.onended = null;
+          removedTrack.sourceNode.stop(0);
+        } catch (_) {}
+        try { removedTrack.sourceNode.disconnect(); } catch (_) {}
+        if (this.activeSources) this.activeSources.delete(removedTrack.sourceNode);
+        removedTrack.sourceNode = null;
+      }
+      if (removedTrack.gainNode) {
+        try { removedTrack.gainNode.disconnect(); } catch (_) {}
+        removedTrack.gainNode = null;
+      }
+      if (removedTrack.analyserNode) {
+        try { removedTrack.analyserNode.disconnect(); } catch (_) {}
+        removedTrack.analyserNode = null;
+      }
+      removedTrack.chunks = [];
+      removedTrack.fullAudioBuffer = null;
+      removedTrack.fullAudioPromise = null;
+      if (removedTrack.loader) {
+        removedTrack.loader.fullBuffer = null;
+        removedTrack.loader.fetchPromise = null;
+      }
+      removedTrack.mp3Decoder = null;
+    }
+
+    this.tracks.splice(trackIndex, 1);
+    this.tracks.forEach((t, i) => {
+      if (t) t.index = i;
+    });
+
+    if (this.state && typeof this.state.deleteTrack === 'function') {
+      this.state.deleteTrack(trackIndex);
+    }
+
+    const totalDuration = this.getTotalDuration();
+    if (this.tracks.length === 0) {
+      if (this.isPlaying) {
+        this.stop();
+      }
+      this.loopEnd = 0;
+      this.playheadPosition = 0;
+      if (this.state) this.state.setCurrentTime(0);
+    } else {
+      if (this.loopEnd > totalDuration || this.loopEnd <= 0) {
+        this.loopEnd = totalDuration;
+      }
+      if (this.playheadPosition > totalDuration) {
+        this.seek(0);
+      }
+      this.updateAllGains();
+    }
+
+    this.emit('track_deleted', { trackIndex, removedTrack, totalDuration });
+    return removedTrack;
+  }
+
+  /**
+   * Retrieve full AudioBuffer for any track (project audio or recorded take)
+   */
+  async getTrackAudioBuffer(trackIndex) {
+    const track = this.tracks[trackIndex];
+    if (!track) throw new Error(`Track ${trackIndex} not found`);
+
+    if (track.fullAudioBuffer) {
+      return track.fullAudioBuffer;
+    }
+
+    if (track.loader) {
+      try {
+        const bytes = await track.loader.ensureBuffer();
+        if (bytes && bytes.length > 0) {
+          const raw = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+          const decoded = await this.decodeAudio(raw);
+          track.fullAudioBuffer = decoded;
+          return decoded;
+        }
+      } catch (e) {
+        console.warn(`Direct decodeAudio failed for track ${trackIndex}, will stitch decoded chunks:`, e);
+      }
+    }
+
+    if (track.chunks && track.chunks.length > 0) {
+      for (let k = 0; k < track.chunks.length; k++) {
+        if (track.chunks[k].status !== 'decoded') {
+          await this.decodeTrackChunk(trackIndex, k);
+        }
+      }
+
+      const firstChunk = track.chunks.find(c => c.buffer);
+      if (!firstChunk) throw new Error(`No decoded audio data for track ${trackIndex}`);
+
+      const sampleRate = firstChunk.buffer.sampleRate;
+      const numChannels = firstChunk.buffer.numberOfChannels;
+      const totalFrames = track.chunks.reduce((acc, c) => acc + (c.buffer ? c.buffer.length : 0), 0);
+
+      const ctx = this.getOrCreateAudioContext() || new (window.AudioContext || window.webkitAudioContext)();
+      const stitched = ctx.createBuffer(numChannels, totalFrames, sampleRate);
+
+      let frameOffset = 0;
+      for (const chunk of track.chunks) {
+        if (!chunk.buffer) continue;
+        for (let ch = 0; ch < numChannels; ch++) {
+          stitched.getChannelData(ch).set(chunk.buffer.getChannelData(ch), frameOffset);
+        }
+        frameOffset += chunk.buffer.length;
+      }
+      track.fullAudioBuffer = stitched;
+      return stitched;
+    }
+
+    throw new Error(`Unable to load audio for track ${trackIndex}`);
+  }
+
+  /**
+   * Encode AudioBuffer to 16-bit PCM WAV Blob
+   */
+  audioBufferToWav(buffer) {
+    const numChannels = buffer.numberOfChannels;
+    const sampleRate = buffer.sampleRate;
+    const format = 1; // PCM
+    const bitDepth = 16;
+    const numFrames = buffer.length;
+    const bytesPerSample = bitDepth / 8;
+    const blockAlign = numChannels * bytesPerSample;
+    const dataSize = numFrames * blockAlign;
+    const headerSize = 44;
+    const totalSize = headerSize + dataSize;
+    const arrayBuffer = new ArrayBuffer(totalSize);
+    const view = new DataView(arrayBuffer);
+
+    function writeString(offset, string) {
+      for (let i = 0; i < string.length; i++) {
+        view.setUint8(offset + i, string.charCodeAt(i));
+      }
+    }
+
+    writeString(0, 'RIFF');
+    view.setUint32(4, 36 + dataSize, true);
+    writeString(8, 'WAVE');
+    writeString(12, 'fmt ');
+    view.setUint32(16, 16, true); // Subchunk1Size
+    view.setUint16(20, format, true); // AudioFormat PCM
+    view.setUint16(22, numChannels, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * blockAlign, true); // ByteRate
+    view.setUint16(32, blockAlign, true);
+    view.setUint16(34, bitDepth, true);
+    writeString(36, 'data');
+    view.setUint32(40, dataSize, true);
+
+    const channels = [];
+    for (let ch = 0; ch < numChannels; ch++) {
+      channels.push(buffer.getChannelData(ch));
+    }
+
+    let offset = 44;
+    for (let i = 0; i < numFrames; i++) {
+      for (let ch = 0; ch < numChannels; ch++) {
+        let sample = channels[ch][i];
+        sample = Math.max(-1, Math.min(1, sample));
+        const intSample = sample < 0 ? sample * 0x8000 : sample * 0x7FFF;
+        view.setInt16(offset, intSample, true);
+        offset += 2;
+      }
+    }
+
+    return new Blob([view], { type: 'audio/wav' });
+  }
+
+  /**
+   * Encode AudioBuffer to MP3 Blob using lamejs
+   */
+  audioBufferToMp3(buffer, kbps = 192) {
+    if (typeof lamejs === 'undefined') {
+      throw new Error('MP3 encoder (lamejs) is not loaded.');
+    }
+    const numChannels = buffer.numberOfChannels;
+    const sampleRate = buffer.sampleRate;
+    const mp3encoder = new lamejs.Mp3Encoder(numChannels, sampleRate, kbps);
+    const mp3Data = [];
+    const numFrames = buffer.length;
+    const chunkSize = 1152;
+
+    const left = buffer.getChannelData(0);
+    const right = numChannels > 1 ? buffer.getChannelData(1) : left;
+
+    for (let i = 0; i < numFrames; i += chunkSize) {
+      const end = Math.min(i + chunkSize, numFrames);
+      const len = end - i;
+      const leftChunk = new Int16Array(len);
+      const rightChunk = new Int16Array(len);
+
+      for (let j = 0; j < len; j++) {
+        let sL = Math.max(-1, Math.min(1, left[i + j]));
+        leftChunk[j] = sL < 0 ? sL * 0x8000 : sL * 0x7FFF;
+        if (numChannels > 1) {
+          let sR = Math.max(-1, Math.min(1, right[i + j]));
+          rightChunk[j] = sR < 0 ? sR * 0x8000 : sR * 0x7FFF;
+        } else {
+          rightChunk[j] = leftChunk[j];
+        }
+      }
+
+      const mp3buf = (numChannels === 1) 
+        ? mp3encoder.encodeBuffer(leftChunk)
+        : mp3encoder.encodeBuffer(leftChunk, rightChunk);
+      if (mp3buf.length > 0) {
+        mp3Data.push(mp3buf);
+      }
+    }
+
+    const end = mp3encoder.flush();
+    if (end.length > 0) {
+      mp3Data.push(end);
+    }
+
+    return new Blob(mp3Data, { type: 'audio/mp3' });
+  }
+
+  /**
+   * Export Full Mix applying volume, mute, and solo settings
+   */
+  async exportFullMix(format = 'wav') {
+    const projectTitle = (this.state?.project?.title || 'nanodaw_mix').replace(/[\s/\\:]/g, '_');
+    const tracks = this.tracks;
+    if (!tracks || tracks.length === 0) throw new Error('No tracks available to export');
+
+    const trackBuffers = [];
+    let maxEndSec = 0;
+    const sampleRate = this.audioCtx?.sampleRate || 44100;
+
+    for (let i = 0; i < tracks.length; i++) {
+      const buf = await this.getTrackAudioBuffer(i);
+      trackBuffers[i] = buf;
+      const endSec = (tracks[i].offset || 0) + buf.duration;
+      if (endSec > maxEndSec) maxEndSec = endSec;
+    }
+
+    const totalSamples = Math.max(sampleRate, Math.ceil(maxEndSec * sampleRate));
+    const OfflineCtxClass = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const offlineCtx = new OfflineCtxClass(2, totalSamples, sampleRate);
+
+    const states = this.state.tracksState;
+    const hasAnySolo = states.some(s => s && s.solo);
+
+    for (let i = 0; i < tracks.length; i++) {
+      const trackState = states[i] || { volume: 1.0, mute: false, solo: false };
+      if (trackState.mute) continue;
+      if (hasAnySolo && !trackState.solo) continue;
+
+      const effectiveVolume = (typeof trackState.volume === 'number' ? trackState.volume : 1.0) * this.masterVolume;
+      if (effectiveVolume <= 0.001) continue;
+
+      const buf = trackBuffers[i];
+      const source = offlineCtx.createBufferSource();
+      source.buffer = buf;
+
+      const gain = offlineCtx.createGain();
+      gain.gain.value = effectiveVolume;
+
+      source.connect(gain);
+      gain.connect(offlineCtx.destination);
+
+      const offsetSec = Math.max(0, tracks[i].offset || 0);
+      source.start(offsetSec);
+    }
+
+    const rendered = await offlineCtx.startRendering();
+    const ext = format === 'mp3' ? 'mp3' : 'wav';
+    const blob = format === 'mp3' ? this.audioBufferToMp3(rendered, 192) : this.audioBufferToWav(rendered);
+    const filename = `${projectTitle}_full_mix.${ext}`;
+    return { blob, filename };
+  }
+
+  /**
+   * Export individual track preceded with sample-accurate silence and amplitude ramp
+   */
+  async exportTrack(trackIndex, format = 'wav') {
+    const track = this.tracks[trackIndex];
+    if (!track) throw new Error(`Track ${trackIndex} not found`);
+
+    const projectTitle = (this.state?.project?.title || 'nanodaw').replace(/[\s/\\:]/g, '_');
+    const trackName = (track.name || `Track_${trackIndex + 1}`).replace(/[\s/\\:]/g, '_');
+
+    const rawBuffer = await this.getTrackAudioBuffer(trackIndex);
+    const offsetSec = Math.max(0, Number(track.offset) || 0);
+    const sampleRate = rawBuffer.sampleRate;
+    const numChannels = rawBuffer.numberOfChannels;
+    const offsetSamples = Math.round(offsetSec * sampleRate);
+    const totalSamples = offsetSamples + rawBuffer.length;
+
+    const OfflineCtxClass = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const offlineCtx = new OfflineCtxClass(numChannels, totalSamples, sampleRate);
+    const outBuffer = offlineCtx.createBuffer(numChannels, totalSamples, sampleRate);
+
+    // First offsetSamples are pure zeros (silence)
+    // Audio starts at offsetSamples with a smooth 15ms cosine ramp
+    const rampSeconds = 0.015;
+    const rampSamples = Math.min(rawBuffer.length, Math.round(sampleRate * rampSeconds));
+
+    for (let ch = 0; ch < numChannels; ch++) {
+      const srcData = rawBuffer.getChannelData(ch);
+      const dstData = outBuffer.getChannelData(ch);
+      dstData.set(srcData, offsetSamples);
+
+      // Amplitude ramp to soften the change from pre-offset silence to audio start
+      for (let i = 0; i < rampSamples; i++) {
+        const gain = 0.5 * (1 - Math.cos(Math.PI * (i / rampSamples)));
+        dstData[offsetSamples + i] *= gain;
+      }
+    }
+
+    const ext = format === 'mp3' ? 'mp3' : 'wav';
+    const blob = format === 'mp3' ? this.audioBufferToMp3(outBuffer, 192) : this.audioBufferToWav(outBuffer);
+    const filename = `${projectTitle}_${trackName}_offset_${offsetSec.toFixed(2)}s.${ext}`;
+    return { blob, filename };
   }
 }

@@ -96,9 +96,18 @@ class StateManager {
   /**
    * Load project data and merge with URL parameters
    */
-  initProject(projectData, projectUrl) {
+  initProject(projectData, projectUrl, isNew = false) {
+    if (projectData) {
+      if (typeof projectData.tempo === 'undefined' && typeof projectData.bpm === 'number') {
+        projectData.tempo = projectData.bpm;
+      } else if (typeof projectData.bpm === 'undefined' && typeof projectData.tempo === 'number') {
+        projectData.bpm = projectData.tempo;
+      }
+    }
     this.project = projectData;
     this.projectUrl = projectUrl;
+    this.isNewProject = Boolean(isNew);
+    this.currentTime = 0;
 
     const tracks = projectData.tracks || [];
     this.tracksState = tracks.map((track, index) => ({
@@ -135,8 +144,8 @@ class StateManager {
 
     const params = new URLSearchParams(hash);
 
-    // 1. Playhead time
-    if (params.has('t')) {
+    // 1. Playhead time (ignored when starting/reloading a ?new session, which must always start at 0)
+    if (!this.isNewProject && params.has('t')) {
       const t = parseFloat(params.get('t'));
       if (!isNaN(t) && t >= 0) {
         this.currentTime = t;
@@ -219,9 +228,11 @@ class StateManager {
   buildShareableUrl(includeCurrentTime = true) {
     const url = new URL(window.location.href);
 
-    // Keep project param if set
-    if (this.projectUrl) {
-      // If default demo.json, we can keep or omit, but keeping makes it unambiguous
+    if (this.isNewProject) {
+      url.searchParams.delete('project');
+      url.search = 'new' + (this.project?.tempo ? '&bpm=' + this.project.tempo : '');
+    } else if (this.projectUrl) {
+      url.searchParams.delete('new');
       url.searchParams.set('project', this.projectUrl);
     }
 
@@ -369,5 +380,49 @@ class StateManager {
     });
     if (hasExplicit) return Math.max(maxDur, 5);
     return 266;
+  }
+
+  insertTrack(trackData, trackState = { volume: 1.0, mute: false, solo: false }, insertIndex = null) {
+    if (!this.project) {
+      this.project = { title: 'Untitled Project', tracks: [], markers: [] };
+    }
+    if (!this.project.tracks) {
+      this.project.tracks = [];
+    }
+    const idx = (insertIndex !== null && insertIndex !== undefined && insertIndex >= 0 && insertIndex <= this.project.tracks.length)
+      ? insertIndex
+      : this.project.tracks.length;
+    this.project.tracks.splice(idx, 0, trackData);
+    this.tracksState.splice(idx, 0, trackState);
+    this.selectedTrackIndex = idx;
+    this.notify('track_added', { track: trackData, index: idx });
+    return idx;
+  }
+
+  addTrack(trackData, trackState = { volume: 1.0, mute: false, solo: false }) {
+    return this.insertTrack(trackData, trackState, null);
+  }
+
+  deleteTrack(trackIndex) {
+    if (!this.project || !Array.isArray(this.project.tracks)) return null;
+    if (trackIndex < 0 || trackIndex >= this.project.tracks.length) return null;
+
+    const removed = this.project.tracks.splice(trackIndex, 1)[0];
+    this.tracksState.splice(trackIndex, 1);
+
+    if (this.project.tracks.length === 0) {
+      this.selectedTrackIndex = 0;
+    } else if (trackIndex < this.selectedTrackIndex) {
+      this.selectedTrackIndex = Math.max(0, this.selectedTrackIndex - 1);
+    } else if (this.selectedTrackIndex >= this.project.tracks.length) {
+      this.selectedTrackIndex = this.project.tracks.length - 1;
+    }
+
+    this.notify('track_deleted', {
+      track: removed,
+      index: trackIndex,
+      selectedTrackIndex: this.selectedTrackIndex
+    });
+    return removed;
   }
 }

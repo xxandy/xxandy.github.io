@@ -366,7 +366,13 @@ class AudioEngine {
    * minimum decoded chunk lookahead across active tracks, and main-thread rAF frame gap.
    */
   sampleStreamHealthTick(rafGapMs = 0) {
-    if (typeof window === 'undefined' || !window.zoomProfiler || typeof window.zoomProfiler.recordOutputTick !== 'function') return;
+    if (
+      typeof window === 'undefined' ||
+      !window.zoomProfiler ||
+      typeof window.zoomProfiler.isRealtimeTracing !== 'function' ||
+      !window.zoomProfiler.isRealtimeTracing() ||
+      typeof window.zoomProfiler.recordOutputTick !== 'function'
+    ) return;
     const ctx = this.audioCtx;
     if (!ctx || ctx.state !== 'running') return;
 
@@ -2021,12 +2027,14 @@ class AudioEngine {
     const tick = () => {
       if (!this.isPlaying || !this.audioCtx) return;
 
-      const nowPerf = performance.now();
-      const rafGapMs = this._lastRafPerfMs > 0 ? Math.max(0, nowPerf - this._lastRafPerfMs) : 0;
-      this._lastRafPerfMs = nowPerf;
-      this._telemetryFrameCounter++;
-      if ((this._telemetryFrameCounter % 3) === 1 || rafGapMs > 28) {
-        this.sampleStreamHealthTick(rafGapMs);
+      if (window.zoomProfiler && typeof window.zoomProfiler.isRealtimeTracing === 'function' && window.zoomProfiler.isRealtimeTracing()) {
+        const nowPerf = performance.now();
+        const rafGapMs = this._lastRafPerfMs > 0 ? Math.max(0, nowPerf - this._lastRafPerfMs) : 0;
+        this._lastRafPerfMs = nowPerf;
+        this._telemetryFrameCounter++;
+        if ((this._telemetryFrameCounter % 3) === 1 || rafGapMs > 28) {
+          this.sampleStreamHealthTick(rafGapMs);
+        }
       }
 
       const rawElapsed = Math.max(0, this.audioCtx.currentTime - this.playbackStartTime);

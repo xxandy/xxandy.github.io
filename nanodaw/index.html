@@ -2,16 +2,19 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex">
   <meta name="googlebot" content="noindex, nofollow, noarchive, nosnippet, noimageindex">
   <title>NANOdaw - Browser Multitrack Player</title>
   <meta name="description" content="NANOdaw - Instant in-browser multitrack audio playback, custom mix sharing, and marker navigation.">
+  <meta name="theme-color" content="#0e121a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="icon" type="image/svg+xml" href="nanodaw_logo.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=50">
+  <link rel="stylesheet" href="styles.css?v=94">
 </head>
 <body>
   <!-- Top App Navigation -->
@@ -22,12 +25,20 @@
           <img src="nanodaw_logo.svg" alt="NANOdaw" class="app-logo-img">
         </div>
         <span class="app-title">NANOdaw</span>
-        <span class="version-badge" id="appVersionBadge">v50</span>
+        <span class="version-badge" id="appVersionBadge">v94</span>
       </div>
       <div class="project-title-badge" id="projectTitle">Loading...</div>
     </div>
 
     <div class="header-actions">
+      <!-- Audio Export button to the left of the Existing Export button -->
+      <button class="btn btn-secondary btn-header-action" id="btnAudioExport" title="Export Audio (Full Mix or Individual Tracks)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/>
+        </svg>
+        <span class="btn-label-desktop">Audio Export</span>
+      </button>
+
       <!-- Export button always visible -->
       <button class="btn btn-secondary btn-header-action" id="btnExportProject" title="Download Project JSON">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
@@ -64,12 +75,20 @@
         </svg>
       </button>
 
-      <!-- Play / Stop Toggle Hero Button (No text, green triangle when stopped, red square when playing) -->
-      <button class="transport-btn btn-play-hero" id="btnPlay" title="Play (Space)">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-          <polygon points="6 4 20 12 6 20 6 4"/>
-        </svg>
-      </button>
+      <!-- Fixed-width Play + Record slot: during recording, REC disappears and Play/Stop expands to full combined width with zero shift -->
+      <div class="transport-play-rec-slot" id="transportPlayRecSlot">
+        <!-- Play / Stop Toggle Hero Button (No text, green triangle when stopped, red square when playing/recording) -->
+        <button class="transport-btn btn-play-hero" id="btnPlay" title="Play (Space)">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+            <polygon points="6 4 20 12 6 20 6 4"/>
+          </svg>
+        </button>
+
+        <!-- Record Button (Record onto New Track) -->
+        <button class="transport-btn btn-record" id="btnRecord" title="Record onto New Track (R)">
+          <span class="record-dot"></span>
+        </button>
+      </div>
 
       <!-- Compact Add Marker Button (+ ⚑) -->
       <button class="btn btn-secondary btn-compact-marker" id="btnAddMarker" title="Add Marker at Playhead (Shift+M)">
@@ -294,6 +313,14 @@
 
         <div class="divider-text" style="margin: 12px 0 8px 0;">DIAGNOSTICS & PROFILING</div>
 
+        <!-- Tracing Mode Runtime Toggle -->
+        <div class="tools-row">
+          <span class="tools-row-label" id="tracingModeRowLabel">Tracing Mode:</span>
+          <button type="button" class="btn btn-secondary" id="overlayBtnToggleTracingMode" aria-labelledby="tracingModeRowLabel overlayBtnToggleTracingMode" style="padding: 6px 12px; font-size: 11px;">
+            Interactive
+          </button>
+        </div>
+
         <!-- Get Profile Button in Settings Overlay -->
         <div class="tools-actions-stack">
           <button class="btn btn-primary" id="overlayBtnGetProfile" style="width: 100%; justify-content: center; padding: 10px; background: linear-gradient(135deg, #0284c7, #4f46e5); border: none; font-weight: 600; box-shadow: 0 2px 8px rgba(2, 132, 199, 0.3);">
@@ -357,6 +384,401 @@
     </div>
   </div>
 
+  <!-- Audio Export Modal -->
+  <div class="modal-backdrop hidden" id="audioExportModal" style="display: none;">
+    <div class="modal-card" style="max-width: 480px;">
+      <div class="modal-header">
+        <h3 style="display:flex; align-items:center; gap:8px;">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="color:var(--accent-cyan);">
+            <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/>
+          </svg>
+          Audio Export
+        </h3>
+        <button class="btn-close-modal" id="btnCloseAudioExportModal">&times;</button>
+      </div>
+      <div class="modal-body" style="display:flex; flex-direction:column; gap:16px;">
+        <div>
+          <label style="display:block; font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:6px;">Export Content:</label>
+          <select class="input-styled" id="audioExportTarget" style="width:100%; cursor:pointer;">
+            <option value="mix">Full mix (applies volume / mute / solo)</option>
+          </select>
+        </div>
+
+        <div>
+          <label style="display:block; font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:6px;">Audio Format:</label>
+          <div style="display:flex; gap:18px;">
+            <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
+              <input type="radio" name="exportFormat" value="wav" id="exportFormatWav" checked>
+              <span>WAV <small style="color:var(--text-muted);">(Lossless, Sample-Accurate)</small></span>
+            </label>
+            <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
+              <input type="radio" name="exportFormat" value="mp3" id="exportFormatMp3">
+              <span>MP3 <small style="color:var(--text-muted);">(192 kbps)</small></span>
+            </label>
+          </div>
+        </div>
+
+        <div class="export-info-box" id="exportInfoBox" style="background:rgba(255,255,255,0.04); border-radius:8px; padding:10px 12px; font-size:12px; color:var(--text-secondary); border:1px solid rgba(255,255,255,0.06); line-height:1.45;">
+          Full mix renders all active project tracks mixed together with active volume, mute, and solo settings.
+        </div>
+
+        <div class="export-progress hidden" id="audioExportProgress" style="display:flex; align-items:center; gap:10px; font-size:13px; color:var(--accent-cyan);">
+          <div class="loading-spinner" style="width:18px; height:18px; border-width:2px;"></div>
+          <span id="audioExportProgressText">Rendering audio...</span>
+        </div>
+
+        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:8px;">
+          <button class="btn btn-secondary" id="btnCancelAudioExport">Cancel</button>
+          <button class="btn btn-primary" id="btnStartAudioExport" style="background:var(--accent-cyan); color:#000; font-weight:600;">
+            Download Audio
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Record Setup Modal -->
+  <div class="modal-backdrop hidden" id="recordSetupModal" style="display: none;">
+    <div class="modal-card" style="max-width: 500px;">
+      <div class="modal-header" style="flex-direction:column; align-items:stretch; gap:12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <h3 style="display:flex; align-items:center; gap:8px;" id="recordModalHeaderTitle">
+            <span style="display:inline-block; width:12px; height:12px; border-radius:50%; background:#ef4444; box-shadow:0 0 8px #ef4444;"></span>
+            Record / Metronome Setup
+          </h3>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <button type="button" class="btn btn-secondary btn-modal-log" id="btnRecModalGetLog" title="Download Realtime Diagnostic Log">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
+              </svg>
+              <span>Log</span>
+            </button>
+            <button class="btn-close-modal" id="btnCloseRecordSetupModal">&times;</button>
+          </div>
+        </div>
+
+        <!-- Tab Switcher: Record vs Metronome Track -->
+        <div style="display:flex; background:rgba(255,255,255,0.06); padding:3px; border-radius:8px; gap:4px;">
+          <button id="tabBtnRecord" type="button" class="btn" style="flex:1; padding:6px 12px; font-size:12.5px; font-weight:600; border-radius:6px; background:#ef4444; color:#fff; border:none; cursor:pointer;">
+            🎙️ Audio Record
+          </button>
+          <button id="tabBtnMetronome" type="button" class="btn" style="flex:1; padding:6px 12px; font-size:12.5px; font-weight:600; border-radius:6px; background:transparent; color:var(--text-secondary); border:none; cursor:pointer;">
+            ⏱️ Metronome Track
+          </button>
+        </div>
+      </div>
+      <div class="modal-body" style="display:flex; flex-direction:column; gap:16px;">
+        <!-- Tab 1: Audio Record Content -->
+        <div id="tabContentRecord" style="display:flex; flex-direction:column; gap:14px;">
+          <div class="record-device-group">
+            <label for="recordDeviceSelect" class="record-field-label">Input Device:</label>
+            <select class="input-styled record-select-control" id="recordDeviceSelect" name="recordDeviceSelect">
+              <option value="">Default Microphone</option>
+            </select>
+          </div>
+
+          <div class="record-channel-row" id="recordChannelRow">
+            <div class="record-channel-label-row">
+              <label for="recordChannelSelect" class="record-field-label" style="margin-bottom:0;">Input Channel / Pair:</label>
+              <span id="recordChannelStatusBadge" class="record-channel-badge" role="status" aria-live="polite">1 ch active</span>
+            </div>
+            <select class="input-styled record-select-control" id="recordChannelSelect" name="recordChannelSelect">
+              <option value="mono:0">Input 1 (Mono)</option>
+            </select>
+          </div>
+
+          <!-- Controls + Vertical VU Meter Flex Row (aligns top of Mic Preamp Boost to bottom of NANOdaw sync) -->
+          <div style="display:flex; gap:12px; align-items:stretch;">
+            <!-- Left Side: Controls Column -->
+            <div style="flex:1; display:flex; flex-direction:column; gap:10px; min-width:0;">
+              
+              <!-- Hardware/System Preamp Auto Gain Toggle -->
+              <div style="background:rgba(255,255,255,0.03); border:1px solid var(--border-color); border-radius:8px; padding:8px 12px; display:flex; align-items:center;">
+                <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:12.5px; font-weight:600; color:#fff; margin:0;">
+                  <input type="checkbox" id="recordAutoGain" style="width:16px; height:16px; accent-color:var(--accent-cyan); cursor:pointer;">
+                  <span>Mic Preamp Boost (Auto Gain)</span>
+                </label>
+              </div>
+
+              <!-- NANOdaw Internal Gain Control & Noise Filter Toggle (OFF by default, ON/OFF label removed) -->
+              <div style="background:rgba(255,255,255,0.03); border:1px solid var(--border-color); border-radius:8px; padding:8px 12px; display:flex; align-items:center;">
+                <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:12.5px; font-weight:600; color:#fff; margin:0;">
+                  <input type="checkbox" id="recordInternalGain" style="width:16px; height:16px; accent-color:var(--accent-cyan); cursor:pointer;">
+                  <span>NANOdaw Internal Gain & Noise Filter</span>
+                </label>
+              </div>
+
+              <!-- NANOdaw sync Container -->
+              <div style="background:rgba(239, 68, 68, 0.08); border:1px solid rgba(239, 68, 68, 0.25); border-radius:8px; padding:11px 12px;">
+                <div style="display:flex; align-items:center; gap:10px; font-weight:600; font-size:13px; color:#fff;">
+                  <input type="checkbox" id="record2PassSync" name="recordNanodawSync" checked style="width:16px; height:16px; accent-color:#ef4444; cursor:pointer; margin:0;">
+                  <label for="record2PassSync" style="cursor:pointer; margin:0;">NANOdaw sync</label>
+                </div>
+
+                <!-- Unified Single-Pass NANOdaw Sync Options (visible when record2PassSync is checked) -->
+                <div id="container2PassSync" style="margin-top:10px; margin-left:24px; display:flex; flex-direction:column; gap:9px;">
+                  <!-- Common Sync Beat Parameters (shared by both NANOdaw sync modes) -->
+                  <div class="sync-common-beats-row">
+                    <div class="sync-inline-field">
+                      <label for="syncTrackFirstBeat">First beat to sync:</label>
+                      <input type="number" id="syncTrackFirstBeat" name="syncTrackFirstBeat" class="input-styled" value="5" min="1" max="64" style="width:52px; padding:3px 6px; font-size:12px;">
+                    </div>
+                    <div class="sync-inline-field">
+                      <label for="syncTrackNumBeats">Beats to sync:</label>
+                      <input type="number" id="syncTrackNumBeats" name="syncTrackNumBeats" class="input-styled" value="4" min="1" max="16" style="width:52px; padding:3px 6px; font-size:12px;">
+                    </div>
+                  </div>
+
+                  <fieldset class="sync-mode-fieldset">
+                    <legend class="visually-hidden">NANOdaw sync reference mode</legend>
+
+                    <!-- Option 1: Backing Track / Metronome Sync (Default) -->
+                    <div style="display:flex; flex-direction:column; gap:6px;">
+                      <div style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; color:#fff;">
+                        <input type="radio" name="pass1GuideMode" id="guideModeTrack" value="track" checked style="accent-color:#ef4444; cursor:pointer; margin:0;">
+                        <label for="guideModeTrack" style="cursor:pointer; margin:0;">Backing Track / Metronome Sync</label>
+                      </div>
+                      <div id="guideTrackSubOptions" style="margin-left:22px; display:flex; flex-direction:column; gap:6px; font-size:11.5px; color:var(--text-secondary);">
+                        <div id="syncGuideTrackRow" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                          <label for="syncGuideTrackSelect" id="syncGuideTrackLabel" style="margin:0;">Guide Track:</label>
+                          <select id="syncGuideTrackSelect" name="syncGuideTrackSelect" class="input-styled" style="padding:3px 8px; font-size:12px; max-width:240px;">
+                            <option value="">None</option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- Option 2: Metronome Synth Beats (Just-In-Time Metronome, No Guide Track Needed) -->
+                    <div style="display:flex; flex-direction:column; gap:6px;">
+                      <div style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; color:#fff;">
+                        <input type="radio" name="pass1GuideMode" id="guideModeSynth" value="synth" style="accent-color:#ef4444; cursor:pointer; margin:0;">
+                        <label for="guideModeSynth" style="cursor:pointer; margin:0;">Metronome Synth Beats</label>
+                      </div>
+                      <div id="guideSynthSubOptions" style="margin-left:22px; display:none; flex-direction:column; gap:6px; font-size:11.5px; color:var(--text-secondary);">
+                        <div style="display:flex; align-items:center; gap:6px;">
+                          <label for="syncSynthTempo" style="margin:0;">Tempo:</label>
+                          <input type="number" id="syncSynthTempo" name="syncSynthTempo" class="input-styled" value="90" min="40" max="240" style="width:65px; padding:3px 6px; font-size:12px;">
+                          <span>BPM</span>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                          <div style="display:flex; align-items:center; gap:6px; color:#fff;">
+                            <input type="checkbox" id="syncMetronomeOn" name="syncMetronomeOn" checked style="accent-color:#ef4444; cursor:pointer; margin:0;">
+                            <label for="syncMetronomeOn" style="cursor:pointer; margin:0;">Metronome ON during take</label>
+                          </div>
+                          <div id="syncMetronomeVolWrap" style="display:flex; align-items:center; gap:4px; transition:opacity 0.15s ease;">
+                            <label for="syncMetronomeVolume" style="margin:0;">Volume:</label>
+                            <input type="text" id="syncMetronomeVolume" name="syncMetronomeVolume" class="input-styled" value="0dB" style="width:55px; padding:3px 6px; font-size:12px;" placeholder="0dB">
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </fieldset>
+                </div>
+
+                <!-- System-Latency Fallback (visible when record2PassSync is unchecked) -->
+                <div id="containerSinglePass" style="margin-top:10px; margin-left:24px; display:none; flex-direction:column; gap:9px;">
+                  <div style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; color:#fff;">
+                    <input type="checkbox" id="singleMetronomeOn" name="singleMetronomeOn" style="accent-color:#ef4444; cursor:pointer; margin:0;">
+                    <label for="singleMetronomeOn" style="cursor:pointer; margin:0;">Metronome ON (realtime click during recording)</label>
+                  </div>
+                  <div id="singleMetronomeSubOptions" style="margin-left:22px; display:none; align-items:center; gap:12px; font-size:11.5px; color:var(--text-secondary);">
+                    <div style="display:flex; align-items:center; gap:6px;">
+                      <label for="singleMetronomeTempo" style="margin:0;">Tempo:</label>
+                      <input type="number" id="singleMetronomeTempo" name="singleMetronomeTempo" class="input-styled" value="90" min="40" max="240" style="width:65px; padding:3px 6px; font-size:12px;">
+                      <span>BPM</span>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:4px;">
+                      <label for="singleMetronomeVolume" style="margin:0;">Volume:</label>
+                      <input type="text" id="singleMetronomeVolume" name="singleMetronomeVolume" class="input-styled" value="0dB" style="width:55px; padding:3px 6px; font-size:12px;" placeholder="0dB">
+                    </div>
+                  </div>
+                  <p style="margin:2px 0 0 0; font-size:11px; color:rgba(255,255,255,0.45); line-height:1.4;">
+                    Without NANOdaw sync, track placement relies on system-reported audio latency.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right Side: Vertical VU Meter Strip + Superimposed Peak Sensitivity Slider -->
+            <div id="recordVUMeterContainer" class="record-vu-meter-strip sync-active" title="Live Microphone Level & Peak Detection Sensitivity" style="opacity:0.35; filter:grayscale(1); pointer-events:none; transition:opacity 0.25s ease, filter 0.25s ease;">
+              <!-- Top Indicators: Clip LED + Peak Detected Badge (with protruding scrolling green triangle trail on the left) -->
+              <div class="vu-top-indicators">
+                <div id="recordVUClipIndicator" style="width:8px; height:8px; border-radius:50%; background:rgba(239,68,68,0.25); border:1px solid rgba(239,68,68,0.5); transition:background 0.08s, box-shadow 0.08s;" title="Clip Warning"></div>
+                <div class="vu-peak-row" id="vuPeakRow">
+                  <div id="vuPeakTriangleTrail" class="vu-peak-triangle-trail" aria-hidden="true"></div>
+                  <div id="recordVUPeakBadge" class="vu-peak-badge" title="Flashes when a sync tap peak is detected">PEAK</div>
+                </div>
+              </div>
+
+              <!-- VU Label (VU in Mono, L · R in Stereo) -->
+              <div id="recordVUModeLabel" class="vu-mode-label">VU</div>
+
+              <!-- Meter Bar(s) + Superimposed Vertical Sensitivity Slider Stack -->
+              <div class="vu-meter-stack-wrap" id="vuMeterStackWrap">
+                <div class="vu-bars-pair" id="vuBarsPair">
+                  <div id="recordVUMeterTrack" class="vu-meter-track-inner">
+                    <!-- Active Detection Zone Tint Above Threshold -->
+                    <div id="vuSensZoneFill" class="vu-sens-zone-fill"></div>
+                    <!-- Live Level Fill (Mono or Left) -->
+                    <div id="recordVUMeterBar" style="width:100%; height:0%; background:linear-gradient(to top, #10b981 0%, #10b981 65%, #f59e0b 82%, #ef4444 100%); border-radius:3px; transition:height 0.03s ease-out; position:relative; z-index:2;"></div>
+                    <!-- Peak Hold Line -->
+                    <div id="recordVUMeterPeak" style="position:absolute; left:0; right:0; bottom:0%; height:2px; background:#fff; box-shadow:0 0 3px #fff; display:none; pointer-events:none; z-index:3;"></div>
+                  </div>
+
+                  <div id="recordVUMeterTrackR" class="vu-meter-track-inner vu-meter-track-right" style="display:none;">
+                    <!-- Active Detection Zone Tint Above Threshold -->
+                    <div id="vuSensZoneFillR" class="vu-sens-zone-fill"></div>
+                    <!-- Live Level Fill (Right) -->
+                    <div id="recordVUMeterBarR" style="width:100%; height:0%; background:linear-gradient(to top, #10b981 0%, #10b981 65%, #f59e0b 82%, #ef4444 100%); border-radius:3px; transition:height 0.03s ease-out; position:relative; z-index:2;"></div>
+                    <!-- Peak Hold Line (Right) -->
+                    <div id="recordVUMeterPeakR" style="position:absolute; left:0; right:0; bottom:0%; height:2px; background:#fff; box-shadow:0 0 3px #fff; display:none; pointer-events:none; z-index:3;"></div>
+                  </div>
+                </div>
+
+                <!-- Superimposed Peak Detection Sensitivity Slider (visible ONLY when NANOdaw sync uses peak detection) -->
+                <div id="peakSensitivityOverlay" class="vu-sens-overlay" title="Peak Detection Sensitivity — drag down for quieter taps (more eager), drag up to ignore louder background noise">
+                  <div id="vuSensThresholdLine" class="vu-sens-threshold-line">
+                    <span id="vuSensThumb" class="vu-sens-thumb" aria-hidden="true"></span>
+                  </div>
+                  <input
+                    type="range"
+                    id="peakSensitivitySlider"
+                    class="vu-sens-range"
+                    min="-54"
+                    max="0"
+                    step="1"
+                    value="-24"
+                    aria-label="Peak detection sensitivity"
+                    aria-valuetext="-24 dB threshold (68% sensitivity)"
+                  >
+                </div>
+              </div>
+
+              <!-- dB & Sensitivity Readout (with overlaid THRESHOLD badge while dragging handle) -->
+              <div id="recordVUMeterDb" style="font-size:7.5px; font-family:var(--font-mono, monospace); color:var(--text-muted); margin-top:3px; text-align:center; line-height:1;">INIT</div>
+              <div id="vuSensReadoutWrap" class="vu-sens-readout-wrap">
+                <span id="vuThresholdDragLabel" class="vu-threshold-drag-label" hidden aria-hidden="true">THRESHOLD</span>
+                <div id="recordVUSensReadout" class="vu-sens-readout" title="Active Peak Trigger Threshold">-24dB</div>
+              </div>
+
+              <!-- Permission-Denied Two-Tap Interactive Overlay (Hybrid A + C) -->
+              <div id="vuPermDeniedOverlay" class="vu-perm-denied-overlay" hidden>
+                <button
+                  type="button"
+                  id="btnVuPermStripTrigger"
+                  class="vu-perm-strip-btn"
+                  aria-label="Microphone permission denied. Tap to arm microphone permission request"
+                >
+                  <span class="vu-perm-top-icon" aria-hidden="true">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path d="M12 2a3 3 0 0 0-3 3v6.2l5.85 5.85A3 3 0 0 0 15 11V5a3 3 0 0 0-3-3Z" fill="rgba(254, 202, 202, 0.9)" stroke="#fecaca" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                      <path d="M9 9.5v1.5a3 3 0 0 0 4.55 2.57" stroke="#fecaca" stroke-width="1.6" stroke-linecap="round"/>
+                      <path d="M19 11a7 7 0 0 1-1.35 4.13M5 11a7 7 0 0 0 10.22 6.2M12 18v4M8.5 22h7" stroke="#fca5a5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                      <line x1="3" y1="3" x2="21" y2="21" stroke="#ef4444" stroke-width="2.6" stroke-linecap="round"/>
+                    </svg>
+                  </span>
+                  <span class="vu-perm-mid-retry" aria-hidden="true">↻</span>
+                  <span class="vu-perm-bottom-tag" aria-hidden="true">DENIED</span>
+                </button>
+
+                <!-- Protruding Left Confirmation Banner (2nd tap triggers getUserMedia) -->
+                <button
+                  type="button"
+                  id="btnVuPermConfirmBanner"
+                  class="vu-perm-protrude-banner"
+                  hidden
+                >
+                  <span class="vu-perm-banner-mic" aria-hidden="true">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="9" y="2" width="6" height="11" rx="3"></rect>
+                      <path d="M5 10a7 7 0 0 0 14 0"></path>
+                      <line x1="12" y1="17" x2="12" y2="21"></line>
+                      <line x1="8.5" y1="21" x2="15.5" y2="21"></line>
+                    </svg>
+                  </span>
+                  <span id="vuPermBannerText" class="vu-perm-banner-text">Tap again to allow</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Metronome Track Generator Content -->
+        <div id="tabContentMetronome" style="display:none; flex-direction:column; gap:14px;">
+          <div>
+            <label style="display:block; font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:6px;">Track Name:</label>
+            <input type="text" id="metroTrackName" class="input-styled" value="Metronome 1" style="width:100%; padding:6px 10px; font-size:13px;">
+          </div>
+
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+            <div>
+              <label style="display:block; font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:6px;">Tempo (BPM):</label>
+              <input type="number" id="metroTempo" class="input-styled" value="90" min="40" max="240" style="width:100%; padding:6px 10px; font-size:13px;">
+            </div>
+            <div>
+              <label style="display:block; font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:6px;">Beats per Measure:</label>
+              <input type="number" id="metroBeatsPerMeasure" class="input-styled" value="4" min="1" max="16" style="width:100%; padding:6px 10px; font-size:13px;">
+            </div>
+          </div>
+
+          <div>
+            <label style="display:block; font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:6px;">Duration (mm:ss):</label>
+            <input type="text" id="metroDuration" class="input-styled" value="03:00" placeholder="03:00" style="width:100%; padding:6px 10px; font-size:13px;">
+          </div>
+
+          <div style="background:rgba(56, 189, 248, 0.08); border:1px solid rgba(56, 189, 248, 0.25); border-radius:8px; padding:10px 12px; display:flex; gap:10px; align-items:flex-start;">
+            <span style="font-size:18px; line-height:1; flex-shrink:0;">⏱️</span>
+            <div style="font-size:11.5px; color:var(--text-secondary); line-height:1.45;">
+              <strong style="color:#38bdf8;">Offline Metronome Track:</strong>
+              Generates an offline synthesized audio track at the <strong>TOP of your project</strong>. Beat 1 is accented. This track can be selected for track-based sync.
+            </div>
+          </div>
+        </div>
+
+        <!-- Unified Bottom Row: Tab Action Buttons -->
+        <div class="record-modal-footer-row">
+          <div id="recordTabFooterActions" class="record-modal-footer-actions">
+            <button type="button" class="btn btn-secondary" id="btnCancelRecordSetup">Cancel</button>
+            <span id="startRecBtnWrap" class="start-rec-btn-wrap">
+              <button type="button" class="btn btn-primary btn-start-record" id="btnStartRecordingAction" disabled>
+                ⏳ Start Recording
+              </button>
+            </span>
+          </div>
+
+          <div id="metroTabFooterActions" class="record-modal-footer-actions" style="display:none;">
+            <button type="button" class="btn btn-secondary" id="btnCancelMetronome">Cancel</button>
+            <button type="button" class="btn btn-primary" id="btnGoMetronome" style="background:#38bdf8; color:#0f172a; font-weight:700; box-shadow:0 0 12px rgba(56,189,248,0.4);">
+              Go (Generate Track)
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Active Recording Floating HUD -->
+  <div class="recording-hud hidden" id="recordingHUD" style="display: none;">
+    <div class="hud-left">
+      <span class="hud-rec-badge" id="hudRecBadge">
+        <span class="hud-rec-dot"></span>
+        <span id="hudRecStatusText">SYNC</span>
+      </span>
+      <span class="hud-timer" id="hudTimer">00:00.0</span>
+    </div>
+
+    <div class="hud-triangles-strip" id="hudSyncTriangles" aria-hidden="true"></div>
+    <span id="hudLiveAlert" class="visually-hidden" role="alert" aria-atomic="true"></span>
+
+    <div class="hud-right">
+      <button type="button" class="btn btn-secondary btn-hud-log" id="btnHudGetLog" title="Download Realtime Diagnostic Log" aria-label="Download diagnostic log">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+
   <!-- Loading Overlay -->
   <div class="loading-overlay" id="loadingOverlay">
     <div class="loading-spinner"></div>
@@ -366,16 +788,48 @@
     </div>
   </div>
 
+  <!-- Delete Track Irreversible Confirmation Dialog -->
+  <dialog id="deleteTrackConfirmDialog" class="confirm-dialog" closedby="any" aria-labelledby="deleteTrackConfirmTitle">
+    <div class="confirm-dialog-card">
+      <h3 id="deleteTrackConfirmTitle" class="confirm-dialog-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="3 6 5 6 21 6"></polyline>
+          <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+          <path d="M10 11v6"></path>
+          <path d="M14 11v6"></path>
+          <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+        </svg>
+        <span>Delete Track?</span>
+      </h3>
+      <p id="deleteTrackConfirmDesc" class="confirm-dialog-desc">
+        Permanently delete this track? This action is irreversible and cannot be undone.
+      </p>
+      <form method="dialog" class="confirm-dialog-actions">
+        <button type="submit" value="cancel" class="btn btn-secondary" id="btnCancelDeleteTrack" autofocus>Cancel</button>
+        <button type="submit" value="delete" class="btn btn-danger-confirm" id="btnConfirmDeleteTrack">Delete Track</button>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Disappearing Guide Track Guidance Popup -->
+  <div id="guideTrackEmptyHintPopup" class="guide-track-hint-popup" role="status" aria-live="polite" hidden>
+    <div class="guide-track-hint-title">⏱️ Generate a Metronome Track first</div>
+    <div class="guide-track-hint-body">
+      Open the <strong>Metronome Track</strong> tab above to generate a reference track first.
+    </div>
+  </div>
+
   <!-- App Toast Notification -->
   <div class="app-toast" id="appToast"></div>
 
   <!-- Script Modules -->
-  <script src="js/profiler.js?v=50"></script>
-  <script src="js/mp3-decoder.js?v=50"></script>
-  <script src="js/state-manager.js?v=50"></script>
-  <script src="js/waveform-cache.js?v=50"></script>
-  <script src="js/audio-engine.js?v=50"></script>
-  <script src="js/timeline-ui.js?v=50"></script>
-  <script src="js/app.js?v=50"></script>
+  <script src="js/lame.min.js"></script>
+  <script src="js/profiler.js?v=94"></script>
+  <script src="js/mp3-decoder.js?v=94"></script>
+  <script src="js/state-manager.js?v=94"></script>
+  <script src="js/waveform-cache.js?v=94"></script>
+  <script src="js/audio-engine.js?v=94"></script>
+  <script src="js/timeline-ui.js?v=94"></script>
+  <script src="js/app.js?v=94"></script>
 </body>
 </html>

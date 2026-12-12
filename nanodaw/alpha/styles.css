@@ -2936,9 +2936,22 @@ dialog::backdrop {
   gap: 10px;
 }
 
+#overlayBtnToggleTracingMode {
+  min-block-size: 28px;
+  min-inline-size: 24px;
+}
+
+#overlayBtnToggleTracingMode:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
 @media (pointer: coarse) {
   .vu-perm-protrude-banner {
     min-block-size: 44px;
+  }
+  #overlayBtnToggleTracingMode {
+    min-block-size: 36px;
   }
 }
 

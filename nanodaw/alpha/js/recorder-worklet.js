@@ -45,6 +45,7 @@ class NanodawRecorderProcessor extends AudioWorkletProcessor {
     this.channelPeaks = new Float32Array(this.maxTrackedChannels);
 
     // Zero-overhead audio-thread telemetry counters & pre-allocated 6KB anomaly ring buffer (0 GC inside process)
+    this.realtimeTracing = false;
     this.processCalls = 0;
     this.emptyInputCalls = 0;
     this.lastInputChannels = 0;
@@ -110,6 +111,9 @@ class NanodawRecorderProcessor extends AudioWorkletProcessor {
         }
         if (typeof data.isRecording === 'boolean') {
           this.isRecording = data.isRecording;
+        }
+        if (typeof data.realtimeTracing === 'boolean') {
+          this.realtimeTracing = data.realtimeTracing;
         }
         if (typeof data.resetSampleCounter === 'boolean' && data.resetSampleCounter) {
           this.totalSamplesProcessed = 0;
@@ -310,28 +314,32 @@ class NanodawRecorderProcessor extends AudioWorkletProcessor {
 
     if (!ch0 || ch0.length === 0) {
       this.emptyInputCalls++;
-      this.recordAnomaly(2, this.totalSamplesProcessed, curTime, 0, 0);
+      if (this.realtimeTracing) {
+        this.recordAnomaly(2, this.totalSamplesProcessed, curTime, 0, 0);
+      }
       this.prevWorkletTime = curTime;
       return true;
     }
 
     const len = ch0.length; // Typically 128 frames in standard Web Audio
-    if (len !== 128) {
-      this.unexpectedFrameLenCount++;
-    }
-    if (this.prevWorkletTime >= 0 && curTime > 0) {
-      const dtSec = curTime - this.prevWorkletTime;
-      const dtMs = dtSec * 1000;
-      const expectedSec = this.prevFrameLen / sr;
-      if (dtMs > this.maxQuantumTimeDeltaMs) this.maxQuantumTimeDeltaMs = dtMs;
-      if (dtMs >= 0 && dtMs < this.minQuantumTimeDeltaMs) this.minQuantumTimeDeltaMs = dtMs;
-      if (Math.abs(dtSec - expectedSec) > expectedSec * 0.45) {
-        this.quantumTimeGapCount++;
-        this.recordAnomaly(1, this.totalSamplesProcessed, curTime, dtMs, expectedSec * 1000);
+    if (this.realtimeTracing) {
+      if (len !== 128) {
+        this.unexpectedFrameLenCount++;
       }
+      if (this.prevWorkletTime >= 0 && curTime > 0) {
+        const dtSec = curTime - this.prevWorkletTime;
+        const dtMs = dtSec * 1000;
+        const expectedSec = this.prevFrameLen / sr;
+        if (dtMs > this.maxQuantumTimeDeltaMs) this.maxQuantumTimeDeltaMs = dtMs;
+        if (dtMs >= 0 && dtMs < this.minQuantumTimeDeltaMs) this.minQuantumTimeDeltaMs = dtMs;
+        if (Math.abs(dtSec - expectedSec) > expectedSec * 0.45) {
+          this.quantumTimeGapCount++;
+          this.recordAnomaly(1, this.totalSamplesProcessed, curTime, dtMs, expectedSec * 1000);
+        }
+      }
+      this.prevWorkletTime = curTime;
+      this.prevFrameLen = len;
     }
-    this.prevWorkletTime = curTime;
-    this.prevFrameLen = len;
 
     const trackedCh = Math.min(this.maxTrackedChannels, chCount);
 
@@ -415,34 +423,36 @@ class NanodawRecorderProcessor extends AudioWorkletProcessor {
       detectSrc = srcL;
     }
 
-    // Zero-GC audio stream integrity check: detect sudden zeroed blocks & unsmoothed inter-quantum sample jumps
-    let blockPeakL = 0;
-    let maxInternalDiffL = 0;
-    for (let i = 0; i < len; i++) {
-      const v = srcL[i];
-      const a = v < 0 ? -v : v;
-      if (a > blockPeakL) blockPeakL = a;
-      if (i > 0) {
-        const d = v - srcL[i - 1];
-        const ad = d < 0 ? -d : d;
-        if (ad > maxInternalDiffL) maxInternalDiffL = ad;
+    // Zero-GC audio stream integrity check (active only when Realtime Audio tracing is enabled)
+    if (this.realtimeTracing) {
+      let blockPeakL = 0;
+      let maxInternalDiffL = 0;
+      for (let i = 0; i < len; i++) {
+        const v = srcL[i];
+        const a = v < 0 ? -v : v;
+        if (a > blockPeakL) blockPeakL = a;
+        if (i > 0) {
+          const d = v - srcL[i - 1];
+          const ad = d < 0 ? -d : d;
+          if (ad > maxInternalDiffL) maxInternalDiffL = ad;
+        }
       }
-    }
-    if (blockPeakL === 0 && this.prevBlockPeak > 0.004) {
-      this.zeroDropBlockCount++;
-      this.recordAnomaly(3, this.totalSamplesProcessed, curTime, this.prevBlockPeak, 0);
-    }
-    if (this.hasPrevSample && len > 1) {
-      const bDiff = srcL[0] - this.prevLastSampleL;
-      const absBDiff = bDiff < 0 ? -bDiff : bDiff;
-      if (absBDiff > 0.14 && absBDiff > maxInternalDiffL * 4.2) {
-        this.boundaryJumpCount++;
-        this.recordAnomaly(4, this.totalSamplesProcessed, curTime, absBDiff, maxInternalDiffL);
+      if (blockPeakL === 0 && this.prevBlockPeak > 0.004) {
+        this.zeroDropBlockCount++;
+        this.recordAnomaly(3, this.totalSamplesProcessed, curTime, this.prevBlockPeak, 0);
       }
+      if (this.hasPrevSample && len > 1) {
+        const bDiff = srcL[0] - this.prevLastSampleL;
+        const absBDiff = bDiff < 0 ? -bDiff : bDiff;
+        if (absBDiff > 0.14 && absBDiff > maxInternalDiffL * 4.2) {
+          this.boundaryJumpCount++;
+          this.recordAnomaly(4, this.totalSamplesProcessed, curTime, absBDiff, maxInternalDiffL);
+        }
+      }
+      this.prevBlockPeak = blockPeakL;
+      this.prevLastSampleL = srcL[len - 1];
+      this.hasPrevSample = true;
     }
-    this.prevBlockPeak = blockPeakL;
-    this.prevLastSampleL = srcL[len - 1];
-    this.hasPrevSample = true;
 
     // Low-overhead sample-accurate transient detection using user sensitivity threshold
     if (this.detectTransients) {
@@ -530,7 +540,9 @@ class NanodawRecorderProcessor extends AudioWorkletProcessor {
         }
         if (!nextBuf) {
           this.poolMisses++;
-          this.recordAnomaly(5, this.totalSamplesProcessed, curTime, 0, 0);
+          if (this.realtimeTracing) {
+            this.recordAnomaly(5, this.totalSamplesProcessed, curTime, 0, 0);
+          }
         }
         this.activeBuffer = nextBuf || new Float32Array(this.chunkSize);
 
@@ -542,7 +554,9 @@ class NanodawRecorderProcessor extends AudioWorkletProcessor {
           }
           if (!nextBufR) {
             this.poolMisses++;
-            this.recordAnomaly(5, this.totalSamplesProcessed, curTime, 1, 0);
+            if (this.realtimeTracing) {
+              this.recordAnomaly(5, this.totalSamplesProcessed, curTime, 1, 0);
+            }
           }
           this.activeBufferR = nextBufR || new Float32Array(this.chunkSize);
           this.writeIndex = 0;
