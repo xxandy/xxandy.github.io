@@ -1,3 +1,9 @@
 # Private documentation & business plans
 pvtdocs/
 nanodaw/pvtdocs/
+
+# Excluded multitrack song projects (archived offline, never published to GitHub)
+nanodaw/projects/
+nanodaw/alpha/projects/
+projects/
+alpha/projects/
