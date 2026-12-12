@@ -40,6 +40,8 @@
     AUDIO_SEEK: 23,
     AUDIO_LOOP_TOGGLE: 24,
     AUDIO_CTX_RESUME: 25,
+    AUDIO_RENDER_UNDERRUN: 26,
+    AUDIO_LONGTASK: 27,
 
     // Mixer & Tracks
     TRACK_VOLUME: 30,
@@ -86,6 +88,8 @@
     REC_POST_PROCESS: 84,
     REC_STOP_COMPLETE: 85,
     REC_ERROR: 86,
+    REC_CHUNK_JITTER: 87,
+    REC_WORKLET_ANOMALY: 88,
 
     // System Telemetry & Errors
     SYSTEM_ERROR: 90
@@ -117,6 +121,8 @@
     23: 'AUDIO_SEEK',
     24: 'AUDIO_LOOP_TOGGLE',
     25: 'AUDIO_CTX_RESUME',
+    26: 'AUDIO_RENDER_UNDERRUN',
+    27: 'AUDIO_LONGTASK',
 
     30: 'TRACK_VOLUME',
     31: 'TRACK_MUTE',
@@ -159,6 +165,8 @@
     84: 'REC_POST_PROCESS',
     85: 'REC_STOP_COMPLETE',
     86: 'REC_ERROR',
+    87: 'REC_CHUNK_JITTER',
+    88: 'REC_WORKLET_ANOMALY',
 
     90: 'SYSTEM_ERROR'
   };
@@ -217,8 +225,307 @@
       this.recordingSession = null;
       this._lastPersistMs = 0;
 
+      // Pre-allocated zero-GC TypedArray streaming buffer telemetry (~36 KB fixed static RAM)
+      this._outCap = 1024; // ~50-65s of output FIFO & clock ticks at ~16-20 Hz
+      this._outRing = new Float32Array(this._outCap * 6); // [tPerfMs, ctxSec, cushionMs, rafGapMs, lookaheadSec, modeFlag]
+      this._outWrite = 0;
+      this._outStats = this._makeEmptyOutStats();
+      this._prevOutPerfMs = 0;
+      this._prevOutCtxSec = 0;
+
+      this._chunkCap = 512; // ~44s of every 4096-frame worklet chunk arrival
+      this._chunkRing = new Float32Array(this._chunkCap * 5); // [tPerfMs, interChunkMs, ctxSec, frames, peakAmp]
+      this._chunkWrite = 0;
+      this._chunkStats = this._makeEmptyChunkStats();
+
+      this._ltCap = 128; // Main-thread LongTask observer ring (2 KB)
+      this._ltRing = new Float64Array(this._ltCap * 2); // [startTimeMs, durationMs]
+      this._ltWrite = 0;
+
+      this._lastWorkletStreamTelemetry = null;
+
       this._recoverUnfinishedSession();
       this.initWasm();
+      this._initLongTaskObserver();
+    }
+
+    _makeEmptyOutStats() {
+      return {
+        tickCount: 0,
+        minOutputCushionMs: Infinity,
+        maxOutputCushionMs: 0,
+        sumOutputCushionMs: 0,
+        cushionSampleCount: 0,
+        cushionDipCount: 0,
+        clockSlipCount: 0,
+        maxClockSlipMs: 0,
+        rafStallsOver25ms: 0,
+        rafStallsOver50ms: 0,
+        maxRafGapMs: 0,
+        chunkStarvationCount: 0
+      };
+    }
+
+    _makeEmptyChunkStats() {
+      return {
+        chunkCount: 0,
+        minInterChunkMs: Infinity,
+        maxInterChunkMs: 0,
+        sumInterChunkMs: 0,
+        lateChunkCount: 0,
+        backToBackBurstCount: 0,
+        nominalChunkMs: 0
+      };
+    }
+
+    _initLongTaskObserver() {
+      if (typeof PerformanceObserver === 'undefined') return;
+      try {
+        const obs = new PerformanceObserver((list) => {
+          const entries = list.getEntries();
+          for (let i = 0; i < entries.length; i++) {
+            const e = entries[i];
+            const slot = (this._ltWrite % this._ltCap) * 2;
+            this._ltRing[slot] = e.startTime;
+            this._ltRing[slot + 1] = e.duration;
+            this._ltWrite++;
+            this.logEvent(STEP.AUDIO_LONGTASK, {
+              opType: OP.SYSTEM,
+              duration: e.duration,
+              extraData: Math.round(e.duration)
+            });
+          }
+        });
+        obs.observe({ entryTypes: ['longtask'] });
+      } catch (_) {}
+    }
+
+    resetStreamWindow() {
+      this._prevOutPerfMs = 0;
+      this._prevOutCtxSec = 0;
+    }
+
+    /**
+     * Zero-allocation hot-path tick for WebAudio output cushion, clock slip, rAF jank, and chunk lookahead.
+     * modeFlag: 1 = playback, 2 = recording (no playback), 3 = full-duplex playback + recording
+     */
+    recordOutputTick(nowPerfMs, ctxTimeSec, outputCushionMs, rafGapMs, minChunkLookaheadSec, modeFlag) {
+      const slot = (this._outWrite % this._outCap) * 6;
+      this._outRing[slot] = nowPerfMs;
+      this._outRing[slot + 1] = ctxTimeSec;
+      this._outRing[slot + 2] = outputCushionMs;
+      this._outRing[slot + 3] = rafGapMs;
+      this._outRing[slot + 4] = minChunkLookaheadSec;
+      this._outRing[slot + 5] = modeFlag;
+      this._outWrite++;
+
+      const st = this._outStats;
+      st.tickCount++;
+
+      if (outputCushionMs >= 0) {
+        if (outputCushionMs < st.minOutputCushionMs) st.minOutputCushionMs = outputCushionMs;
+        if (outputCushionMs > st.maxOutputCushionMs) st.maxOutputCushionMs = outputCushionMs;
+        st.sumOutputCushionMs += outputCushionMs;
+        st.cushionSampleCount++;
+        if (outputCushionMs > 0 && outputCushionMs < 6.0 && st.cushionSampleCount > 2) {
+          st.cushionDipCount++;
+          this.logEvent(STEP.AUDIO_RENDER_UNDERRUN, {
+            opType: (modeFlag & 2) ? OP.RECORD : OP.TRANSPORT,
+            duration: outputCushionMs,
+            extraData: 1
+          });
+        }
+      }
+
+      if (rafGapMs > 0) {
+        if (rafGapMs > st.maxRafGapMs) st.maxRafGapMs = rafGapMs;
+        if (rafGapMs > 25) st.rafStallsOver25ms++;
+        if (rafGapMs > 50) {
+          st.rafStallsOver50ms++;
+          this.logEvent(STEP.AUDIO_LONGTASK, {
+            opType: (modeFlag & 2) ? OP.RECORD : OP.TRANSPORT,
+            duration: rafGapMs,
+            extraData: Math.round(rafGapMs)
+          });
+        }
+      }
+
+      if (minChunkLookaheadSec >= 0 && minChunkLookaheadSec < 0.05) {
+        st.chunkStarvationCount++;
+        this.logEvent(STEP.AUDIO_RENDER_UNDERRUN, {
+          opType: OP.TRANSPORT,
+          duration: minChunkLookaheadSec * 1000,
+          extraData: 3
+        });
+      }
+
+      if (this._prevOutPerfMs > 0 && nowPerfMs > this._prevOutPerfMs) {
+        const wallDeltaMs = nowPerfMs - this._prevOutPerfMs;
+        const ctxDeltaMs = (ctxTimeSec - this._prevOutCtxSec) * 1000;
+        // Only evaluate clock slip across normal contiguous intervals (< 600ms) where ctxTime didn't jump from suspension
+        if (wallDeltaMs >= 20 && wallDeltaMs < 600 && ctxDeltaMs >= 0) {
+          const slipMs = wallDeltaMs - ctxDeltaMs;
+          if (slipMs > st.maxClockSlipMs) st.maxClockSlipMs = slipMs;
+          if (slipMs > Math.max(18, wallDeltaMs * 0.35)) {
+            st.clockSlipCount++;
+            this.logEvent(STEP.AUDIO_RENDER_UNDERRUN, {
+              opType: (modeFlag & 2) ? OP.RECORD : OP.TRANSPORT,
+              duration: slipMs,
+              extraData: 2
+            });
+          }
+        }
+      }
+      this._prevOutPerfMs = nowPerfMs;
+      this._prevOutCtxSec = ctxTimeSec;
+    }
+
+    /**
+     * Zero-allocation hot-path record of each 4096-frame audio chunk arriving from Recorder AudioWorklet.
+     */
+    recordRecChunkArrival(nowPerfMs, interChunkMs, ctxTimeSec, frames, peakAmp, nominalMs) {
+      const slot = (this._chunkWrite % this._chunkCap) * 5;
+      this._chunkRing[slot] = nowPerfMs;
+      this._chunkRing[slot + 1] = interChunkMs;
+      this._chunkRing[slot + 2] = ctxTimeSec;
+      this._chunkRing[slot + 3] = frames;
+      this._chunkRing[slot + 4] = peakAmp;
+      this._chunkWrite++;
+
+      const st = this._chunkStats;
+      st.chunkCount++;
+      if (nominalMs > 0) st.nominalChunkMs = nominalMs;
+
+      if (interChunkMs > 0) {
+        if (interChunkMs < st.minInterChunkMs) st.minInterChunkMs = interChunkMs;
+        if (interChunkMs > st.maxInterChunkMs) st.maxInterChunkMs = interChunkMs;
+        st.sumInterChunkMs += interChunkMs;
+        const refNom = nominalMs > 0 ? nominalMs : 85.33;
+        if (interChunkMs > refNom * 1.85) {
+          st.lateChunkCount++;
+          this.logEvent(STEP.REC_CHUNK_JITTER, {
+            opType: OP.RECORD,
+            duration: interChunkMs,
+            extraData: Math.round(interChunkMs)
+          });
+        } else if (interChunkMs < refNom * 0.25 && frames >= 2048) {
+          st.backToBackBurstCount++;
+        }
+      }
+    }
+
+    /**
+     * Store single-shot AudioWorklet stream anomaly report (sent on stop or log download, never per quantum).
+     */
+    recordWorkletStreamTelemetry(report) {
+      if (!report) return;
+      this._lastWorkletStreamTelemetry = report;
+      const totalAnom = (report.quantumTimeGapCount || 0) + (report.emptyInputCalls || 0) +
+        (report.zeroDropBlockCount || 0) + (report.boundaryJumpCount || 0) + (report.poolMisses || 0);
+      if (totalAnom > 0) {
+        this.logEvent(STEP.REC_WORKLET_ANOMALY, {
+          opType: OP.RECORD,
+          extraData: totalAnom
+        });
+      }
+    }
+
+    _exportStreamTelemetry() {
+      const outTotal = this._outWrite;
+      const outCount = Math.min(outTotal, this._outCap);
+      const outStart = outTotal > this._outCap ? outTotal - this._outCap : 0;
+      const outSeries = [];
+      const outAnomalies = [];
+      const modeLabel = (m) => (m === 3 ? 'rec+play' : m === 2 ? 'rec' : 'play');
+
+      for (let i = 0; i < outCount; i++) {
+        const idx = ((outStart + i) % this._outCap) * 6;
+        const tMs = Number(this._outRing[idx].toFixed(2));
+        const ctxS = Number(this._outRing[idx + 1].toFixed(4));
+        const cushMs = Number(this._outRing[idx + 2].toFixed(2));
+        const rafMs = Number(this._outRing[idx + 3].toFixed(2));
+        const lookS = Number(this._outRing[idx + 4].toFixed(2));
+        const mode = modeLabel(this._outRing[idx + 5] | 0);
+        const row = { t_ms: tMs, ctx_s: ctxS, cushion_ms: cushMs, raf_ms: rafMs, lookahead_s: lookS, mode };
+        outSeries.push(row);
+        if ((cushMs > 0 && cushMs < 8) || rafMs > 35 || (lookS >= 0 && lookS < 0.2)) {
+          outAnomalies.push(row);
+        }
+      }
+
+      const chkTotal = this._chunkWrite;
+      const chkCount = Math.min(chkTotal, this._chunkCap);
+      const chkStart = chkTotal > this._chunkCap ? chkTotal - this._chunkCap : 0;
+      const chunkSeries = [];
+      const nomMs = this._chunkStats.nominalChunkMs || 85.33;
+      const chunkSpikes = [];
+
+      for (let i = 0; i < chkCount; i++) {
+        const idx = ((chkStart + i) % this._chunkCap) * 5;
+        const tMs = Number(this._chunkRing[idx].toFixed(2));
+        const dtMs = Number(this._chunkRing[idx + 1].toFixed(2));
+        const ctxS = Number(this._chunkRing[idx + 2].toFixed(4));
+        const frames = this._chunkRing[idx + 3] | 0;
+        const peak = Number(this._chunkRing[idx + 4].toFixed(5));
+        const item = { t_ms: tMs, dt_ms: dtMs, ctx_s: ctxS, frames, peak };
+        chunkSeries.push(item);
+        if (dtMs > nomMs * 1.65 || (dtMs > 0 && dtMs < nomMs * 0.30 && frames >= 2048)) {
+          chunkSpikes.push(item);
+        }
+      }
+
+      const ltTotal = this._ltWrite;
+      const ltCount = Math.min(ltTotal, this._ltCap);
+      const ltStart = ltTotal > this._ltCap ? ltTotal - this._ltCap : 0;
+      const longTasks = [];
+      for (let i = 0; i < ltCount; i++) {
+        const idx = ((ltStart + i) % this._ltCap) * 2;
+        longTasks.push({
+          start_ms: Number(this._ltRing[idx].toFixed(2)),
+          duration_ms: Number(this._ltRing[idx + 1].toFixed(2))
+        });
+      }
+
+      const os = this._outStats;
+      const cs = this._chunkStats;
+      const meanCushion = os.cushionSampleCount > 0 ? Number((os.sumOutputCushionMs / os.cushionSampleCount).toFixed(2)) : null;
+      const interSamples = Math.max(0, cs.chunkCount - 1);
+      const meanInterChunk = interSamples > 0 ? Number((cs.sumInterChunkMs / interSamples).toFixed(2)) : null;
+
+      return {
+        outputStream: {
+          summary: {
+            ticksRecorded: os.tickCount,
+            minOutputCushionMs: os.minOutputCushionMs === Infinity ? null : Number(os.minOutputCushionMs.toFixed(2)),
+            meanOutputCushionMs: meanCushion,
+            maxOutputCushionMs: os.cushionSampleCount > 0 ? Number(os.maxOutputCushionMs.toFixed(2)) : null,
+            cushionDipCount: os.cushionDipCount,
+            clockSlipCount: os.clockSlipCount,
+            maxClockSlipMs: Number(os.maxClockSlipMs.toFixed(2)),
+            rafStallsOver25ms: os.rafStallsOver25ms,
+            rafStallsOver50ms: os.rafStallsOver50ms,
+            maxRafGapMs: Number(os.maxRafGapMs.toFixed(2)),
+            chunkStarvationCount: os.chunkStarvationCount
+          },
+          anomalies: outAnomalies,
+          recentTicks: outSeries.slice(-450) // ~25-30 seconds of continuous ticks
+        },
+        recordingChunks: {
+          summary: {
+            chunksReceived: cs.chunkCount,
+            nominalChunkMs: cs.nominalChunkMs ? Number(cs.nominalChunkMs.toFixed(2)) : null,
+            minInterChunkMs: cs.minInterChunkMs === Infinity ? null : Number(cs.minInterChunkMs.toFixed(2)),
+            meanInterChunkMs: meanInterChunk,
+            maxInterChunkMs: cs.maxInterChunkMs > 0 ? Number(cs.maxInterChunkMs.toFixed(2)) : null,
+            lateChunkCount: cs.lateChunkCount,
+            backToBackBurstCount: cs.backToBackBurstCount
+          },
+          jitterSpikes: chunkSpikes,
+          recentChunks: chunkSeries.slice(-320) // ~27 seconds of every single 4096-frame chunk
+        },
+        workletAudioThread: this._lastWorkletStreamTelemetry,
+        mainThreadLongTasks: longTasks
+      };
     }
 
     _recoverUnfinishedSession() {
@@ -534,6 +841,14 @@
       this.diagLogs = [];
       this.diagSeq = 0;
       this.recordingSession = null;
+      this._outWrite = 0;
+      this._outStats = this._makeEmptyOutStats();
+      this._prevOutPerfMs = 0;
+      this._prevOutCtxSec = 0;
+      this._chunkWrite = 0;
+      this._chunkStats = this._makeEmptyChunkStats();
+      this._ltWrite = 0;
+      this._lastWorkletStreamTelemetry = null;
     }
 
     /**
@@ -676,6 +991,7 @@
           recoveredUnfinishedSession,
           persistedLastSession
         },
+        audioStreamTelemetry: this._exportStreamTelemetry(),
         stepDictionary: STEP_NAMES,
         stepStats,
         events
@@ -692,7 +1008,8 @@
         data.recordingDiagnostics.recoveredUnfinishedSession ||
         data.recordingDiagnostics.persistedLastSession
       );
-      if (!data || (data.events.length === 0 && !hasDiag)) {
+      const hasStream = Boolean(this._outWrite > 0 || this._chunkWrite > 0 || this._ltWrite > 0 || this._lastWorkletStreamTelemetry);
+      if (!data || (data.events.length === 0 && !hasDiag && !hasStream)) {
         return { success: false, message: 'No activity recorded yet.' };
       }
 

@@ -2039,34 +2039,43 @@ class TimelineUI {
 
   updateVUMeters() {
     if (!this.audio.isPlaying) {
-      document.querySelectorAll('.vu-led.lit').forEach(led => led.classList.remove('lit'));
+      if (this._vuLedsWereLit) {
+        document.querySelectorAll('.vu-led.lit').forEach(led => led.classList.remove('lit'));
+        this._vuLedsWereLit = false;
+      }
       return;
     }
 
-    // Update track VU meters on desktop
-    this.audio.tracks.forEach((track, idx) => {
-      const peak = this.audio.getTrackPeak(idx);
-      const vuMeter = document.getElementById(`vu_${idx}`);
-      if (vuMeter) {
-        const leds = vuMeter.querySelectorAll('.vu-led');
+    const nowMs = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    if (this._lastVuUiUpdateMs && (nowMs - this._lastVuUiUpdateMs) < 48) {
+      return;
+    }
+    this._lastVuUiUpdateMs = nowMs;
+    this._vuLedsWereLit = true;
+
+    // Update desktop track-header VU meters only when not in compact mobile layout
+    if (!this.isMobile()) {
+      this.audio.tracks.forEach((track, idx) => {
+        const vuMeter = document.getElementById(`vu_${idx}`);
+        if (!vuMeter) return;
+        const peak = this.audio.getTrackPeak(idx);
+        const leds = vuMeter._cachedLeds || (vuMeter._cachedLeds = vuMeter.querySelectorAll('.vu-led'));
         const litCount = Math.floor(peak * (leds.length + 1));
-        leds.forEach((led, i) => {
-          if (i < litCount) led.classList.add('lit');
-          else led.classList.remove('lit');
-        });
-      }
-    });
+        for (let i = 0; i < leds.length; i++) {
+          leds[i].classList.toggle('lit', i < litCount);
+        }
+      });
+    }
 
     // Update Selected Track Inspector Pane VU meter
-    const selectedIdx = this.state.selectedTrackIndex;
-    const selectedPeak = this.audio.getTrackPeak(selectedIdx);
     if (this.paneVuMeter) {
-      const paneLeds = this.paneVuMeter.querySelectorAll('.vu-led');
+      const selectedIdx = this.state.selectedTrackIndex;
+      const selectedPeak = this.audio.getTrackPeak(selectedIdx);
+      const paneLeds = this.paneVuMeter._cachedLeds || (this.paneVuMeter._cachedLeds = this.paneVuMeter.querySelectorAll('.vu-led'));
       const litCount = Math.floor(selectedPeak * (paneLeds.length + 1));
-      paneLeds.forEach((led, i) => {
-        if (i < litCount) led.classList.add('lit');
-        else led.classList.remove('lit');
-      });
+      for (let i = 0; i < paneLeds.length; i++) {
+        paneLeds[i].classList.toggle('lit', i < litCount);
+      }
     }
   }
 

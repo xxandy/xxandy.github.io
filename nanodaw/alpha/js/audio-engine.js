@@ -152,6 +152,13 @@ class AudioEngine {
     this.dialogSilenceGain = null;
     this.isDialogSilencePlaying = false;
 
+    const ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+    this.isAndroidPlatform = /Android/i.test(ua);
+    this.isIOSPlatform = /iPad|iPhone|iPod/.test(ua) || (typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    this._analyserScratch = new Uint8Array(256);
+    this._lastRafPerfMs = 0;
+    this._telemetryFrameCounter = 0;
+
     // Subscribe to state updates
     this.state.subscribe((type, payload) => this.handleStateChange(type, payload));
 
@@ -333,6 +340,95 @@ class AudioEngine {
   }
 
   /**
+   * Platform-tuned AudioContext buffer headroom (seconds):
+   * - Android: 55ms (~20 WebAudio 128-frame quanta in Chromium's PushPullFIFO) to absorb big.LITTLE CPU governor dips
+   * - iOS/iPadOS: 30ms (~10-11 quanta, up from 2.67ms 'interactive') for extra headroom on older iPhones/iPads
+   * - Desktop: 25ms (~1024 frames) for glitch-free multitrack mixing
+   */
+  getTargetAudioLatencyHint() {
+    if (this.isAndroidPlatform) return 0.055;
+    if (this.isIOSPlatform) return 0.030;
+    return 0.025;
+  }
+
+  /**
+   * Future schedule lead-in (seconds) when starting/seeking multitrack playback so every track's
+   * AudioBufferSourceNode.start(when, offset) locks onto the exact same future hardware sample frame.
+   */
+  getPlaybackScheduleLeadSec() {
+    if (this.isAndroidPlatform) return 0.045;
+    if (this.isIOSPlatform) return 0.028;
+    return 0.020;
+  }
+
+  /**
+   * Zero-allocation stream health probe: measures WebAudio output FIFO cushion via getOutputTimestamp(),
+   * minimum decoded chunk lookahead across active tracks, and main-thread rAF frame gap.
+   */
+  sampleStreamHealthTick(rafGapMs = 0) {
+    if (typeof window === 'undefined' || !window.zoomProfiler || typeof window.zoomProfiler.recordOutputTick !== 'function') return;
+    const ctx = this.audioCtx;
+    if (!ctx || ctx.state !== 'running') return;
+
+    const nowPerf = performance.now();
+    let cushionMs = -1;
+    if (typeof ctx.getOutputTimestamp === 'function') {
+      try {
+        const ts = ctx.getOutputTimestamp();
+        if (ts && typeof ts.contextTime === 'number' && ts.contextTime > 0 && typeof ts.performanceTime === 'number' && ts.performanceTime > 0) {
+          const projectedCtx = ts.contextTime + Math.max(0, (nowPerf - ts.performanceTime) / 1000);
+          cushionMs = Math.max(0, (ctx.currentTime - projectedCtx) * 1000);
+        }
+      } catch (_) {}
+    }
+
+    let minLookaheadSec = -1;
+    if (this.isPlaying && this.tracks && this.tracks.length > 0) {
+      const renderPos = this.getRenderPlayheadPosition();
+      const states = this.state ? this.state.tracksState : null;
+      let hasAnySolo = false;
+      if (states) {
+        for (let i = 0; i < states.length; i++) {
+          if (states[i] && states[i].solo) { hasAnySolo = true; break; }
+        }
+      }
+      for (let i = 0; i < this.tracks.length; i++) {
+        const trk = this.tracks[i];
+        if (!trk || !trk.chunks || trk.chunks.length === 0) continue;
+        const st = states && states[i] ? states[i] : null;
+        if (st && (st.mute || (hasAnySolo && !st.solo))) continue;
+        const trkEnd = (trk.offset || 0) + (trk.duration || 0);
+        if (renderPos >= trkEnd - 0.02) continue;
+        const rel = Math.max(0, renderPos - (trk.offset || 0));
+        const curIdx = this.getTrackChunkIndexAtTime(trk, rel);
+        let contiguousEndRel = rel;
+        let foundDecoded = false;
+        for (let k = curIdx; k < trk.chunks.length; k++) {
+          const c = trk.chunks[k];
+          if (c && c.status === 'decoded' && c.buffer) {
+            contiguousEndRel = c.startTime + c.duration;
+            foundDecoded = true;
+          } else {
+            break;
+          }
+        }
+        if (!foundDecoded) {
+          minLookaheadSec = 0;
+          break;
+        }
+        const ahead = (contiguousEndRel >= (trk.duration || 0) - 0.05) ? 999 : Math.max(0, contiguousEndRel - rel);
+        if (minLookaheadSec < 0 || ahead < minLookaheadSec) {
+          minLookaheadSec = ahead;
+        }
+      }
+    }
+
+    const modeFlag = (this.isPlaying ? 1 : 0) | (this.isRecording ? 2 : 0);
+    if (modeFlag === 0) return;
+    window.zoomProfiler.recordOutputTick(nowPerf, ctx.currentTime, cushionMs, rafGapMs, minLookaheadSec, modeFlag);
+  }
+
+  /**
    * Lazily instantiate and unlock the master AudioContext inside a user gesture
    */
   getOrCreateAudioContext() {
@@ -342,13 +438,22 @@ class AudioEngine {
         console.error('Web Audio API is not supported in this browser.');
         return null;
       }
+      const targetLatencyHint = this.getTargetAudioLatencyHint();
+      let appliedHint = targetLatencyHint;
       try {
-        this.audioCtx = new AudioCtxClass({ latencyHint: 'interactive' });
+        this.audioCtx = new AudioCtxClass({ latencyHint: targetLatencyHint });
       } catch (_) {
+        const categoryFallback = this.isAndroidPlatform ? 'playback' : 'balanced';
+        appliedHint = categoryFallback;
         try {
-          this.audioCtx = new AudioCtxClass();
+          this.audioCtx = new AudioCtxClass({ latencyHint: categoryFallback });
         } catch (__) {
-          this.audioCtx = null;
+          appliedHint = 'default';
+          try {
+            this.audioCtx = new AudioCtxClass();
+          } catch (___) {
+            this.audioCtx = null;
+          }
         }
       }
 
@@ -358,6 +463,7 @@ class AudioEngine {
           window.zoomProfiler.logDiag('AUDIO_CTX_CREATED', {
             state: ctxRef.state,
             sampleRate: ctxRef.sampleRate,
+            requestedLatencyHint: appliedHint,
             baseLatency: typeof ctxRef.baseLatency === 'number' ? Number(ctxRef.baseLatency.toFixed(5)) : null,
             outputLatency: typeof ctxRef.outputLatency === 'number' ? Number(ctxRef.outputLatency.toFixed(5)) : null,
             destChannelCount: ctxRef.destination ? ctxRef.destination.channelCount : null,
@@ -842,14 +948,27 @@ class AudioEngine {
 
     this.emit('initial_playback_ready', { time: initialPlayhead });
 
-    // Phase 2: Stream remaining chunks progressively across tracks
-    const maxChunks = Math.max(...this.tracks.map(t => t.chunks ? t.chunks.length : 0));
+    // Phase 2: Stream remaining chunks progressively across tracks (deferring non-urgent main-thread WASM decodes
+    // while recording or playing with >= 35s already buffered ahead to avoid mobile CPU/GC contention)
+    const maxChunks = Math.max(0, ...this.tracks.map(t => t.chunks ? t.chunks.length : 0));
     for (let k = 0; k < maxChunks; k++) {
       for (let t of this.tracks) {
-        if (t.chunks && t.chunks[k] && t.chunks[k].status === 'undecoded') {
+        while (t.chunks && t.chunks[k] && t.chunks[k].status === 'undecoded') {
+          if (this.isRecording || this.isPlaying) {
+            const renderPos = this.getRenderPlayheadPosition();
+            const chunkTimelineStart = (t.offset || 0) + t.chunks[k].startTime;
+            if (this.isRecording && !this.isPlaying) {
+              await new Promise(r => setTimeout(r, 220));
+              continue;
+            }
+            if (chunkTimelineStart - renderPos > 35.0) {
+              await new Promise(r => setTimeout(r, 200));
+              continue;
+            }
+          }
           await this.decodeTrackChunk(t.index, k);
-          // 8ms micro-yield keeps UI 60fps silky smooth
-          await new Promise(r => setTimeout(r, 8));
+          await new Promise(r => setTimeout(r, (this.isPlaying || this.isRecording) ? 28 : 10));
+          break;
         }
       }
     }
@@ -1195,11 +1314,11 @@ class AudioEngine {
           });
         }
 
-        // If currently playing, seamlessly schedule this newly ready chunk only if within lookahead!
+        // If currently playing, seamlessly schedule this newly ready chunk if within 2-chunk lookahead!
         if (this.isPlaying) {
           const relTime = Math.max(0, this.getRenderPlayheadPosition() - track.offset);
           const currentChunkIdx = this.getTrackChunkIndexAtTime(track, relTime);
-          if (chunkIndex === currentChunkIdx || chunkIndex === currentChunkIdx + 1) {
+          if (chunkIndex >= currentChunkIdx && chunkIndex <= currentChunkIdx + 2) {
             this.scheduleSingleChunk(track, chunk);
           }
         }
@@ -1225,8 +1344,8 @@ class AudioEngine {
       const relTime = Math.max(0, targetTime - track.offset);
       const targetChunkIdx = this.getTrackChunkIndexAtTime(track, relTime);
 
-      // Prioritize target chunk and immediate adjacent chunks
-      for (let k of [targetChunkIdx, targetChunkIdx + 1]) {
+      // Prioritize target chunk and next 2 chunks (~40-60s ahead)
+      for (let k of [targetChunkIdx, targetChunkIdx + 1, targetChunkIdx + 2]) {
         if (track.chunks[k] && track.chunks[k].status === 'undecoded') {
           this.decodeTrackChunk(trackIndex, k);
         }
@@ -1325,11 +1444,17 @@ class AudioEngine {
 
     this.playbackEpoch++;
     this.isPlaying = true;
+    const leadSec = this.getPlaybackScheduleLeadSec();
     const startAudioTime = (typeof when === 'number' && when >= this.audioCtx.currentTime)
       ? when
-      : this.audioCtx.currentTime;
+      : (this.audioCtx.currentTime + leadSec);
     this.playbackStartTime = startAudioTime;
     this.playbackStartOffset = this.playheadPosition;
+    this._lastRafPerfMs = 0;
+    this._telemetryFrameCounter = 0;
+    if (typeof window !== 'undefined' && window.zoomProfiler && typeof window.zoomProfiler.resetStreamWindow === 'function') {
+      window.zoomProfiler.resetStreamWindow();
+    }
 
     // Ensure chunks at playhead are prioritized
     this.prioritizeSeek(this.playheadPosition);
@@ -1371,16 +1496,21 @@ class AudioEngine {
 
       const audioNow = this.audioCtx.currentTime;
       const chunkAudioStartTime = this.playbackStartTime + (chunkStart - this.playbackStartOffset);
-      source._scheduledStartTime = chunkAudioStartTime;
+      // Lock onto playbackStartTime when starting/seeking in the future, or add a 4ms IPC cushion on mid-stream catch-up
+      const effectiveStartWhen = this.playbackStartTime >= audioNow
+        ? this.playbackStartTime
+        : (audioNow + 0.004);
 
-      if (chunkAudioStartTime > audioNow) {
+      if (chunkAudioStartTime >= effectiveStartWhen) {
         // Scheduled in the future at the exact hardware timestamp
+        source._scheduledStartTime = chunkAudioStartTime;
         source.start(chunkAudioStartTime, 0);
       } else {
-        // Currently playing right now; offset into the chunk buffer
-        const offsetInChunk = audioNow - chunkAudioStartTime;
+        // Starts mid-chunk at effectiveStartWhen with sample-exact buffer offset across all tracks
+        const offsetInChunk = effectiveStartWhen - chunkAudioStartTime;
         if (offsetInChunk < chunk.duration) {
-          source.start(0, Math.max(0, offsetInChunk));
+          source._scheduledStartTime = effectiveStartWhen;
+          source.start(effectiveStartWhen, Math.max(0, offsetInChunk));
         } else {
           if (this.activeSources) this.activeSources.delete(source);
           track.sourceNodes.delete(chunk.index);
@@ -1420,8 +1550,8 @@ class AudioEngine {
         const relTime = Math.max(0, currentPos - track.offset);
         const currentChunkIdx = this.getTrackChunkIndexAtTime(track, relTime);
 
-        // Schedule only current and immediate next chunk (lookahead)
-        for (let k of [currentChunkIdx, currentChunkIdx + 1]) {
+        // Schedule current and next 2 chunks (~40-60s queued ahead in WebAudio)
+        for (let k of [currentChunkIdx, currentChunkIdx + 1, currentChunkIdx + 2]) {
           const chunk = track.chunks[k];
           if (chunk && chunk.status === 'decoded' && chunk.buffer) {
             this.scheduleSingleChunk(track, chunk);
@@ -1446,14 +1576,15 @@ class AudioEngine {
             }
           };
 
-          const audioRefTime = this.playbackStartTime;
-          if (this.playheadPosition < offset) {
-            const startAt = audioRefTime + (offset - this.playheadPosition);
+          const audioRefTime = Math.max(this.audioCtx.currentTime + 0.004, this.playbackStartTime);
+          const playheadAtRef = this.playbackStartOffset + Math.max(0, audioRefTime - this.playbackStartTime);
+          if (playheadAtRef < offset) {
+            const startAt = audioRefTime + (offset - playheadAtRef);
             source._scheduledStartTime = startAt;
             source.start(startAt, 0);
-          } else {
+          } else if (playheadAtRef - offset < duration) {
             source._scheduledStartTime = audioRefTime;
-            source.start(audioRefTime, this.playheadPosition - offset);
+            source.start(audioRefTime, playheadAtRef - offset);
           }
         }
       }
@@ -1472,19 +1603,14 @@ class AudioEngine {
       const relTime = Math.max(0, renderPos - track.offset);
       const currentChunkIdx = this.getTrackChunkIndexAtTime(track, relTime);
 
-      // Ensure current chunk is scheduled
-      const curChunk = track.chunks[currentChunkIdx];
-      if (curChunk && curChunk.status === 'decoded' && curChunk.buffer) {
-        if (!track.sourceNodes || !track.sourceNodes.has(currentChunkIdx)) {
-          this.scheduleSingleChunk(track, curChunk);
-        }
-      }
-
-      // Lookahead: ensure next chunk is scheduled
-      const nextChunk = track.chunks[currentChunkIdx + 1];
-      if (nextChunk && nextChunk.status === 'decoded' && nextChunk.buffer) {
-        if (!track.sourceNodes || !track.sourceNodes.has(currentChunkIdx + 1)) {
-          this.scheduleSingleChunk(track, nextChunk);
+      // Ensure current and next 2 chunks are scheduled ahead of time
+      for (let off = 0; off <= 2; off++) {
+        const idx = currentChunkIdx + off;
+        const cand = track.chunks[idx];
+        if (cand && cand.status === 'decoded' && cand.buffer) {
+          if (!track.sourceNodes || !track.sourceNodes.has(idx)) {
+            this.scheduleSingleChunk(track, cand);
+          }
         }
       }
 
@@ -1790,8 +1916,11 @@ class AudioEngine {
 
     if (this.isPlaying && this.audioCtx) {
       this.playbackEpoch++;
-      this.playbackStartTime = this.audioCtx.currentTime;
+      this.playbackStartTime = this.audioCtx.currentTime + this.getPlaybackScheduleLeadSec();
       this.playbackStartOffset = this.playheadPosition;
+      if (typeof window !== 'undefined' && window.zoomProfiler && typeof window.zoomProfiler.resetStreamWindow === 'function') {
+        window.zoomProfiler.resetStreamWindow();
+      }
       this.scheduleTrackSources();
     }
 
@@ -1887,8 +2016,18 @@ class AudioEngine {
    * High frequency loop to update playhead position and handle end of playback / loop
    */
   startPlayheadTracker() {
+    this._lastRafPerfMs = performance.now();
+    this._telemetryFrameCounter = 0;
     const tick = () => {
       if (!this.isPlaying || !this.audioCtx) return;
+
+      const nowPerf = performance.now();
+      const rafGapMs = this._lastRafPerfMs > 0 ? Math.max(0, nowPerf - this._lastRafPerfMs) : 0;
+      this._lastRafPerfMs = nowPerf;
+      this._telemetryFrameCounter++;
+      if ((this._telemetryFrameCounter % 3) === 1 || rafGapMs > 28) {
+        this.sampleStreamHealthTick(rafGapMs);
+      }
 
       const rawElapsed = Math.max(0, this.audioCtx.currentTime - this.playbackStartTime);
       const renderPos = this.playbackStartOffset + rawElapsed;
@@ -1919,7 +2058,7 @@ class AudioEngine {
       // Check lookahead scheduling using the Web Audio render head (only while renderPos is still inside project duration)
       if (renderPos < totalDur) {
         this.checkScheduleLookahead();
-        this.prioritizeSeek(renderPos + 15.0);
+        this.prioritizeSeek(renderPos + 24.0);
       }
 
       this.emit('time_update', { time: this.playheadPosition });
@@ -1935,20 +2074,28 @@ class AudioEngine {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    this._lastRafPerfMs = 0;
+    if (typeof window !== 'undefined' && window.zoomProfiler && typeof window.zoomProfiler.resetStreamWindow === 'function') {
+      window.zoomProfiler.resetStreamWindow();
+    }
   }
 
   /**
-   * Get real-time peak levels for VU meters
+   * Get real-time peak levels for VU meters (zero-allocation reusable scratch buffer)
    */
   getTrackPeak(index) {
     const track = this.tracks[index];
     if (!track || !track.analyserNode || !this.isPlaying) return 0;
 
-    const data = new Uint8Array(track.analyserNode.frequencyBinCount);
+    const binCount = track.analyserNode.frequencyBinCount || 32;
+    if (!this._analyserScratch || this._analyserScratch.length < binCount) {
+      this._analyserScratch = new Uint8Array(Math.max(256, binCount));
+    }
+    const data = this._analyserScratch.subarray(0, binCount);
     track.analyserNode.getByteTimeDomainData(data);
 
     let maxVal = 0;
-    for (let i = 0; i < data.length; i++) {
+    for (let i = 0; i < binCount; i++) {
       const val = Math.abs((data[i] - 128) / 128);
       if (val > maxVal) maxVal = val;
     }
@@ -1957,11 +2104,15 @@ class AudioEngine {
 
   getMasterPeak() {
     if (!this.masterAnalyser || !this.isPlaying) return 0;
-    const data = new Uint8Array(this.masterAnalyser.frequencyBinCount);
+    const binCount = this.masterAnalyser.frequencyBinCount || 64;
+    if (!this._analyserScratch || this._analyserScratch.length < binCount) {
+      this._analyserScratch = new Uint8Array(Math.max(256, binCount));
+    }
+    const data = this._analyserScratch.subarray(0, binCount);
     this.masterAnalyser.getByteTimeDomainData(data);
 
     let maxVal = 0;
-    for (let i = 0; i < data.length; i++) {
+    for (let i = 0; i < binCount; i++) {
       const val = Math.abs((data[i] - 128) / 128);
       if (val > maxVal) maxVal = val;
     }

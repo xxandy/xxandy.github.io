@@ -12,8 +12,10 @@ class NanodawRecorderProcessor extends AudioWorkletProcessor {
     this.bufferPool = [];
     this.bufferPoolR = [];
 
-    // Pre-allocate 8 standby chunk buffers per channel in the audio thread
-    for (let i = 0; i < 8; i++) {
+    // Pre-allocate 24 standby chunk buffers per channel (~2.05s of zero-GC audio-thread cushion @ 48kHz)
+    this.initialPoolDepth = 24;
+    this.maxPoolCap = 32;
+    for (let i = 0; i < this.initialPoolDepth; i++) {
       this.bufferPool.push(new Float32Array(this.chunkSize));
       this.bufferPoolR.push(new Float32Array(this.chunkSize));
     }
@@ -42,7 +44,7 @@ class NanodawRecorderProcessor extends AudioWorkletProcessor {
     this.channelEnvs = new Float32Array(this.maxTrackedChannels);
     this.channelPeaks = new Float32Array(this.maxTrackedChannels);
 
-    // Zero-overhead audio-thread telemetry counters (read only on ping_diag or first quantum)
+    // Zero-overhead audio-thread telemetry counters & pre-allocated 6KB anomaly ring buffer (0 GC inside process)
     this.processCalls = 0;
     this.emptyInputCalls = 0;
     this.lastInputChannels = 0;
@@ -52,16 +54,33 @@ class NanodawRecorderProcessor extends AudioWorkletProcessor {
     this.ch1Peak = 0;
     this.firstProcessReported = false;
 
+    this.anomalyCap = 256; // 256 slots * 6 Float32s = 6,144 bytes static RAM
+    this.anomalyBuf = new Float32Array(this.anomalyCap * 6);
+    this.anomalyWriteCount = 0;
+    this.prevWorkletTime = -1;
+    this.prevFrameLen = 128;
+    this.prevBlockPeak = 0;
+    this.prevLastSampleL = 0;
+    this.hasPrevSample = false;
+    this.quantumTimeGapCount = 0;
+    this.zeroDropBlockCount = 0;
+    this.boundaryJumpCount = 0;
+    this.unexpectedFrameLenCount = 0;
+    this.maxQuantumTimeDeltaMs = 0;
+    this.minQuantumTimeDeltaMs = 999999;
+    this.minPoolAvailable = this.bufferPool.length;
+    this.minPoolRAvailable = this.bufferPoolR.length;
+
     this.port.onmessage = (e) => {
       const data = e.data;
       if (!data) return;
 
       if (data.type === 'recycle_buffer') {
         // Recycle returned buffers back into standby pools with zero GC allocation
-        if (data.buffer && data.buffer.byteLength === this.chunkSize * 4 && this.bufferPool.length < 16) {
+        if (data.buffer && data.buffer.byteLength === this.chunkSize * 4 && this.bufferPool.length < this.maxPoolCap) {
           this.bufferPool.push(new Float32Array(data.buffer));
         }
-        if (data.bufferR && data.bufferR.byteLength === this.chunkSize * 4 && this.bufferPoolR.length < 16) {
+        if (data.bufferR && data.bufferR.byteLength === this.chunkSize * 4 && this.bufferPoolR.length < this.maxPoolCap) {
           this.bufferPoolR.push(new Float32Array(data.bufferR));
         }
       } else if (data.type === 'set_config') {
@@ -106,9 +125,25 @@ class NanodawRecorderProcessor extends AudioWorkletProcessor {
           this.channelEnvs.fill(0);
           this.channelPeaks.fill(0);
           this.firstProcessReported = false;
+          this.anomalyWriteCount = 0;
+          this.prevWorkletTime = -1;
+          this.prevFrameLen = 128;
+          this.prevBlockPeak = 0;
+          this.prevLastSampleL = 0;
+          this.hasPrevSample = false;
+          this.quantumTimeGapCount = 0;
+          this.zeroDropBlockCount = 0;
+          this.boundaryJumpCount = 0;
+          this.unexpectedFrameLenCount = 0;
+          this.maxQuantumTimeDeltaMs = 0;
+          this.minQuantumTimeDeltaMs = 999999;
+          this.minPoolAvailable = this.bufferPool.length;
+          this.minPoolRAvailable = this.bufferPoolR.length;
         }
       } else if (data.type === 'flush') {
         this.flushPartial();
+      } else if (data.type === 'dump_stream_telemetry') {
+        this.postStreamTelemetryDump();
       } else if (data.type === 'ping_diag') {
         const reportedCh = Math.min(this.maxTrackedChannels, Math.max(2, this.lastInputChannels));
         const peaksSnap = [];
@@ -126,7 +161,12 @@ class NanodawRecorderProcessor extends AudioWorkletProcessor {
           chunksPosted: this.chunksPosted,
           poolLen: this.bufferPool.length,
           poolRLen: this.bufferPoolR.length,
+          minPoolAvailable: this.minPoolAvailable,
           poolMisses: this.poolMisses,
+          quantumTimeGapCount: this.quantumTimeGapCount,
+          zeroDropBlockCount: this.zeroDropBlockCount,
+          boundaryJumpCount: this.boundaryJumpCount,
+          maxQuantumTimeDeltaMs: this.maxQuantumTimeDeltaMs > 0 ? Number(this.maxQuantumTimeDeltaMs.toFixed(3)) : 0,
           totalSamples: this.totalSamplesProcessed,
           ch0Peak: this.ch0Peak,
           ch1Peak: this.ch1Peak,
@@ -140,6 +180,69 @@ class NanodawRecorderProcessor extends AudioWorkletProcessor {
         this.channelPeaks.fill(0);
       }
     };
+  }
+
+  recordAnomaly(code, samplePos, curTime, metricA, metricB) {
+    const slot = (this.anomalyWriteCount % this.anomalyCap) * 6;
+    this.anomalyBuf[slot] = code;
+    this.anomalyBuf[slot + 1] = samplePos;
+    this.anomalyBuf[slot + 2] = curTime;
+    this.anomalyBuf[slot + 3] = metricA;
+    this.anomalyBuf[slot + 4] = metricB;
+    this.anomalyBuf[slot + 5] = this.bufferPool.length;
+    this.anomalyWriteCount++;
+  }
+
+  postStreamTelemetryDump() {
+    const sr = (typeof sampleRate === 'number' && sampleRate > 8000) ? sampleRate : 48000;
+    const total = this.anomalyWriteCount;
+    const count = Math.min(total, this.anomalyCap);
+    const start = total > this.anomalyCap ? total - this.anomalyCap : 0;
+    const codeNames = {
+      1: 'quantum_time_gap',
+      2: 'empty_input_quantum',
+      3: 'all_zero_drop_block',
+      4: 'boundary_discontinuity',
+      5: 'buffer_pool_miss'
+    };
+    const anomalies = [];
+    for (let i = 0; i < count; i++) {
+      const idx = ((start + i) % this.anomalyCap) * 6;
+      const code = this.anomalyBuf[idx] | 0;
+      const sPos = Math.round(this.anomalyBuf[idx + 1]);
+      anomalies.push({
+        type: codeNames[code] || `code_${code}`,
+        samplePos: sPos,
+        secInTake: Number((sPos / sr).toFixed(4)),
+        workletTimeSec: Number(this.anomalyBuf[idx + 2].toFixed(4)),
+        metricA: Number(this.anomalyBuf[idx + 3].toFixed(5)),
+        metricB: Number(this.anomalyBuf[idx + 4].toFixed(5)),
+        poolRemaining: this.anomalyBuf[idx + 5] | 0
+      });
+    }
+    this.port.postMessage({
+      type: 'worklet_stream_telemetry',
+      summary: {
+        processCalls: this.processCalls,
+        totalSamplesProcessed: this.totalSamplesProcessed,
+        durationSec: Number((this.totalSamplesProcessed / sr).toFixed(3)),
+        sampleRate: sr,
+        chunksPosted: this.chunksPosted,
+        emptyInputCalls: this.emptyInputCalls,
+        quantumTimeGapCount: this.quantumTimeGapCount,
+        zeroDropBlockCount: this.zeroDropBlockCount,
+        boundaryJumpCount: this.boundaryJumpCount,
+        unexpectedFrameLenCount: this.unexpectedFrameLenCount,
+        poolMisses: this.poolMisses,
+        minPoolAvailable: this.minPoolAvailable,
+        minPoolRAvailable: this.minPoolRAvailable,
+        currentPoolLen: this.bufferPool.length,
+        minQuantumTimeDeltaMs: this.minQuantumTimeDeltaMs < 999990 ? Number(this.minQuantumTimeDeltaMs.toFixed(3)) : null,
+        maxQuantumTimeDeltaMs: this.maxQuantumTimeDeltaMs > 0 ? Number(this.maxQuantumTimeDeltaMs.toFixed(3)) : null,
+        totalAnomaliesLogged: total
+      },
+      anomalies
+    });
   }
 
   flushPartial() {
@@ -202,12 +305,34 @@ class NanodawRecorderProcessor extends AudioWorkletProcessor {
       });
     }
 
+    const sr = (typeof sampleRate === 'number' && sampleRate > 8000) ? sampleRate : 48000;
+    const curTime = typeof currentTime === 'number' ? currentTime : 0;
+
     if (!ch0 || ch0.length === 0) {
       this.emptyInputCalls++;
+      this.recordAnomaly(2, this.totalSamplesProcessed, curTime, 0, 0);
+      this.prevWorkletTime = curTime;
       return true;
     }
 
     const len = ch0.length; // Typically 128 frames in standard Web Audio
+    if (len !== 128) {
+      this.unexpectedFrameLenCount++;
+    }
+    if (this.prevWorkletTime >= 0 && curTime > 0) {
+      const dtSec = curTime - this.prevWorkletTime;
+      const dtMs = dtSec * 1000;
+      const expectedSec = this.prevFrameLen / sr;
+      if (dtMs > this.maxQuantumTimeDeltaMs) this.maxQuantumTimeDeltaMs = dtMs;
+      if (dtMs >= 0 && dtMs < this.minQuantumTimeDeltaMs) this.minQuantumTimeDeltaMs = dtMs;
+      if (Math.abs(dtSec - expectedSec) > expectedSec * 0.45) {
+        this.quantumTimeGapCount++;
+        this.recordAnomaly(1, this.totalSamplesProcessed, curTime, dtMs, expectedSec * 1000);
+      }
+    }
+    this.prevWorkletTime = curTime;
+    this.prevFrameLen = len;
+
     const trackedCh = Math.min(this.maxTrackedChannels, chCount);
 
     for (let c = 0; c < trackedCh; c++) {
@@ -290,6 +415,35 @@ class NanodawRecorderProcessor extends AudioWorkletProcessor {
       detectSrc = srcL;
     }
 
+    // Zero-GC audio stream integrity check: detect sudden zeroed blocks & unsmoothed inter-quantum sample jumps
+    let blockPeakL = 0;
+    let maxInternalDiffL = 0;
+    for (let i = 0; i < len; i++) {
+      const v = srcL[i];
+      const a = v < 0 ? -v : v;
+      if (a > blockPeakL) blockPeakL = a;
+      if (i > 0) {
+        const d = v - srcL[i - 1];
+        const ad = d < 0 ? -d : d;
+        if (ad > maxInternalDiffL) maxInternalDiffL = ad;
+      }
+    }
+    if (blockPeakL === 0 && this.prevBlockPeak > 0.004) {
+      this.zeroDropBlockCount++;
+      this.recordAnomaly(3, this.totalSamplesProcessed, curTime, this.prevBlockPeak, 0);
+    }
+    if (this.hasPrevSample && len > 1) {
+      const bDiff = srcL[0] - this.prevLastSampleL;
+      const absBDiff = bDiff < 0 ? -bDiff : bDiff;
+      if (absBDiff > 0.14 && absBDiff > maxInternalDiffL * 4.2) {
+        this.boundaryJumpCount++;
+        this.recordAnomaly(4, this.totalSamplesProcessed, curTime, absBDiff, maxInternalDiffL);
+      }
+    }
+    this.prevBlockPeak = blockPeakL;
+    this.prevLastSampleL = srcL[len - 1];
+    this.hasPrevSample = true;
+
     // Low-overhead sample-accurate transient detection using user sensitivity threshold
     if (this.detectTransients) {
       let peak = 0;
@@ -371,13 +525,25 @@ class NanodawRecorderProcessor extends AudioWorkletProcessor {
         // Buffer full! Post to main thread via zero-copy Transferable ArrayBuffer(s)
         const fullBuf = this.activeBuffer;
         const nextBuf = this.bufferPool.pop();
-        if (!nextBuf) this.poolMisses++;
+        if (this.bufferPool.length < this.minPoolAvailable) {
+          this.minPoolAvailable = this.bufferPool.length;
+        }
+        if (!nextBuf) {
+          this.poolMisses++;
+          this.recordAnomaly(5, this.totalSamplesProcessed, curTime, 0, 0);
+        }
         this.activeBuffer = nextBuf || new Float32Array(this.chunkSize);
 
         if (isStereo) {
           const fullBufR = this.activeBufferR;
           const nextBufR = this.bufferPoolR.pop();
-          if (!nextBufR) this.poolMisses++;
+          if (this.bufferPoolR.length < this.minPoolRAvailable) {
+            this.minPoolRAvailable = this.bufferPoolR.length;
+          }
+          if (!nextBufR) {
+            this.poolMisses++;
+            this.recordAnomaly(5, this.totalSamplesProcessed, curTime, 1, 0);
+          }
           this.activeBufferR = nextBufR || new Float32Array(this.chunkSize);
           this.writeIndex = 0;
           this.chunksPosted++;
