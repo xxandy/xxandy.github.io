@@ -266,21 +266,20 @@ class AudioEngine {
   }
 
   /**
-   * Stabilize WebKit / iOS CoreAudio WebAudio output volume after getUserMedia() configures or reconfigures
-   * AVAudioSessionCategoryPlayAndRecord (prevents WebKit Bug 218012 / 243897 attenuated Bluetooth playback).
+   * Ensure WebKit / iOS CoreAudio WebAudio output routing and unity master gain are active after getUserMedia()
+   * configures AVAudioSessionCategoryPlayAndRecord — without forcing a ~800ms ctx.suspend() + ctx.resume() stall
+   * when AudioContext is already running in play-and-record mode.
    */
   async stabilizeOutputAfterCaptureInit() {
     const ctx = this.getOrCreateAudioContext();
     if (!ctx || this.isPlaying) return;
     this.setPlayAndRecordAudioSession();
     try {
-      if (ctx.state === 'running') {
-        await ctx.suspend();
-      }
       if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
         await ctx.resume();
       }
     } catch (_) {}
+    this.applyRecordingMonitorRouting();
     if (this.masterGain) {
       try {
         this.masterGain.gain.cancelScheduledValues(0);
@@ -294,7 +293,13 @@ class AudioEngine {
   }
 
   initTouchUnlockListeners() {
-    const unlockHandler = () => {
+    const unlockHandler = (evt) => {
+      const targetEl = (evt && evt.target && typeof evt.target.closest === 'function') ? evt.target : null;
+      if (!this.isRecording && !this.isRecordingMode && targetEl && targetEl.closest('#btnRecord')) {
+        // Defer creating/resuming AudioContext until #btnRecord's click handler sets 'play-and-record'
+        // so iOS CoreAudio never boots a 'playback' AudioUnit on touchstart 45ms before reconfiguring to 'play-and-record'.
+        return;
+      }
       if (this.isRecording || this.isRecordingMode) {
         this.setPlayAndRecordAudioSession();
       } else {
@@ -506,6 +511,16 @@ class AudioEngine {
     this.ensureAudioContextUnlocked();
     if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
       ctx.resume().catch(() => {});
+    }
+
+    if (!this.isPlaying && this.masterGain) {
+      try {
+        this.masterGain.gain.cancelScheduledValues(0);
+        this.masterGain.gain.value = this.masterVolume;
+        if (ctx.state === 'running') {
+          this.masterGain.gain.setValueAtTime(this.masterVolume, ctx.currentTime);
+        }
+      } catch (_) {}
     }
 
     if (this.isDialogSilencePlaying && this.dialogSilenceSource && this.dialogSilenceGain) {
@@ -1619,11 +1634,21 @@ class AudioEngine {
     setTimeout(() => {
       if (this.isPlaying || this.playbackEpoch !== currentEpoch) return;
       this.stopAllSources(0);
-      if (this.masterGain) {
-        try { this.masterGain.gain.value = 0; } catch (_) {}
-      }
-      if (!this.isRecording && this.recMonitorCompensationActive) {
-        this.setRecordingMonitorCompensation(false);
+      if (!this.isRecording && !this.isRecordingMode && !this.isDialogSilencePlaying) {
+        if (this.masterGain) {
+          try { this.masterGain.gain.value = 0; } catch (_) {}
+        }
+        if (this.recMonitorCompensationActive) {
+          this.setRecordingMonitorCompensation(false);
+        }
+      } else if (this.masterGain && this.audioCtx) {
+        try {
+          this.masterGain.gain.cancelScheduledValues(0);
+          this.masterGain.gain.value = this.masterVolume;
+          if (this.audioCtx.state === 'running') {
+            this.masterGain.gain.setValueAtTime(this.masterVolume, this.audioCtx.currentTime);
+          }
+        } catch (_) {}
       }
     }, 28);
 
