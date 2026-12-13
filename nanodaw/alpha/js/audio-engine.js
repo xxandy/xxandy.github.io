@@ -2778,7 +2778,7 @@ class AudioEngine {
   }
 
   /**
-   * Package complete multitrack project into a single self-contained <projectSlug>.nanodaw.zip archive.
+   * Package complete multitrack project into a single self-contained <projectSlug>.nanodaw archive.
    * Implements Smart Hybrid & Zero-Transcode Pass-Through:
    *  - Untouched MP3 tracks pass their original sourceBytes straight through in BOTH MP3 and FLAC bundle modes.
    *  - Untouched FLAC tracks at matching bitDepth pass their original sourceBytes straight through with 0 re-encoding.
@@ -2951,6 +2951,12 @@ class AudioEngine {
     }
 
     const tempoVal = this.state?.project?.tempo || this.state?.project?.bpm || 120;
+    const rawPlayhead = this.isPlaying
+      ? this.playheadPosition
+      : (typeof this.state?.currentTime === 'number' ? this.state.currentTime : this.playheadPosition);
+    const savedPlayheadTime = Number(Math.max(0, rawPlayhead || 0).toFixed(3));
+    const savedZoom = Math.round(this.state?.zoom || 60);
+
     const manifest = {
       nanodawBundleVersion: 1,
       projectId,
@@ -2958,6 +2964,11 @@ class AudioEngine {
       tempo: tempoVal,
       bpm: tempoVal,
       timeSignature: this.state?.project?.timeSignature || [4, 4],
+      playheadTime: savedPlayheadTime,
+      zoom: savedZoom,
+      selectedTrackIndex: this.state?.selectedTrackIndex || 0,
+      masterVolume: Number((typeof this.masterVolume === 'number' ? this.masterVolume : 1.0).toFixed(3)),
+      isLooping: Boolean(this.isLooping),
       exportedAt: new Date().toISOString(),
       bundleAudioPreference: {
         format: targetFormat,
@@ -2981,13 +2992,13 @@ class AudioEngine {
         stage: 'packaging',
         trackIndex: tracks.length,
         totalTracks: tracks.length,
-        detail: 'Packaging .nanodaw.zip archive...'
+        detail: 'Packaging .nanodaw archive...'
       });
     }
 
     const zipBytes = PB.buildProjectZip(allEntries);
-    const filename = `${projectSlug}.nanodaw.zip`;
-    const blob = new Blob([zipBytes], { type: 'application/zip' });
+    const filename = `${projectSlug}.nanodaw`;
+    const blob = new Blob([zipBytes], { type: 'application/octet-stream' });
 
     return {
       blob,

@@ -3082,6 +3082,72 @@ dialog::backdrop {
   gap: 14px;
 }
 
+/* --- Accessible Open / Save Tablist inside File Dialog --- */
+.file-tablist {
+  display: flex;
+  overflow-x: auto;
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+.file-tab-btn {
+  flex: 1 0 auto;
+  position: relative;
+  appearance: none;
+  background: transparent;
+  border: none;
+  margin: 0;
+  padding: 10px 16px;
+  min-block-size: 42px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  text-align: center;
+  transition: color 0.15s ease;
+}
+
+.file-tab-btn:hover {
+  color: var(--text-primary);
+}
+
+.file-tab-btn:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: -2px;
+}
+
+.file-tab-btn[aria-selected="true"] {
+  color: var(--accent-cyan);
+}
+
+.file-tab-btn[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  border-block-end: 3px solid var(--accent-cyan);
+}
+
+.file-tabpanel-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-block-start: 2px;
+}
+
+.local-reopen-hint {
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+
+.local-reopen-hint[hidden] {
+  display: none !important;
+}
+
 .export-dialog-heading {
   margin: 0;
   font-size: 16px;

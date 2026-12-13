@@ -1,7 +1,8 @@
 /**
- * ProjectBundle - Zero-dependency PKZIP (.nanodaw.zip) Packager & Unpacker for NANOdaw
+ * ProjectBundle - Zero-dependency PKZIP (.nanodaw) Packager, Unpacker & Local IndexedDB Cache for NANOdaw
  * - Writer uses PKZIP STORE (method 0) + UTF-8 filenames + table-driven CRC-32 (<15ms, 0 re-compression overhead).
  * - Reader parses Central Directory, supports both STORE (method 0) and DEFLATE (method 8 via native DecompressionStream),
+ *   synthesizes a project descriptor on-the-fly when opening audio-only .nanodaw/.zip archives without project.json,
  *   ignores __MACOSX metadata entries, and detaches owned Uint8Arrays so the outer ZIP buffer can be freed immediately.
  */
 (function (root) {
@@ -336,13 +337,42 @@
     return null;
   }
 
+  const AUTO_TRACK_PALETTE = [
+    '#00f2fe', '#38ef7d', '#ff758c', '#f7797d',
+    '#c471ed', '#fbb034', '#38bdf8', '#a78bfa'
+  ];
+
+  function stripArchiveExtension(name) {
+    return String(name || '')
+      .replace(/^.*[\\/]/, '')
+      .replace(/\.(?:nanodaw\.zip|nanodaw|zip|json)$/i, '')
+      .trim();
+  }
+
+  function stripAudioExtension(pathStr) {
+    const base = String(pathStr || '').split('/').pop() || '';
+    return base.replace(/\.(?:flac|mp3|wav)$/i, '').trim() || 'Track';
+  }
+
+  function detectBpmHint(strings) {
+    for (let i = 0; i < strings.length; i++) {
+      const m = /(?:^|[\s_.-])(\d{2,3})\s*bpm(?:$|[\s_.-])/i.exec(String(strings[i] || ''));
+      if (m) {
+        const bpm = parseInt(m[1], 10);
+        if (bpm >= 40 && bpm <= 260) return bpm;
+      }
+    }
+    return 120;
+  }
+
   /**
-   * Unpack a .nanodaw.zip bundle into { projectData, trackAssetsByIndex, manifestPath }.
-   * trackAssetsByIndex maps track index -> { bytes: Uint8Array, filename: string, format: string, bitDepth: number | null }
+   * Unpack a .nanodaw (or .zip) archive into { projectData, trackAssetsByIndex, manifestPath, generatedDescriptor }.
+   * If the archive does not contain an embedded JSON descriptor, generates a descriptor on-the-fly from all audio tracks.
    */
-  async function unpackProjectZip(zipInput) {
+  async function unpackProjectZip(zipInput, options = {}) {
     const files = await extractZipFiles(zipInput);
     const paths = Array.from(files.keys());
+    const FlacInsp = root.FlacCodec || null;
 
     // Locate project.json (prefer root project.json or *.nanodaw.json, else shallowest *.json)
     const jsonCandidates = paths
@@ -356,8 +386,91 @@
         return a.split('/').length - b.split('/').length;
       });
 
+    // Descriptor-less .nanodaw / .zip archive: synthesize project descriptor on-the-fly from all audio files!
     if (jsonCandidates.length === 0) {
-      throw new Error('No project.json manifest found inside ZIP bundle');
+      const audioPaths = paths
+        .filter(p => /\.(?:flac|mp3|wav)$/i.test(p) && !p.split('/').pop().startsWith('.'))
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+
+      if (audioPaths.length === 0) {
+        throw new Error('Archive contains neither a project.json descriptor nor supported audio tracks (.flac, .mp3, .wav)');
+      }
+
+      let derivedTitle = stripArchiveExtension(options.archiveName || '');
+      if (!derivedTitle) {
+        const firstPath = audioPaths[0];
+        if (firstPath.includes('/')) {
+          derivedTitle = firstPath.split('/')[0].trim();
+        }
+      }
+      if (!derivedTitle) {
+        derivedTitle = 'Imported Audio Project';
+      }
+
+      const tempo = detectBpmHint([options.archiveName || '', ...audioPaths]);
+      const trackAssetsByIndex = new Map();
+      const synthesizedTracks = [];
+
+      for (let i = 0; i < audioPaths.length; i++) {
+        const p = audioPaths[i];
+        const bytes = files.get(p);
+        let detectedFormat = inferFormatFromFilename(p);
+        let detectedBitDepth = null;
+        let detectedDuration = null;
+        if (FlacInsp && typeof FlacInsp.detectAudioFormatInfo === 'function') {
+          const info = FlacInsp.detectAudioFormatInfo(bytes);
+          if (info.format) detectedFormat = info.format;
+          if (info.bitDepth) detectedBitDepth = info.bitDepth;
+          if (typeof info.duration === 'number' && info.duration > 0) detectedDuration = info.duration;
+        }
+
+        const trackId = generateShortId(4);
+        const trackEntry = {
+          trackId,
+          name: stripAudioExtension(p),
+          url: p,
+          bundleFile: p,
+          format: detectedFormat,
+          bitDepth: detectedBitDepth,
+          offset: 0,
+          volume: 1.0,
+          mute: false,
+          solo: false,
+          color: AUTO_TRACK_PALETTE[i % AUTO_TRACK_PALETTE.length]
+        };
+        if (detectedDuration) {
+          trackEntry.duration = Number(detectedDuration.toFixed(4));
+        }
+        synthesizedTracks.push(trackEntry);
+
+        trackAssetsByIndex.set(i, {
+          bytes,
+          filename: p,
+          format: detectedFormat,
+          bitDepth: detectedBitDepth
+        });
+      }
+
+      const projectData = {
+        nanodawBundleVersion: 1,
+        projectId: generateShortId(6),
+        title: derivedTitle,
+        tempo,
+        bpm: tempo,
+        timeSignature: [4, 4],
+        playheadTime: 0,
+        zoom: 60,
+        generatedFromAudioArchive: true,
+        tracks: synthesizedTracks,
+        markers: []
+      };
+
+      return {
+        projectData,
+        manifestPath: null,
+        generatedDescriptor: true,
+        trackAssetsByIndex
+      };
     }
 
     const manifestPath = jsonCandidates[0];
@@ -386,7 +499,6 @@
     }
 
     const trackAssetsByIndex = new Map();
-    const FlacInsp = root.FlacCodec || null;
 
     for (let i = 0; i < projectData.tracks.length; i++) {
       const trk = projectData.tracks[i];
@@ -438,18 +550,127 @@
     return {
       projectData,
       manifestPath,
+      generatedDescriptor: false,
       trackAssetsByIndex
     };
+  }
+
+  // --- LocalProjectCache: Lightweight MRU IndexedDB store so local ?project=<path> URLs can reload without a picker ---
+  const IDB_NAME = 'nanodaw_local_projects_v1';
+  const IDB_STORE = 'bundles';
+  const IDB_MAX_ITEMS = 6;
+
+  function openLocalCacheDb() {
+    return new Promise((resolve, reject) => {
+      if (typeof indexedDB === 'undefined' || !indexedDB) {
+        resolve(null);
+        return;
+      }
+      try {
+        const req = indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(IDB_STORE)) {
+            db.createObjectStore(IDB_STORE, { keyPath: 'key' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  }
+
+  async function cacheLocalProjectBytes(localPathKey, bytes, meta = {}) {
+    const key = String(localPathKey || '').trim();
+    if (!key || !bytes) return false;
+    const db = await openLocalCacheDb();
+    if (!db) return false;
+
+    const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    const basename = key.replace(/^.*[\\/]/, '');
+    const record = {
+      key,
+      basename,
+      bytes: u8,
+      updatedAt: Date.now(),
+      meta
+    };
+
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        const store = tx.objectStore(IDB_STORE);
+        store.put(record);
+
+        const allReq = store.getAll();
+        allReq.onsuccess = () => {
+          const items = Array.isArray(allReq.result) ? allReq.result : [];
+          if (items.length > IDB_MAX_ITEMS) {
+            items.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+            for (let i = IDB_MAX_ITEMS; i < items.length; i++) {
+              if (items[i] && items[i].key) store.delete(items[i].key);
+            }
+          }
+        };
+        tx.oncomplete = () => { try { db.close(); } catch (_) {} resolve(true); };
+        tx.onerror = () => { try { db.close(); } catch (_) {} resolve(false); };
+      } catch (_) {
+        try { db.close(); } catch (_) {}
+        resolve(false);
+      }
+    });
+  }
+
+  async function getCachedLocalProjectBytes(localPathKey) {
+    const key = String(localPathKey || '').trim();
+    if (!key) return null;
+    const db = await openLocalCacheDb();
+    if (!db) return null;
+
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, 'readonly');
+        const store = tx.objectStore(IDB_STORE);
+        const exactReq = store.get(key);
+        exactReq.onsuccess = () => {
+          if (exactReq.result && exactReq.result.bytes) {
+            try { db.close(); } catch (_) {}
+            resolve(exactReq.result);
+            return;
+          }
+          // Fallback: match by basename if path representation differed
+          const targetBase = key.replace(/^.*[\\/]/, '').toLowerCase();
+          const allReq = store.getAll();
+          allReq.onsuccess = () => {
+            try { db.close(); } catch (_) {}
+            const items = Array.isArray(allReq.result) ? allReq.result : [];
+            items.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+            const found = items.find(it => it && String(it.basename || '').toLowerCase() === targetBase);
+            resolve(found || null);
+          };
+          allReq.onerror = () => { try { db.close(); } catch (_) {} resolve(null); };
+        };
+        exactReq.onerror = () => { try { db.close(); } catch (_) {} resolve(null); };
+      } catch (_) {
+        try { db.close(); } catch (_) {}
+        resolve(null);
+      }
+    });
   }
 
   const ProjectBundle = {
     crc32,
     isZipBytes,
     slugifyName,
+    stripArchiveExtension,
     generateShortId,
     buildProjectZip,
     extractZipFiles,
-    unpackProjectZip
+    unpackProjectZip,
+    cacheLocalProjectBytes,
+    getCachedLocalProjectBytes
   };
 
   root.ProjectBundle = ProjectBundle;
@@ -457,3 +678,4 @@
     module.exports = ProjectBundle;
   }
 })(typeof window !== 'undefined' ? window : globalThis);
+

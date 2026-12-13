@@ -13,6 +13,7 @@ class StateManager {
     this.selectedTrackIndex = 0;
     this.zoom = 60; // Pixels per second zoom factor
     this.isNewProject = false;
+    this.isNoneProject = false;
     this.isLocalBundle = false;
     this.isProjectNamed = false;
     this.listeners = new Set();
@@ -48,6 +49,15 @@ class StateManager {
     this.isProjectNamed = !this.isPlaceholderProjectTitle(trimmed);
     this.notify('project_title_changed', { title: trimmed, isProjectNamed: this.isProjectNamed });
     return trimmed;
+  }
+
+  setProjectSource(projectUrlOrPath, options = {}) {
+    const isNone = Boolean(options.isNoneProject || projectUrlOrPath === ':none:');
+    this.isNoneProject = isNone;
+    this.isNewProject = false;
+    this.isLocalBundle = Boolean(options.isLocalBundle && !isNone);
+    this.projectUrl = isNone ? ':none:' : String(projectUrlOrPath || '');
+    this.scheduleUrlUpdate();
   }
 
   setZoom(zoom) {
@@ -128,7 +138,7 @@ class StateManager {
   }
 
   /**
-   * Load project data and merge with URL parameters
+   * Load project data and merge with URL parameters (URL hash overrides project JSON values)
    */
   initProject(projectData, projectUrl, isNew = false, options = {}) {
     if (projectData) {
@@ -149,31 +159,52 @@ class StateManager {
       }
     }
     this.project = projectData;
-    this.projectUrl = projectUrl;
     this.isNewProject = Boolean(isNew);
-    this.isLocalBundle = Boolean(options && options.isLocalBundle);
+    this.isNoneProject = Boolean((options && options.isNoneProject) || isNew || projectUrl === ':none:');
+    this.projectUrl = this.isNoneProject ? ':none:' : String(projectUrl || '');
+    this.isLocalBundle = Boolean(options && options.isLocalBundle && !this.isNoneProject);
     this.isProjectNamed = (options && typeof options.isProjectNamed === 'boolean')
       ? options.isProjectNamed
-      : (!isNew && !this.isPlaceholderProjectTitle(projectData && projectData.title));
-    this.currentTime = 0;
+      : (!this.isNoneProject && !this.isPlaceholderProjectTitle(projectData && projectData.title));
 
-    const tracks = projectData.tracks || [];
-    this.tracksState = tracks.map((track, index) => ({
+    // 1. Restore baseline playhead time, zoom, selected track, mixer state & markers from project JSON
+    if (!this.isNewProject && projectData && typeof projectData.playheadTime === 'number' && !isNaN(projectData.playheadTime) && projectData.playheadTime >= 0) {
+      this.currentTime = projectData.playheadTime;
+    } else {
+      this.currentTime = 0;
+    }
+
+    if (projectData && typeof projectData.zoom === 'number' && !isNaN(projectData.zoom) && projectData.zoom >= 10 && projectData.zoom <= 500) {
+      this.zoom = Math.round(projectData.zoom);
+    }
+
+    const tracks = (projectData && projectData.tracks) || [];
+    const maxTrackIdx = Math.max(0, tracks.length - 1);
+    if (projectData && typeof projectData.selectedTrackIndex === 'number' && projectData.selectedTrackIndex >= 0) {
+      this.selectedTrackIndex = Math.min(maxTrackIdx, projectData.selectedTrackIndex | 0);
+    } else {
+      this.selectedTrackIndex = 0;
+    }
+
+    this.tracksState = tracks.map((track) => ({
       volume: typeof track.volume === 'number' ? track.volume : 1.0,
       mute: Boolean(track.mute),
       solo: Boolean(track.solo)
     }));
 
-    // Base markers from project
-    this.markers = (projectData.markers || []).map((m, idx) => ({
+    // Base markers from project JSON
+    this.markers = ((projectData && projectData.markers) || []).map((m, idx) => ({
       id: 'm_' + idx + '_' + Math.random().toString(36).substr(2, 6),
       name: m.name || `Marker ${idx + 1}`,
       time: Math.max(0, Number(m.time) || 0),
       color: m.color || this.getMarkerColor(idx)
     }));
 
-    // Parse URL hash for override parameters
-    this.parseUrlHash();
+    // 2. Parse URL hash so any URL parameters override the project JSON baseline
+    const hashSource = (options && typeof options.hashOverride === 'string')
+      ? options.hashOverride
+      : window.location.hash;
+    this.parseUrlHash(hashSource);
 
     this.notify('project_loaded', { project: this.project });
   }
@@ -184,10 +215,10 @@ class StateManager {
   }
 
   /**
-   * Parse state from URL hash
+   * Parse state from URL hash (overrides project JSON baseline)
    */
-  parseUrlHash() {
-    const hash = window.location.hash.replace(/^#/, '');
+  parseUrlHash(rawHash = window.location.hash) {
+    const hash = String(rawHash || '').replace(/^#/, '');
     if (!hash) return;
 
     const params = new URLSearchParams(hash);
@@ -233,28 +264,30 @@ class StateManager {
       });
     }
 
-    // 5. Markers: "Intro@0,Verse 1@14.5,Chorus@36.2"
+    // 5. Markers: "Intro@0;Verse 1@14.5;Chorus@36.2" (empty markers= explicitly clears JSON markers)
     if (params.has('markers')) {
-      const markerStrs = params.get('markers').split(';');
-      if (markerStrs.length > 0 && markerStrs[0] !== '') {
-        const loadedMarkers = [];
-        markerStrs.forEach((item, idx) => {
-          const atIdx = item.lastIndexOf('@');
-          if (atIdx !== -1) {
-            const rawName = decodeURIComponent(item.substring(0, atIdx));
-            const timeVal = parseFloat(item.substring(atIdx + 1));
-            if (!isNaN(timeVal) && timeVal >= 0) {
-              loadedMarkers.push({
-                id: 'm_url_' + idx + '_' + Math.random().toString(36).substr(2, 6),
-                name: rawName.trim() || `Marker ${idx + 1}`,
-                time: timeVal,
-                color: this.getMarkerColor(idx)
-              });
+      const rawMarkerParam = params.get('markers');
+      if (rawMarkerParam === '') {
+        this.markers = [];
+      } else {
+        const markerStrs = rawMarkerParam.split(';');
+        if (markerStrs.length > 0 && markerStrs[0] !== '') {
+          const loadedMarkers = [];
+          markerStrs.forEach((item, idx) => {
+            const atIdx = item.lastIndexOf('@');
+            if (atIdx !== -1) {
+              const rawName = decodeURIComponent(item.substring(0, atIdx));
+              const timeVal = parseFloat(item.substring(atIdx + 1));
+              if (!isNaN(timeVal) && timeVal >= 0) {
+                loadedMarkers.push({
+                  id: 'm_url_' + idx + '_' + Math.random().toString(36).substr(2, 6),
+                  name: rawName.trim() || `Marker ${idx + 1}`,
+                  time: timeVal,
+                  color: this.getMarkerColor(idx)
+                });
+              }
             }
-          }
-        });
-        if (loadedMarkers.length > 0) {
-          // Sort markers by time
+          });
           loadedMarkers.sort((a, b) => a.time - b.time);
           this.markers = loadedMarkers;
         }
@@ -271,42 +304,45 @@ class StateManager {
   }
 
   /**
-   * Build URL representation of editable parameters
+   * Build URL representation of project source (:none:, local file path, or remote URL) + editable parameters
    */
   buildShareableUrl(includeCurrentTime = true) {
     const url = new URL(window.location.href);
 
-    if (this.isLocalBundle) {
-      url.searchParams.delete('project');
-      url.searchParams.delete('new');
-    } else if (this.isNewProject) {
-      url.searchParams.delete('project');
-      url.search = 'new' + (this.project?.tempo ? '&bpm=' + this.project.tempo : '');
+    if (this.isNoneProject || this.projectUrl === ':none:') {
+      const bpmSuffix = (this.project && this.project.tempo && this.project.tempo !== 90)
+        ? `&bpm=${encodeURIComponent(this.project.tempo)}`
+        : '';
+      url.search = `?project=:none:${bpmSuffix}`;
     } else if (this.projectUrl) {
-      url.searchParams.delete('new');
+      url.search = '';
       url.searchParams.set('project', this.projectUrl);
     }
 
     const hashParams = new URLSearchParams();
+    const jsonTracks = (this.project && Array.isArray(this.project.tracks)) ? this.project.tracks : [];
 
     // Volume
-    const volStr = this.tracksState.map(t => Number(t.volume.toFixed(2))).join(',');
-    hashParams.set('v', volStr);
+    if (this.tracksState.length > 0) {
+      const volStr = this.tracksState.map(t => Number(t.volume.toFixed(2))).join(',');
+      hashParams.set('v', volStr);
+    }
 
-    // Mutes
-    if (this.tracksState.some(t => t.mute)) {
+    // Mutes (also emit when overriding a JSON muted track back to unmuted)
+    if (this.tracksState.some(t => t.mute) || jsonTracks.some(t => t && t.mute)) {
       const muteStr = this.tracksState.map(t => t.mute ? '1' : '0').join(',');
       hashParams.set('m', muteStr);
     }
 
-    // Solos
-    if (this.tracksState.some(t => t.solo)) {
+    // Solos (also emit when overriding a JSON soloed track back to unsoloed)
+    if (this.tracksState.some(t => t.solo) || jsonTracks.some(t => t && t.solo)) {
       const soloStr = this.tracksState.map(t => t.solo ? '1' : '0').join(',');
       hashParams.set('s', soloStr);
     }
 
-    // Markers
-    if (this.markers.length > 0) {
+    // Markers (also emit empty markers= when overriding non-empty JSON markers to empty)
+    const jsonHadMarkers = Boolean(this.project && Array.isArray(this.project.markers) && this.project.markers.length > 0);
+    if (this.markers.length > 0 || jsonHadMarkers) {
       const markerStr = this.markers
         .map(m => `${encodeURIComponent(m.name)}@${Number(m.time.toFixed(2))}`)
         .join(';');
@@ -318,8 +354,9 @@ class StateManager {
       hashParams.set('z', Math.round(this.zoom));
     }
 
-    // Playhead time
-    if (includeCurrentTime && this.currentTime > 0) {
+    // Playhead time (also emit t=0 when overriding a non-zero JSON playheadTime back to 0)
+    const jsonHadPlayhead = Boolean(this.project && typeof this.project.playheadTime === 'number' && this.project.playheadTime > 0);
+    if (includeCurrentTime && (this.currentTime > 0 || jsonHadPlayhead)) {
       hashParams.set('t', Number(this.currentTime.toFixed(2)));
     }
 
