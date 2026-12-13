@@ -73,32 +73,67 @@ document.addEventListener('DOMContentLoaded', async () => {
     showToast(`Loaded ${audio.tracks.length} tracks successfully`, 'success');
   });
 
-  // --- Load Project ---
+  const projectTitleEl = document.getElementById('projectTitle');
+  function syncHeaderProjectTitle(rawTitle) {
+    const clean = String(rawTitle || '').trim() || 'Untitled Project';
+    document.title = `NANOdaw - ${clean}`;
+    if (projectTitleEl) {
+      projectTitleEl.textContent = clean;
+      projectTitleEl.title = `Project: ${clean} (Click to rename)`;
+    }
+  }
+
+  state.subscribe((changeType, payload) => {
+    if (changeType === 'project_title_changed' && payload && payload.title) {
+      syncHeaderProjectTitle(payload.title);
+    }
+  });
+
+  // --- Load Project (Supports both .json project definitions and .nanodaw.zip network bundles via query string!) ---
   async function loadProjectFromUrl(urlOrPath) {
     try {
-      setLoading(true, 'Fetching project definition...', 10);
-      
+      const cleanPath = String(urlOrPath || '').split('?')[0].split('#')[0].toLowerCase();
+      const looksLikeZip = cleanPath.endsWith('.zip');
+      setLoading(true, looksLikeZip ? 'Downloading project bundle...' : 'Fetching project definition...', 10);
+
       const fullUrl = new URL(urlOrPath, window.location.href).href;
       const res = await fetch(fullUrl, { cache: 'no-cache' });
       if (!res.ok) {
-        throw new Error(`Failed to load project JSON: HTTP ${res.status}`);
+        throw new Error(`Failed to load project: HTTP ${res.status}`);
       }
 
-      const projectData = await res.json();
-      
-      // Update page title
-      document.title = `NANOdaw - ${projectData.title || 'Untitled Project'}`;
-      const projectTitleEl = document.getElementById('projectTitle');
-      if (projectTitleEl) {
-        projectTitleEl.textContent = projectData.title || 'Untitled Project';
+      const rawBuf = await res.arrayBuffer();
+      const rawU8 = new Uint8Array(rawBuf);
+      const isBundle = Boolean(window.ProjectBundle && typeof window.ProjectBundle.isZipBytes === 'function' && window.ProjectBundle.isZipBytes(rawU8));
+
+      if (isBundle) {
+        setLoading(true, 'Unpacking project bundle...', 45);
+        const unpacked = await window.ProjectBundle.unpackProjectZip(rawU8);
+        const projectData = unpacked.projectData;
+        syncHeaderProjectTitle(projectData.title || 'Untitled Project');
+
+        // Keep fullUrl in StateManager so ?project=<bundle.nanodaw.zip>#v=...&markers=... shareable links work natively!
+        state.initProject(projectData, fullUrl, false, {
+          isLocalBundle: false,
+          isProjectNamed: !state.isPlaceholderProjectTitle(projectData.title)
+        });
+        isNewProjectSession = false;
+
+        const baseUrl = new URL('.', fullUrl).href;
+        await audio.loadProjectTracks(projectData, baseUrl, unpacked.trackAssetsByIndex);
+      } else {
+        const text = new TextDecoder('utf-8').decode(rawU8);
+        const projectData = JSON.parse(text);
+        syncHeaderProjectTitle(projectData.title || 'Untitled Project');
+
+        // Initialize state with full absolute URL
+        state.initProject(projectData, fullUrl, false);
+        isNewProjectSession = false;
+
+        // Resolve base URL for relative audio tracks
+        const baseUrl = new URL('.', fullUrl).href;
+        await audio.loadProjectTracks(projectData, baseUrl);
       }
-
-      // Initialize state with full absolute URL
-      state.initProject(projectData, fullUrl);
-
-      // Resolve base URL for relative audio tracks
-      const baseUrl = new URL('.', fullUrl).href;
-      await audio.loadProjectTracks(projectData, baseUrl);
 
       // Dismiss loading modal as soon as tracks are initialized
       setLoading(false);
@@ -118,7 +153,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Determine which project to load initially
   const urlParams = new URLSearchParams(window.location.search);
-  const isNewProjectSession = urlParams.has('new') || /(?:^\?|&)new(?=&|$)/i.test(window.location.search);
+  let isNewProjectSession = urlParams.has('new') || /(?:^\?|&)new(?=&|$)/i.test(window.location.search);
 
   if (isNewProjectSession) {
     const tempo = parseInt(urlParams.get('bpm') || '90', 10) || 90;
@@ -129,11 +164,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       tracks: [],
       markers: []
     };
-    document.title = 'NANOdaw - New Project (Empty)';
-    const projectTitleEl = document.getElementById('projectTitle');
-    if (projectTitleEl) {
-      projectTitleEl.textContent = 'New Project (Empty)';
-    }
+    syncHeaderProjectTitle('New Project (Empty)');
     state.initProject(projectData, window.location.href, true);
     await audio.loadProjectTracks(projectData, window.location.href);
     audio.seek(0);
@@ -688,6 +719,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const projectUrlInput = document.getElementById('projectUrlInput');
   const btnLoadDemo = document.getElementById('btnLoadDemo');
   const jsonFileInput = document.getElementById('jsonFileInput');
+  const localBundleDropzone = document.getElementById('localBundleDropzone');
 
   if (btnOpenProject && projectModal) {
     btnOpenProject.addEventListener('click', () => projectModal.classList.remove('hidden'));
@@ -697,19 +729,26 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   if (btnLoadRemoteProject && projectUrlInput) {
-    btnLoadRemoteProject.addEventListener('click', () => {
+    const submitRemoteUrl = () => {
       const url = projectUrlInput.value.trim();
       if (url) {
         projectModal.classList.add('hidden');
         loadProjectFromUrl(url);
+      }
+    };
+    btnLoadRemoteProject.addEventListener('click', submitRemoteUrl);
+    projectUrlInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        submitRemoteUrl();
       }
     });
   }
 
   if (btnLoadDemo) {
     btnLoadDemo.addEventListener('click', () => {
-      if (isNewProjectSession) {
-        if (!confirm('Reminder: If you have unsaved work in this new project, remember to export your project and audio before leaving. Continue?')) {
+      if (isNewProjectSession && audio.tracks && audio.tracks.length > 0) {
+        if (!confirm('Reminder: If you have unsaved work in this project, export a Project Bundle (.nanodaw.zip) before leaving. Continue?')) {
           return;
         }
       }
@@ -718,34 +757,98 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  if (jsonFileInput) {
-    jsonFileInput.addEventListener('change', async (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-
-      if (isNewProjectSession) {
-        if (!confirm('Reminder: If you have unsaved work in this new project, remember to export your project and audio before leaving. Continue?')) {
-          e.target.value = '';
-          return;
-        }
+  async function handleLocalProjectFile(file) {
+    if (!file) return;
+    if (isNewProjectSession && audio.tracks && audio.tracks.length > 0) {
+      if (!confirm('Reminder: If you have unsaved work in this project, export a Project Bundle (.nanodaw.zip) before leaving. Continue?')) {
+        if (jsonFileInput) jsonFileInput.value = '';
+        return;
       }
+    }
 
-      try {
-        const text = await file.text();
+    try {
+      setLoading(true, `Opening "${file.name}"...`, 20);
+      const rawBuf = await file.arrayBuffer();
+      const rawU8 = new Uint8Array(rawBuf);
+      const isBundle = Boolean(window.ProjectBundle && typeof window.ProjectBundle.isZipBytes === 'function' && window.ProjectBundle.isZipBytes(rawU8));
+
+      if (isBundle) {
+        setLoading(true, 'Unpacking local project bundle...', 50);
+        const unpacked = await window.ProjectBundle.unpackProjectZip(rawU8);
+        const projectData = unpacked.projectData;
+        const fallbackTitle = String(file.name || '').replace(/\.nanodaw\.zip$|\.zip$/i, '').trim();
+        if (state.isPlaceholderProjectTitle(projectData.title) && fallbackTitle) {
+          projectData.title = fallbackTitle;
+        }
+
+        if (projectModal) projectModal.classList.add('hidden');
+        window.history.replaceState(null, '', window.location.pathname);
+        syncHeaderProjectTitle(projectData.title || fallbackTitle || 'Local Project');
+
+        state.initProject(projectData, '', false, {
+          isLocalBundle: true,
+          isProjectNamed: !state.isPlaceholderProjectTitle(projectData.title)
+        });
+        isNewProjectSession = false;
+
+        await audio.loadProjectTracks(projectData, window.location.href, unpacked.trackAssetsByIndex);
+        audio.seek(0);
+        if (timeline.scrollToStart) timeline.scrollToStart();
+        setLoading(false);
+        showToast(`Loaded bundle "${projectData.title}" (${audio.tracks.length} track${audio.tracks.length === 1 ? '' : 's'})`, 'success', 3500);
+      } else {
+        const text = new TextDecoder('utf-8').decode(rawU8);
         const projectData = JSON.parse(text);
-        projectModal.classList.add('hidden');
+        if (projectModal) projectModal.classList.add('hidden');
 
-        // Create object URL for local JSON
         const blob = new Blob([text], { type: 'application/json' });
         const localUrl = URL.createObjectURL(blob);
 
-        document.title = `NANOdaw - ${projectData.title || file.name}`;
-        window.history.replaceState(null, '', window.location.pathname + window.location.search);
-        state.initProject(projectData, localUrl);
+        window.history.replaceState(null, '', window.location.pathname);
+        syncHeaderProjectTitle(projectData.title || file.name);
+        state.initProject(projectData, localUrl, false, {
+          isLocalBundle: true,
+          isProjectNamed: !state.isPlaceholderProjectTitle(projectData.title)
+        });
+        isNewProjectSession = false;
+
         await audio.loadProjectTracks(projectData, window.location.href);
-      } catch (err) {
-        showToast(`Failed to parse local JSON: ${err.message}`, 'error');
+        setLoading(false);
       }
+    } catch (err) {
+      console.error('Failed to open local project file:', err);
+      setLoading(false);
+      showToast(`Failed to open project: ${err.message}`, 'error', 5000);
+    } finally {
+      if (jsonFileInput) jsonFileInput.value = '';
+    }
+  }
+
+  if (jsonFileInput) {
+    jsonFileInput.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (file) handleLocalProjectFile(file);
+    });
+  }
+
+  if (localBundleDropzone) {
+    ['dragenter', 'dragover'].forEach((evtName) => {
+      localBundleDropzone.addEventListener(evtName, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        localBundleDropzone.classList.add('drag-over');
+      });
+    });
+    ['dragleave', 'drop'].forEach((evtName) => {
+      localBundleDropzone.addEventListener(evtName, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        localBundleDropzone.classList.remove('drag-over');
+      });
+    });
+    localBundleDropzone.addEventListener('drop', (e) => {
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file) handleLocalProjectFile(file);
     });
   }
 
@@ -2006,7 +2109,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return buf;
   }
 
-  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=94';
+  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=95';
   let workletInitPromise = null;
   let workletInitCtx = null;
 
@@ -7666,21 +7769,156 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  // --- Audio Export Controller ---
-  const btnAudioExport = document.getElementById('btnAudioExport');
-  const audioExportModal = document.getElementById('audioExportModal');
-  const btnCloseAudioExportModal = document.getElementById('btnCloseAudioExportModal');
+  // --- Native <dialog> Light-Dismiss Polyfill Helper for Safari ---
+  function attachDialogLightDismissFallback(dlg) {
+    if (!dlg || ('closedBy' in HTMLDialogElement.prototype)) return;
+    const isOutside = (e) => {
+      const r = dlg.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    let pressedOutside = false;
+    dlg.addEventListener('pointerdown', (e) => {
+      pressedOutside = isOutside(e);
+    });
+    dlg.addEventListener('pointerup', (e) => {
+      if (pressedOutside && isOutside(e)) {
+        dlg.close();
+      }
+    });
+  }
+
+  // --- Header Project Rename Dialog Controller ---
+  const renameProjectDialog = document.getElementById('renameProjectDialog');
+  const renameProjectForm = document.getElementById('renameProjectForm');
+  const renameProjectInput = document.getElementById('renameProjectInput');
+  const btnCloseRenameDialog = document.getElementById('btnCloseRenameDialog');
+  const btnCancelRenameProject = document.getElementById('btnCancelRenameProject');
+
+  attachDialogLightDismissFallback(renameProjectDialog);
+
+  if (renameProjectDialog) {
+    renameProjectDialog.addEventListener('close', () => {
+      renameProjectDialog.returnValue = '';
+    });
+  }
+
+  if (projectTitleEl && renameProjectDialog && renameProjectInput) {
+    projectTitleEl.addEventListener('click', () => {
+      const currentTitle = state.project ? state.project.title : '';
+      renameProjectInput.value = state.isPlaceholderProjectTitle(currentTitle) ? '' : currentTitle;
+      renameProjectInput.placeholder = 'Enter project name...';
+      renameProjectDialog.returnValue = '';
+      if (typeof renameProjectDialog.showModal === 'function') {
+        renameProjectDialog.showModal();
+        renameProjectInput.focus();
+        renameProjectInput.select();
+      }
+    });
+  }
+  if (btnCloseRenameDialog && renameProjectDialog) {
+    btnCloseRenameDialog.addEventListener('click', () => renameProjectDialog.close());
+  }
+  if (btnCancelRenameProject && renameProjectDialog) {
+    btnCancelRenameProject.addEventListener('click', () => renameProjectDialog.close());
+  }
+  if (renameProjectForm && renameProjectInput && renameProjectDialog) {
+    renameProjectForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const nextName = renameProjectInput.value.trim();
+      if (!nextName || state.isPlaceholderProjectTitle(nextName)) {
+        renameProjectInput.focus();
+        return;
+      }
+      state.setProjectTitle(nextName);
+      renameProjectDialog.close();
+      showToast(`Project renamed to "${nextName}"`, 'success', 2400);
+    });
+  }
+
+  // --- Unified Project Bundle & Audio Export Controller ---
+  const btnExport = document.getElementById('btnExport');
+  const exportDialog = document.getElementById('exportDialog');
+  const btnCloseExportDialog = document.getElementById('btnCloseExportDialog');
   const btnCancelAudioExport = document.getElementById('btnCancelAudioExport');
-  const btnStartAudioExport = document.getElementById('btnStartAudioExport');
+  const exportForm = document.getElementById('exportForm');
+  const exportProjectNameInput = document.getElementById('exportProjectNameInput');
+  const exportProjectNameError = document.getElementById('exportProjectNameError');
+  const exportKindBundle = document.getElementById('exportKindBundle');
+  const exportKindAudio = document.getElementById('exportKindAudio');
+  const exportPanelBundle = document.getElementById('exportPanelBundle');
+  const exportPanelAudio = document.getElementById('exportPanelAudio');
+  const bundleModeFlac16 = document.getElementById('bundleModeFlac16');
+  const bundleModeFlac24 = document.getElementById('bundleModeFlac24');
+  const bundleModeMp3 = document.getElementById('bundleModeMp3');
   const audioExportTarget = document.getElementById('audioExportTarget');
-  const exportFormatWav = document.getElementById('exportFormatWav');
-  const exportFormatMp3 = document.getElementById('exportFormatMp3');
+  const mixFormatFlac = document.getElementById('mixFormatFlac');
+  const mixFormatWav = document.getElementById('mixFormatWav');
+  const mixFormatMp3 = document.getElementById('mixFormatMp3');
+  const mixBitDepthGroup = document.getElementById('mixBitDepthGroup');
+  const mixDepth16 = document.getElementById('mixDepth16');
+  const mixDepth24 = document.getElementById('mixDepth24');
   const exportInfoBox = document.getElementById('exportInfoBox');
   const audioExportProgress = document.getElementById('audioExportProgress');
   const audioExportProgressText = document.getElementById('audioExportProgressText');
+  const btnStartAudioExport = document.getElementById('btnStartAudioExport');
+
+  let exportInFlight = false;
+  let exportNameFieldTouched = false;
+
+  attachDialogLightDismissFallback(exportDialog);
+
+  if (exportDialog) {
+    exportDialog.addEventListener('close', () => {
+      exportDialog.returnValue = '';
+    });
+  }
+
+  function getSelectedExportKind() {
+    return (exportKindAudio && exportKindAudio.checked) ? 'audio' : 'bundle';
+  }
+
+  function getSelectedBundleAudioSpec() {
+    if (bundleModeMp3 && bundleModeMp3.checked) return { format: 'mp3', bitDepth: null };
+    if (bundleModeFlac24 && bundleModeFlac24.checked) return { format: 'flac', bitDepth: 24 };
+    return { format: 'flac', bitDepth: 16 };
+  }
+
+  function getSelectedMixAudioSpec() {
+    const format = (mixFormatMp3 && mixFormatMp3.checked)
+      ? 'mp3'
+      : ((mixFormatWav && mixFormatWav.checked) ? 'wav' : 'flac');
+    const bitDepth = (mixDepth24 && mixDepth24.checked) ? 24 : 16;
+    return { format, bitDepth };
+  }
+
+  function clearExportNameError() {
+    if (exportProjectNameInput) {
+      exportProjectNameInput.removeAttribute('aria-invalid');
+    }
+    if (exportProjectNameError) {
+      exportProjectNameError.textContent = '';
+    }
+  }
+
+  function validateExportProjectName(showError = true) {
+    if (!exportProjectNameInput) return { valid: true, name: 'nanodaw-project' };
+    const val = exportProjectNameInput.value.trim();
+    if (!val || state.isPlaceholderProjectTitle(val)) {
+      if (showError) {
+        exportProjectNameInput.setAttribute('aria-invalid', 'true');
+        if (exportProjectNameError) {
+          exportProjectNameError.textContent = 'Please choose a Project Name to unify your exported project.';
+        }
+      }
+      return { valid: false, name: '' };
+    }
+    clearExportNameError();
+    return { valid: true, name: val };
+  }
 
   function populateAudioExportTargets() {
     if (!audioExportTarget) return;
+    const prevVal = audioExportTarget.value;
     audioExportTarget.innerHTML = '';
 
     const mixOpt = document.createElement('option');
@@ -7696,70 +7934,212 @@ document.addEventListener('DOMContentLoaded', async () => {
       audioExportTarget.appendChild(opt);
     });
 
-    updateAudioExportInfo();
-  }
-
-  function updateAudioExportInfo() {
-    if (!exportInfoBox || !audioExportTarget) return;
-    const val = audioExportTarget.value;
-    if (val === 'mix') {
-      exportInfoBox.textContent = 'Full mix renders all active project tracks mixed together with active volume, mute, and solo settings.';
-    } else {
-      const idx = parseInt(val, 10);
-      const track = audio.tracks[idx];
-      const offsetSec = (track?.offset || 0).toFixed(2);
-      exportInfoBox.textContent = `Exports raw track "${track?.name || 'Track'}" preceded with sample-accurate silence (${offsetSec}s) and a soft amplitude ramp. Volume, mute, and solo settings are bypassed.`;
+    if (prevVal && Array.from(audioExportTarget.options).some(o => o.value === prevVal)) {
+      audioExportTarget.value = prevVal;
     }
   }
 
-  if (btnAudioExport && audioExportModal) {
-    btnAudioExport.addEventListener('click', () => {
-      populateAudioExportTargets();
-      audioExportModal.classList.remove('hidden');
-      audioExportModal.style.display = 'flex';
-    });
-  }
+  function updateExportDialogUI() {
+    const kind = getSelectedExportKind();
+    const isBundle = kind === 'bundle';
 
-  if (btnCloseAudioExportModal && audioExportModal) {
-    btnCloseAudioExportModal.addEventListener('click', () => {
-      audioExportModal.classList.add('hidden');
-      audioExportModal.style.display = 'none';
-    });
-  }
-  if (btnCancelAudioExport && audioExportModal) {
-    btnCancelAudioExport.addEventListener('click', () => {
-      audioExportModal.classList.add('hidden');
-      audioExportModal.style.display = 'none';
-    });
-  }
-  if (audioExportTarget) {
-    audioExportTarget.addEventListener('change', updateAudioExportInfo);
-  }
+    if (exportPanelBundle) exportPanelBundle.hidden = !isBundle;
+    if (exportPanelAudio) exportPanelAudio.hidden = isBundle;
 
-  if (btnStartAudioExport) {
-    btnStartAudioExport.addEventListener('click', async () => {
+    const mixSpec = getSelectedMixAudioSpec();
+    if (mixBitDepthGroup) {
+      mixBitDepthGroup.hidden = (mixSpec.format === 'mp3');
+    }
+
+    if (btnStartAudioExport && !exportInFlight) {
+      btnStartAudioExport.textContent = isBundle ? 'Download Project Bundle' : 'Download Audio';
+    }
+
+    if (!exportInfoBox) return;
+    const rawName = exportProjectNameInput ? exportProjectNameInput.value.trim() : '';
+    const slug = (window.ProjectBundle && window.ProjectBundle.slugifyName)
+      ? window.ProjectBundle.slugifyName(rawName || 'my-project', 'my-project')
+      : 'my-project';
+
+    if (isBundle) {
+      const bSpec = getSelectedBundleAudioSpec();
+      const tracks = audio.tracks || [];
+      let passCount = 0;
+      for (let i = 0; i < tracks.length; i++) {
+        const t = tracks[i];
+        if (!t || t.waveformDirty || !t.sourceBytes) continue;
+        if (t.sourceFormat === 'mp3') passCount++;
+        else if (bSpec.format === 'flac' && t.sourceFormat === 'flac' && t.sourceBitDepth === bSpec.bitDepth) passCount++;
+      }
+      const encCount = Math.max(0, tracks.length - passCount);
+      const fmtDesc = bSpec.format === 'mp3' ? '192 kbps MP3' : `${bSpec.bitDepth}-bit lossless FLAC`;
+      const passNote = tracks.length === 0
+        ? 'Saves empty project manifest.'
+        : (passCount > 0
+          ? `${passCount} untouched track${passCount === 1 ? '' : 's'} will pass through with zero re-encoding; ${encCount} will encode as ${fmtDesc}.`
+          : `Encodes ${encCount} track${encCount === 1 ? '' : 's'} as ${fmtDesc} (raw unpadded clips + exact timeline offsets).`);
+      exportInfoBox.textContent = `Saves "${slug}.nanodaw.zip" (${tracks.length} track${tracks.length === 1 ? '' : 's'}). ${passNote}`;
+    } else {
       const targetVal = audioExportTarget ? audioExportTarget.value : 'mix';
-      const format = (exportFormatMp3 && exportFormatMp3.checked) ? 'mp3' : 'wav';
+      const depthSuffix = mixSpec.format === 'mp3' ? '' : `_${mixSpec.bitDepth}bit`;
+      if (targetVal === 'mix') {
+        exportInfoBox.textContent = `Saves "${slug}_full-mix${depthSuffix}.${mixSpec.format}" — renders all active project tracks mixed together with volume, mute, and solo settings.`;
+      } else {
+        const idx = parseInt(targetVal, 10);
+        const track = audio.tracks[idx];
+        const offsetSec = (track?.offset || 0).toFixed(2);
+        exportInfoBox.textContent = `Exports DAW stem for "${track?.name || 'Track'}" preceded with sample-accurate silence (${offsetSec}s) and a soft amplitude ramp (volume/mute/solo bypassed).`;
+      }
+    }
+  }
 
-      btnStartAudioExport.disabled = true;
-      if (audioExportProgress) {
-        audioExportProgress.classList.remove('hidden');
-        audioExportProgress.style.display = 'flex';
-        if (audioExportProgressText) {
-          audioExportProgressText.textContent = `Rendering ${format.toUpperCase()} audio...`;
+  function closeExportDialog() {
+    if (exportInFlight) return;
+    if (exportDialog && exportDialog.open) {
+      exportDialog.close();
+    }
+  }
+
+  if (btnExport && exportDialog) {
+    btnExport.addEventListener('click', () => {
+      // Quietly pre-warm self-hosted libflac WASM in background when Export dialog opens
+      if (window.FlacCodec && typeof window.FlacCodec.ensureLibFlac === 'function') {
+        window.FlacCodec.ensureLibFlac().catch(() => {});
+      }
+
+      populateAudioExportTargets();
+      exportNameFieldTouched = false;
+      clearExportNameError();
+
+      const curTitle = state.project ? state.project.title : '';
+      const hasUserTitle = state.isProjectNamed && !state.isPlaceholderProjectTitle(curTitle);
+      if (exportProjectNameInput) {
+        exportProjectNameInput.value = hasUserTitle ? curTitle : '';
+      }
+
+      // Sync bundle audio radio preference if project came from a bundle
+      const pref = state.project && state.project.bundleAudioPreference;
+      if (pref) {
+        if (pref.format === 'mp3' && bundleModeMp3) bundleModeMp3.checked = true;
+        else if (pref.format === 'flac' && pref.bitDepth === 24 && bundleModeFlac24) bundleModeFlac24.checked = true;
+        else if (bundleModeFlac16) bundleModeFlac16.checked = true;
+      }
+
+      updateExportDialogUI();
+      exportDialog.returnValue = '';
+      if (typeof exportDialog.showModal === 'function') {
+        exportDialog.showModal();
+        if (!hasUserTitle && exportProjectNameInput) {
+          exportProjectNameInput.focus();
         }
+      }
+    });
+  }
+
+  if (btnCloseExportDialog) {
+    btnCloseExportDialog.addEventListener('click', closeExportDialog);
+  }
+  if (btnCancelAudioExport) {
+    btnCancelAudioExport.addEventListener('click', closeExportDialog);
+  }
+
+  if (exportProjectNameInput) {
+    exportProjectNameInput.addEventListener('input', () => {
+      if (exportProjectNameInput.hasAttribute('aria-invalid') && exportProjectNameInput.value.trim()) {
+        validateExportProjectName(false);
+      }
+      updateExportDialogUI();
+    });
+    exportProjectNameInput.addEventListener('blur', () => {
+      if (exportNameFieldTouched && exportProjectNameInput.value.trim()) {
+        validateExportProjectName(true);
+      }
+      exportNameFieldTouched = true;
+    });
+  }
+
+  [
+    exportKindBundle, exportKindAudio,
+    bundleModeFlac16, bundleModeFlac24, bundleModeMp3,
+    audioExportTarget,
+    mixFormatFlac, mixFormatWav, mixFormatMp3,
+    mixDepth16, mixDepth24
+  ].forEach((ctrl) => {
+    if (ctrl) ctrl.addEventListener('change', updateExportDialogUI);
+  });
+
+  if (exportForm) {
+    exportForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (exportInFlight) return;
+
+      const nameCheck = validateExportProjectName(true);
+      if (!nameCheck.valid) {
+        if (exportProjectNameInput) exportProjectNameInput.focus();
+        return;
+      }
+
+      // Commit user-chosen project name across header & project state
+      state.setProjectTitle(nameCheck.name);
+
+      const kind = getSelectedExportKind();
+      if (kind === 'audio' && (!audio.tracks || audio.tracks.length === 0)) {
+        showToast('No audio tracks available to export yet.', 'warning', 3500);
+        return;
+      }
+
+      exportInFlight = true;
+      if (btnStartAudioExport) btnStartAudioExport.disabled = true;
+      if (audioExportProgress) {
+        audioExportProgress.hidden = false;
       }
 
       try {
-        let result;
-        if (targetVal === 'mix') {
-          result = await audio.exportFullMix(format);
+        let blob;
+        let filename;
+        let toastMsg;
+
+        if (kind === 'bundle') {
+          const bSpec = getSelectedBundleAudioSpec();
+          if (audioExportProgressText) {
+            audioExportProgressText.textContent = 'Preparing project bundle...';
+          }
+          const res = await audio.exportProjectBundle({
+            projectTitle: nameCheck.name,
+            format: bSpec.format,
+            bitDepth: bSpec.bitDepth || 16,
+            onProgress: (info) => {
+              if (audioExportProgressText && info && info.detail) {
+                audioExportProgressText.textContent = info.detail;
+              }
+            }
+          });
+          blob = res.blob;
+          filename = res.filename;
+          const st = res.stats;
+          const summaryBits = [];
+          if (st.passthroughCount > 0) summaryBits.push(`${st.passthroughCount} untouched`);
+          if (st.encodedCount > 0) summaryBits.push(`${st.encodedCount} encoded`);
+          const detailSuffix = summaryBits.length > 0 ? ` (${summaryBits.join(', ')})` : '';
+          toastMsg = `Saved "${filename}"${detailSuffix}`;
         } else {
-          const trackIdx = parseInt(targetVal, 10);
-          result = await audio.exportTrack(trackIdx, format);
+          const mixSpec = getSelectedMixAudioSpec();
+          const targetVal = audioExportTarget ? audioExportTarget.value : 'mix';
+          const fmtLabel = mixSpec.format === 'mp3'
+            ? 'MP3 (192k)'
+            : `${mixSpec.bitDepth}-bit ${mixSpec.format.toUpperCase()}`;
+          if (audioExportProgressText) {
+            audioExportProgressText.textContent = `Rendering ${fmtLabel} audio...`;
+          }
+
+          const res = targetVal === 'mix'
+            ? await audio.exportFullMix(mixSpec.format, mixSpec.bitDepth)
+            : await audio.exportTrack(parseInt(targetVal, 10), mixSpec.format, mixSpec.bitDepth);
+          blob = res.blob;
+          filename = res.filename;
+          toastMsg = `Exported "${filename}" successfully!`;
         }
 
-        const { blob, filename } = result;
         const dlUrl = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = dlUrl;
@@ -7769,20 +8149,19 @@ document.addEventListener('DOMContentLoaded', async () => {
         document.body.removeChild(a);
         setTimeout(() => URL.revokeObjectURL(dlUrl), 30000);
 
-        showToast(`Exported "${filename}" successfully!`, 'success', 3500);
-        if (audioExportModal) {
-          audioExportModal.classList.add('hidden');
-          audioExportModal.style.display = 'none';
+        exportInFlight = false;
+        if (exportDialog && exportDialog.open) {
+          exportDialog.close();
         }
+        showToast(toastMsg, 'success', 3800);
       } catch (err) {
-        console.error('Audio Export failed:', err);
+        console.error('Export failed:', err);
         showToast(`Export failed: ${err.message}`, 'error', 5000);
       } finally {
-        btnStartAudioExport.disabled = false;
-        if (audioExportProgress) {
-          audioExportProgress.classList.add('hidden');
-          audioExportProgress.style.display = 'none';
-        }
+        exportInFlight = false;
+        if (btnStartAudioExport) btnStartAudioExport.disabled = false;
+        if (audioExportProgress) audioExportProgress.hidden = true;
+        updateExportDialogUI();
       }
     });
   }
@@ -7932,32 +8311,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  // Export JSON helper
-  const btnExportProject = document.getElementById('btnExportProject');
-  if (btnExportProject) {
-    btnExportProject.addEventListener('click', () => {
-      if (!state.project) return;
-      const exportData = {
-        ...state.project,
-        markers: state.markers.map(m => ({ name: m.name, time: Number(m.time.toFixed(2)) })),
-        tracks: state.project.tracks.map((t, i) => ({
-          ...t,
-          volume: state.tracksState[i]?.volume ?? 1.0,
-          mute: state.tracksState[i]?.mute ?? false,
-          solo: state.tracksState[i]?.solo ?? false
-        }))
-      };
-
-      const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
-      const dlUrl = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = dlUrl;
-      a.download = `${(state.project.title || 'nanodaw_project').replace(/[\s/]/g, '_')}.json`;
-      a.click();
-      URL.revokeObjectURL(dlUrl);
-      showToast('Project JSON exported!', 'success');
-    });
-  }
+  // Legacy btnExportProject removed — unified into #btnExport & #exportDialog above
 
   // --- Logo Tap Expand / Collapse for Mobile & Touch ---
   const logoWrap = document.querySelector('.logo-icon-wrap');

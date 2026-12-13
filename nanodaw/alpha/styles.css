@@ -160,9 +160,10 @@ body {
 }
 
 .project-title-badge {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  display: inline-block;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid var(--border-subtle);
   padding: 3px 8px;
@@ -171,9 +172,23 @@ body {
   font-weight: 500;
   color: var(--text-secondary);
   max-width: 220px;
+  min-block-size: 24px;
+  min-inline-size: 24px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.project-title-badge:hover {
+  border-color: rgba(56, 189, 248, 0.45);
+  color: var(--text-primary);
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.project-title-badge:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
 }
 
 .header-actions {
@@ -2961,6 +2976,369 @@ dialog::backdrop {
   }
   .vu-perm-mid-retry {
     transition: none;
+  }
+}
+
+/* --- Native Modal Dialog Scroll Containment & Unified Export / Bundle Load Styles --- */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(0, 0, 0, 0.76);
+  backdrop-filter: blur(8px);
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.local-bundle-dropzone {
+  position: relative;
+  border: 1.5px dashed rgba(56, 189, 248, 0.45);
+  border-radius: 10px;
+  background: rgba(56, 189, 248, 0.06);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.local-bundle-dropzone:hover,
+.local-bundle-dropzone.drag-over {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.14);
+}
+
+.local-bundle-dropzone:focus-within {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+.local-bundle-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 16px 14px;
+  min-block-size: 48px;
+  cursor: pointer;
+  text-align: center;
+}
+
+.local-bundle-icon {
+  color: #38bdf8;
+}
+
+.local-bundle-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.local-bundle-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+.export-dialog {
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-main);
+  width: min(calc(100vw - 28px), 490px);
+  max-width: 490px;
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 28px);
+  overflow-y: auto;
+  color-scheme: dark;
+  accent-color: #38bdf8;
+}
+
+.export-dialog.rename-dialog {
+  width: min(calc(100vw - 28px), 390px);
+  max-width: 390px;
+}
+
+.export-dialog[open] {
+  display: block;
+}
+
+.export-dialog-card {
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.export-dialog-heading {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.export-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.export-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.export-field-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding: 0;
+}
+
+.export-req-star {
+  color: #38bdf8;
+}
+
+.export-text-input,
+.export-select {
+  font: inherit;
+  font-size: max(1rem, 1em);
+  min-block-size: 44px;
+  padding: 8px 12px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.export-text-input:focus-visible,
+.export-select:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+.export-text-input[aria-invalid="true"],
+.export-text-input:user-invalid {
+  border-color: #f87171;
+}
+
+.export-field-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.export-field-error {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: #f87171;
+  min-block-size: 0;
+}
+
+.export-field-error:empty {
+  display: none;
+}
+
+.export-fieldset {
+  border: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-inline-size: 0;
+}
+
+.export-fieldset[hidden],
+.export-mode-panel[hidden],
+.export-progress[hidden] {
+  display: none !important;
+}
+
+.export-mode-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.export-radio-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+@media (max-width: 440px) {
+  .export-radio-cards {
+    grid-template-columns: 1fr;
+  }
+}
+
+.export-radio-option {
+  position: relative;
+  display: flex;
+}
+
+.export-radio-option input[type="radio"] {
+  position: absolute;
+  inset-inline-start: 10px;
+  inset-block-start: 12px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.export-radio-card-label {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 10px 10px 30px;
+  min-block-size: 48px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.03);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.export-radio-option input[type="radio"]:checked + .export-radio-card-label {
+  border-color: rgba(56, 189, 248, 0.7);
+  background: rgba(56, 189, 248, 0.11);
+}
+
+.export-radio-option input[type="radio"]:focus-visible + .export-radio-card-label {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+.export-card-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.export-card-desc {
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.3;
+}
+
+.export-radio-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.export-radio-inline-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.export-radio-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 34px;
+}
+
+.export-radio-line input[type="radio"] {
+  margin: 0;
+  cursor: pointer;
+}
+
+.export-radio-line label {
+  font-size: 12.5px;
+  color: var(--text-primary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.export-inline-note,
+.export-radio-line small {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+@supports not (accent-color: #38bdf8) {
+  .export-dialog input[type="radio"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    border: 2px solid var(--text-secondary);
+    border-radius: 50%;
+    background: transparent;
+  }
+  .export-dialog input[type="radio"]:checked {
+    border-color: #38bdf8;
+    background: radial-gradient(circle, #38bdf8 45%, transparent 50%);
+  }
+}
+
+.export-info-box {
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  line-height: 1.45;
+}
+
+.export-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--accent-cyan);
+}
+
+.export-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.export-dialog-actions .btn {
+  min-block-size: 40px;
+  padding: 8px 16px;
+}
+
+.export-submit-btn {
+  background: var(--accent-cyan);
+  color: #04111d;
+  font-weight: 700;
+  border: none;
+}
+
+@media (pointer: coarse) {
+  .export-text-input,
+  .export-select {
+    min-block-size: 48px;
+  }
+  .export-dialog-actions .btn {
+    min-block-size: 48px;
+  }
+  .export-radio-line {
+    min-block-size: 42px;
   }
 }
 

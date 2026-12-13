@@ -12,8 +12,42 @@ class StateManager {
     this.currentTime = 0;
     this.selectedTrackIndex = 0;
     this.zoom = 60; // Pixels per second zoom factor
+    this.isNewProject = false;
+    this.isLocalBundle = false;
+    this.isProjectNamed = false;
     this.listeners = new Set();
     this.debounceTimer = null;
+  }
+
+  _makeShortId(len = 6) {
+    if (typeof window !== 'undefined' && window.ProjectBundle && typeof window.ProjectBundle.generateShortId === 'function') {
+      return window.ProjectBundle.generateShortId(len);
+    }
+    let out = '';
+    while (out.length < len) {
+      out += Math.random().toString(36).slice(2);
+    }
+    return out.slice(0, len);
+  }
+
+  isPlaceholderProjectTitle(title) {
+    const t = String(title || '').trim();
+    if (!t) return true;
+    const lower = t.toLowerCase();
+    return lower === 'new project (empty)' || lower === 'untitled project' || lower === 'untitled';
+  }
+
+  setProjectTitle(newTitle) {
+    const trimmed = String(newTitle || '').trim();
+    if (!trimmed) return this.project ? this.project.title : '';
+    if (!this.project) {
+      this.project = { projectId: this._makeShortId(6), title: trimmed, tracks: [], markers: [] };
+    } else {
+      this.project.title = trimmed;
+    }
+    this.isProjectNamed = !this.isPlaceholderProjectTitle(trimmed);
+    this.notify('project_title_changed', { title: trimmed, isProjectNamed: this.isProjectNamed });
+    return trimmed;
   }
 
   setZoom(zoom) {
@@ -96,17 +130,31 @@ class StateManager {
   /**
    * Load project data and merge with URL parameters
    */
-  initProject(projectData, projectUrl, isNew = false) {
+  initProject(projectData, projectUrl, isNew = false, options = {}) {
     if (projectData) {
       if (typeof projectData.tempo === 'undefined' && typeof projectData.bpm === 'number') {
         projectData.tempo = projectData.bpm;
       } else if (typeof projectData.bpm === 'undefined' && typeof projectData.tempo === 'number') {
         projectData.bpm = projectData.tempo;
       }
+      if (!projectData.projectId) {
+        projectData.projectId = this._makeShortId(6);
+      }
+      if (Array.isArray(projectData.tracks)) {
+        projectData.tracks.forEach((t) => {
+          if (t && !t.trackId) {
+            t.trackId = this._makeShortId(4);
+          }
+        });
+      }
     }
     this.project = projectData;
     this.projectUrl = projectUrl;
     this.isNewProject = Boolean(isNew);
+    this.isLocalBundle = Boolean(options && options.isLocalBundle);
+    this.isProjectNamed = (options && typeof options.isProjectNamed === 'boolean')
+      ? options.isProjectNamed
+      : (!isNew && !this.isPlaceholderProjectTitle(projectData && projectData.title));
     this.currentTime = 0;
 
     const tracks = projectData.tracks || [];
@@ -228,7 +276,10 @@ class StateManager {
   buildShareableUrl(includeCurrentTime = true) {
     const url = new URL(window.location.href);
 
-    if (this.isNewProject) {
+    if (this.isLocalBundle) {
+      url.searchParams.delete('project');
+      url.searchParams.delete('new');
+    } else if (this.isNewProject) {
       url.searchParams.delete('project');
       url.search = 'new' + (this.project?.tempo ? '&bpm=' + this.project.tempo : '');
     } else if (this.projectUrl) {
@@ -384,10 +435,13 @@ class StateManager {
 
   insertTrack(trackData, trackState = { volume: 1.0, mute: false, solo: false }, insertIndex = null) {
     if (!this.project) {
-      this.project = { title: 'Untitled Project', tracks: [], markers: [] };
+      this.project = { projectId: this._makeShortId(6), title: 'Untitled Project', tracks: [], markers: [] };
     }
     if (!this.project.tracks) {
       this.project.tracks = [];
+    }
+    if (trackData && !trackData.trackId) {
+      trackData.trackId = this._makeShortId(4);
     }
     const idx = (insertIndex !== null && insertIndex !== undefined && insertIndex >= 0 && insertIndex <= this.project.tracks.length)
       ? insertIndex

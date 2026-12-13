@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=94">
+  <link rel="stylesheet" href="styles.css?v=95">
 </head>
 <body>
   <!-- Top App Navigation -->
@@ -25,24 +25,16 @@
           <img src="nanodaw_logo.svg" alt="NANOdaw" class="app-logo-img">
         </div>
         <span class="app-title">NANOdaw</span>
-        <span class="version-badge" id="appVersionBadge">v94</span>
+        <span class="version-badge" id="appVersionBadge">v95</span>
       </div>
-      <div class="project-title-badge" id="projectTitle">Loading...</div>
+      <button type="button" class="project-title-badge" id="projectTitle" title="Rename Project">Loading...</button>
     </div>
 
     <div class="header-actions">
-      <!-- Audio Export button to the left of the Existing Export button -->
-      <button class="btn btn-secondary btn-header-action" id="btnAudioExport" title="Export Audio (Full Mix or Individual Tracks)">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-          <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/>
-        </svg>
-        <span class="btn-label-desktop">Audio Export</span>
-      </button>
-
-      <!-- Export button always visible -->
-      <button class="btn btn-secondary btn-header-action" id="btnExportProject" title="Download Project JSON">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-          <path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z"/>
+      <!-- Single Unified Export button (Project Bundle .nanodaw.zip or Audio Mixdown / Track Stem) -->
+      <button type="button" class="btn btn-secondary btn-header-action" id="btnExport" title="Export Project Bundle or Audio">
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
         </svg>
         <span class="btn-label-desktop">Export</span>
       </button>
@@ -361,81 +353,200 @@
     <div class="modal-card">
       <div class="modal-header">
         <h3>Load Multitrack Project</h3>
-        <button class="btn-close-modal" id="btnCloseProjectModal">&times;</button>
+        <button type="button" class="btn-close-modal" id="btnCloseProjectModal" aria-label="Close load project dialog">&times;</button>
       </div>
       <div class="modal-body">
-        <label style="font-size: 12px; font-weight: 600; color: var(--text-secondary);">Remote Project JSON URL:</label>
-        <div class="input-row">
-          <input type="url" class="input-styled" id="projectUrlInput" placeholder="https://example.com/stems/project.json">
-          <button class="btn btn-secondary" id="btnLoadRemoteProject">Load</button>
+        <div class="local-bundle-dropzone" id="localBundleDropzone">
+          <input type="file" class="visually-hidden" id="jsonFileInput" name="localProjectFile" accept=".zip,application/zip,application/x-zip-compressed,.json,application/json">
+          <label for="jsonFileInput" class="local-bundle-label">
+            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="currentColor" class="local-bundle-icon">
+              <path d="M20 6h-8l-2-2H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-6 10v-3h-4v3l-4-4 4-4v3h4V8l4 4-4 4z"/>
+            </svg>
+            <span class="local-bundle-title">Open Local Project Bundle (.nanodaw.zip)</span>
+            <span class="local-bundle-sub">Tap to pick from Files / Downloads (or drag &amp; drop .zip / .json)</span>
+          </label>
         </div>
 
         <div class="divider-text">OR</div>
 
-        <label style="font-size: 12px; font-weight: 600; color: var(--text-secondary);">Upload Local Project .json File:</label>
-        <input type="file" class="input-styled" id="jsonFileInput" accept=".json">
+        <label for="projectUrlInput" style="font-size: 12px; font-weight: 600; color: var(--text-secondary);">Remote Project Bundle or JSON URL:</label>
+        <div class="input-row">
+          <input type="url" class="input-styled" id="projectUrlInput" name="projectUrl" placeholder="https://example.com/song.nanodaw.zip" autocorrect="off" autocapitalize="none" spellcheck="false">
+          <button type="button" class="btn btn-secondary" id="btnLoadRemoteProject">Load</button>
+        </div>
 
         <div class="divider-text">OR</div>
 
-        <button class="btn btn-secondary" id="btnLoadDemo" style="width: 100%; justify-content: center; padding: 10px;">
+        <button type="button" class="btn btn-secondary" id="btnLoadDemo" style="width: 100%; justify-content: center; padding: 10px;">
           Load Built-in Demo Project ("Midnight Groove")
         </button>
       </div>
     </div>
   </div>
 
-  <!-- Audio Export Modal -->
-  <div class="modal-backdrop hidden" id="audioExportModal" style="display: none;">
-    <div class="modal-card" style="max-width: 480px;">
+  <!-- Unified Export Dialog (Project Bundle .nanodaw.zip or Audio Mixdown / Stem) -->
+  <dialog id="exportDialog" class="export-dialog" closedby="any" aria-labelledby="exportDialogTitle">
+    <div class="export-dialog-card">
       <div class="modal-header">
-        <h3 style="display:flex; align-items:center; gap:8px;">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="color:var(--accent-cyan);">
-            <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/>
+        <h1 id="exportDialogTitle" class="export-dialog-heading">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="color:var(--accent-cyan);">
+            <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
           </svg>
-          Audio Export
-        </h3>
-        <button class="btn-close-modal" id="btnCloseAudioExportModal">&times;</button>
+          <span>Export Project &amp; Audio</span>
+        </h1>
+        <button type="button" class="btn-close-modal" id="btnCloseExportDialog" aria-label="Close export dialog">&times;</button>
       </div>
-      <div class="modal-body" style="display:flex; flex-direction:column; gap:16px;">
-        <div>
-          <label style="display:block; font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:6px;">Export Content:</label>
-          <select class="input-styled" id="audioExportTarget" style="width:100%; cursor:pointer;">
-            <option value="mix">Full mix (applies volume / mute / solo)</option>
-          </select>
+
+      <form id="exportForm" class="export-form" novalidate>
+        <div class="export-field-group">
+          <label for="exportProjectNameInput" class="export-field-label">
+            Project Name <span aria-hidden="true" class="export-req-star">*</span>
+          </label>
+          <input
+            type="text"
+            class="input-styled export-text-input"
+            id="exportProjectNameInput"
+            name="projectName"
+            required
+            maxlength="80"
+            enterkeyhint="done"
+            placeholder="e.g. Blue Bossa Session"
+            aria-describedby="exportProjectNameHint exportProjectNameError"
+          >
+          <span id="exportProjectNameHint" class="export-field-hint">Unifies your project title and downloaded filename.</span>
+          <p id="exportProjectNameError" class="export-field-error" role="status" aria-live="polite"></p>
         </div>
 
-        <div>
-          <label style="display:block; font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:6px;">Audio Format:</label>
-          <div style="display:flex; gap:18px;">
-            <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
-              <input type="radio" name="exportFormat" value="wav" id="exportFormatWav" checked>
-              <span>WAV <small style="color:var(--text-muted);">(Lossless, Sample-Accurate)</small></span>
-            </label>
-            <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
-              <input type="radio" name="exportFormat" value="mp3" id="exportFormatMp3">
-              <span>MP3 <small style="color:var(--text-muted);">(192 kbps)</small></span>
-            </label>
+        <fieldset class="export-fieldset">
+          <legend class="export-field-label">Export Type</legend>
+          <div class="export-radio-cards">
+            <div class="export-radio-option">
+              <input type="radio" name="exportKind" id="exportKindBundle" value="bundle" checked>
+              <label for="exportKindBundle" class="export-radio-card-label">
+                <span class="export-card-title">Project Bundle (.nanodaw.zip)</span>
+                <span class="export-card-desc">Full multitrack session — reload anytime in 1 tap</span>
+              </label>
+            </div>
+            <div class="export-radio-option">
+              <input type="radio" name="exportKind" id="exportKindAudio" value="audio">
+              <label for="exportKindAudio" class="export-radio-card-label">
+                <span class="export-card-title">Audio Mixdown / Stem</span>
+                <span class="export-card-desc">Rendered full mix or single track audio file</span>
+              </label>
+            </div>
           </div>
+        </fieldset>
+
+        <!-- Mode A: Project Bundle Settings -->
+        <div id="exportPanelBundle" class="export-mode-panel">
+          <fieldset class="export-fieldset">
+            <legend class="export-field-label">Bundle Audio Storage</legend>
+            <div class="export-radio-list">
+              <div class="export-radio-line">
+                <input type="radio" name="bundleAudioMode" id="bundleModeFlac16" value="flac16" checked>
+                <label for="bundleModeFlac16">
+                  <strong>FLAC 16-bit</strong>
+                  <span class="export-inline-note">Lossless (~55% smaller than WAV)</span>
+                </label>
+              </div>
+              <div class="export-radio-line">
+                <input type="radio" name="bundleAudioMode" id="bundleModeFlac24" value="flac24">
+                <label for="bundleModeFlac24">
+                  <strong>FLAC 24-bit</strong>
+                  <span class="export-inline-note">Studio Lossless (full 24-bit headroom)</span>
+                </label>
+              </div>
+              <div class="export-radio-line">
+                <input type="radio" name="bundleAudioMode" id="bundleModeMp3" value="mp3">
+                <label for="bundleModeMp3">
+                  <strong>MP3 192 kbps</strong>
+                  <span class="export-inline-note">Compact (~88% smaller than WAV)</span>
+                </label>
+              </div>
+            </div>
+          </fieldset>
         </div>
 
-        <div class="export-info-box" id="exportInfoBox" style="background:rgba(255,255,255,0.04); border-radius:8px; padding:10px 12px; font-size:12px; color:var(--text-secondary); border:1px solid rgba(255,255,255,0.06); line-height:1.45;">
-          Full mix renders all active project tracks mixed together with active volume, mute, and solo settings.
+        <!-- Mode B: Audio Mixdown / Single Track Stem Settings -->
+        <div id="exportPanelAudio" class="export-mode-panel" hidden>
+          <div class="export-field-group">
+            <label for="audioExportTarget" class="export-field-label">Export Content</label>
+            <select class="input-styled export-select" id="audioExportTarget" name="audioExportTarget">
+              <option value="mix">Full mix (applies volume / mute / solo)</option>
+            </select>
+          </div>
+
+          <fieldset class="export-fieldset">
+            <legend class="export-field-label">Audio Format</legend>
+            <div class="export-radio-inline-row">
+              <div class="export-radio-line">
+                <input type="radio" name="mixAudioFormat" id="mixFormatFlac" value="flac" checked>
+                <label for="mixFormatFlac">FLAC <small>(Lossless)</small></label>
+              </div>
+              <div class="export-radio-line">
+                <input type="radio" name="mixAudioFormat" id="mixFormatWav" value="wav">
+                <label for="mixFormatWav">WAV <small>(PCM)</small></label>
+              </div>
+              <div class="export-radio-line">
+                <input type="radio" name="mixAudioFormat" id="mixFormatMp3" value="mp3">
+                <label for="mixFormatMp3">MP3 <small>(192k)</small></label>
+              </div>
+            </div>
+          </fieldset>
+
+          <fieldset class="export-fieldset" id="mixBitDepthGroup">
+            <legend class="export-field-label">Bit Depth</legend>
+            <div class="export-radio-inline-row">
+              <div class="export-radio-line">
+                <input type="radio" name="mixBitDepth" id="mixDepth16" value="16" checked>
+                <label for="mixDepth16">16-bit <small>(Standard)</small></label>
+              </div>
+              <div class="export-radio-line">
+                <input type="radio" name="mixBitDepth" id="mixDepth24" value="24">
+                <label for="mixDepth24">24-bit <small>(Studio)</small></label>
+              </div>
+            </div>
+          </fieldset>
         </div>
 
-        <div class="export-progress hidden" id="audioExportProgress" style="display:flex; align-items:center; gap:10px; font-size:13px; color:var(--accent-cyan);">
+        <div class="export-info-box" id="exportInfoBox">
+          Packages project.json and all tracks into a single .nanodaw.zip archive. Untouched MP3/FLAC tracks pass through without re-encoding.
+        </div>
+
+        <div class="export-progress" id="audioExportProgress" hidden role="status" aria-live="polite">
           <div class="loading-spinner" style="width:18px; height:18px; border-width:2px;"></div>
-          <span id="audioExportProgressText">Rendering audio...</span>
+          <span id="audioExportProgressText">Packaging project bundle...</span>
         </div>
 
-        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:8px;">
-          <button class="btn btn-secondary" id="btnCancelAudioExport">Cancel</button>
-          <button class="btn btn-primary" id="btnStartAudioExport" style="background:var(--accent-cyan); color:#000; font-weight:600;">
-            Download Audio
+        <div class="export-dialog-actions">
+          <button type="button" class="btn btn-secondary" id="btnCancelAudioExport">Cancel</button>
+          <button type="submit" class="btn btn-primary export-submit-btn" id="btnStartAudioExport">
+            Download Project Bundle
           </button>
         </div>
-      </div>
+      </form>
     </div>
-  </div>
+  </dialog>
+
+  <!-- Rename Project Native Dialog -->
+  <dialog id="renameProjectDialog" class="export-dialog rename-dialog" closedby="any" aria-labelledby="renameProjectDialogTitle">
+    <div class="export-dialog-card">
+      <div class="modal-header">
+        <h1 id="renameProjectDialogTitle" class="export-dialog-heading">Rename Project</h1>
+        <button type="button" class="btn-close-modal" id="btnCloseRenameDialog" aria-label="Close rename project dialog">&times;</button>
+      </div>
+      <form id="renameProjectForm" class="export-form" novalidate>
+        <div class="export-field-group">
+          <label for="renameProjectInput" class="export-field-label">Project Name</label>
+          <input type="text" class="input-styled export-text-input" id="renameProjectInput" name="projectTitle" required maxlength="80" enterkeyhint="done">
+        </div>
+        <div class="export-dialog-actions">
+          <button type="button" class="btn btn-secondary" id="btnCancelRenameProject">Cancel</button>
+          <button type="submit" class="btn btn-primary export-submit-btn">Save Name</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
 
   <!-- Record Setup Modal -->
   <div class="modal-backdrop hidden" id="recordSetupModal" style="display: none;">
@@ -824,12 +935,14 @@
 
   <!-- Script Modules -->
   <script src="js/lame.min.js"></script>
-  <script src="js/profiler.js?v=94"></script>
-  <script src="js/mp3-decoder.js?v=94"></script>
-  <script src="js/state-manager.js?v=94"></script>
-  <script src="js/waveform-cache.js?v=94"></script>
-  <script src="js/audio-engine.js?v=94"></script>
-  <script src="js/timeline-ui.js?v=94"></script>
-  <script src="js/app.js?v=94"></script>
+  <script src="js/flac-codec.js?v=95"></script>
+  <script src="js/project-bundle.js?v=95"></script>
+  <script src="js/profiler.js?v=95"></script>
+  <script src="js/mp3-decoder.js?v=95"></script>
+  <script src="js/state-manager.js?v=95"></script>
+  <script src="js/waveform-cache.js?v=95"></script>
+  <script src="js/audio-engine.js?v=95"></script>
+  <script src="js/timeline-ui.js?v=95"></script>
+  <script src="js/app.js?v=95"></script>
 </body>
 </html>
