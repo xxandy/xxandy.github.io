@@ -34,6 +34,9 @@ class StateManager {
     this.isNoneProject = false;
     this.isLocalBundle = false;
     this.isProjectNamed = false;
+    this.cloudProjectId = null;
+    this.cloudProjectName = null;
+    this.sharedCapabilityToken = null;
     this.hasUnsavedChanges = false;
     this.unsavedEditReasons = new Set();
     this.suppressUrlSync = false;
@@ -141,6 +144,9 @@ class StateManager {
     this.isNoneProject = isNone;
     this.isNewProject = false;
     this.isLocalBundle = Boolean(options.isLocalBundle && !isNone);
+    this.cloudProjectId = (!isNone && options.cloudProjectId) ? String(options.cloudProjectId) : null;
+    this.cloudProjectName = (!isNone && options.cloudProjectName) ? String(options.cloudProjectName) : null;
+    this.sharedCapabilityToken = (!isNone && options.sharedCapabilityToken) ? String(options.sharedCapabilityToken) : null;
     this.projectUrl = isNone ? ':none:' : String(projectUrlOrPath || '');
     this.scheduleUrlUpdate();
   }
@@ -254,6 +260,9 @@ class StateManager {
     this.isNoneProject = Boolean((options && options.isNoneProject) || isNew || projectUrl === ':none:');
     this.projectUrl = this.isNoneProject ? ':none:' : String(projectUrl || '');
     this.isLocalBundle = Boolean(options && options.isLocalBundle && !this.isNoneProject);
+    this.cloudProjectId = (!this.isNoneProject && options && options.cloudProjectId) ? String(options.cloudProjectId) : null;
+    this.cloudProjectName = (!this.isNoneProject && options && options.cloudProjectName) ? String(options.cloudProjectName) : null;
+    this.sharedCapabilityToken = (!this.isNoneProject && options && options.sharedCapabilityToken) ? String(options.sharedCapabilityToken) : null;
     this.isProjectNamed = (options && typeof options.isProjectNamed === 'boolean')
       ? options.isProjectNamed
       : (!this.isNoneProject && !this.isPlaceholderProjectTitle(projectData && projectData.title));
@@ -397,16 +406,23 @@ class StateManager {
   }
 
   /**
-   * Build URL representation of project source (:none:, local file path, or remote URL) + editable parameters
+   * Build URL representation of project source (:none:, local file path, cloud:<name>, ?share=shr_..., or remote URL) + editable parameters
    */
-  buildShareableUrl(includeCurrentTime = true) {
+  buildShareableUrl(includeCurrentTime = true, overrideShareToken = null) {
     const url = new URL(window.location.href);
+    const activeShareToken = overrideShareToken || this.sharedCapabilityToken;
 
-    if (this.isNoneProject || this.projectUrl === ':none:') {
+    if (activeShareToken) {
+      url.search = '';
+      url.searchParams.set('share', activeShareToken);
+    } else if (this.isNoneProject || this.projectUrl === ':none:') {
       const bpmSuffix = (this.project && this.project.tempo && this.project.tempo !== 90)
         ? `&bpm=${encodeURIComponent(this.project.tempo)}`
         : '';
       url.search = `?project=:none:${bpmSuffix}`;
+    } else if (this.cloudProjectName) {
+      url.search = '';
+      url.searchParams.set('project', `cloud:${this.cloudProjectName}`);
     } else if (this.projectUrl) {
       if (/^file:\/\//i.test(this.projectUrl)) {
         const rest = this.projectUrl.replace(/^file:\/\//i, '');

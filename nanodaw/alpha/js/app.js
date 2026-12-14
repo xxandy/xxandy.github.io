@@ -93,6 +93,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   let pendingStartupLocalPrompt = null;
   let pendingLocalPromptActive = false;
   let openFileDialogFn = null;
+  let closeFileDialogFn = null;
+  let confirmDiscardUnsavedChangesFn = null;
+  let refreshProfileBadgeCountFn = null;
+  let cloudController = null;
 
   function looksLikeLocalDiskPath(str) {
     const s = String(str || '').trim();
@@ -196,12 +200,59 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  // --- Load Project (Supports web .nanodaw archives [with or without project.json], web .json files, and local file-picker prompts!) ---
+  async function loadArchiveBytesIntoTimeline(rawU8, opts = {}) {
+    if (audio && audio.isPlaying) {
+      audio.stop();
+    }
+    if (!opts.preserveCurrentHash) {
+      state.suppressUrlSync = false;
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+    if (waveforms && typeof waveforms.clear === 'function') {
+      waveforms.clear();
+    }
+    setLoading(true, 'Unpacking .nanodaw archive...', 45);
+    const unpacked = await window.ProjectBundle.unpackProjectZip(rawU8, {
+      archiveName: opts.archiveName || 'project.nanodaw'
+    });
+    const projectData = unpacked.projectData;
+    if (opts.overrideTitle) {
+      projectData.title = opts.overrideTitle;
+    }
+    const finalTitle = projectData.title || 'Untitled Project';
+    syncHeaderProjectTitle(finalTitle);
+
+    const srcUrl = opts.sourceUrl || window.location.href;
+    const srcOpts = Object.assign({
+      isLocalBundle: false,
+      isProjectNamed: !state.isPlaceholderProjectTitle(finalTitle)
+    }, opts.sourceOptions || {});
+
+    state.initProject(projectData, srcUrl, false, srcOpts);
+    isNewProjectSession = false;
+
+    applyLoadedProjectAudioPrefs(projectData);
+    const baseUrl = new URL('.', window.location.href).href;
+    await audio.loadProjectTracks(projectData, baseUrl, unpacked.trackAssetsByIndex);
+    setLoading(false);
+    finalizeLoadedTimelineState();
+  }
+
+  // --- Load Project (Supports web .nanodaw archives [with or without project.json], cloud:<name>, web .json files, and local file-picker prompts!) ---
   async function loadProjectFromUrl(urlOrPath, options = {}) {
     const rawTarget = String(urlOrPath || '').trim();
     if (!rawTarget || rawTarget === ':none:') {
       state.suppressUrlSync = false;
       await initEmptyNoneProject(90, false);
+      return;
+    }
+
+    if (/^cloud:/i.test(rawTarget) && cloudController) {
+      const cloudName = rawTarget.replace(/^cloud:/i, '').trim();
+      const ok = await cloudController.loadCloudProjectByName(cloudName, options);
+      if (!ok) {
+        await initEmptyNoneProject(90, false, { suppressUrlUpdate: true });
+      }
       return;
     }
 
@@ -282,18 +333,49 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  // Determine which project to load initially (:none:, ?new, local cached file, or remote URL)
+  // Instantiate Cloud Account, Versioning, Share & Admin Controller
+  if (window.NanodawCloudController && typeof window.NanodawCloudController.create === 'function') {
+    cloudController = window.NanodawCloudController.create({
+      state,
+      audio,
+      showToast,
+      setLoading,
+      confirmDiscardUnsavedChanges: (opts, cb) => (
+        confirmDiscardUnsavedChangesFn ? confirmDiscardUnsavedChangesFn(opts, cb) : cb()
+      ),
+      loadArchiveBytesIntoTimeline,
+      openFileDialog: (...args) => openFileDialogFn && openFileDialogFn(...args),
+      closeFileDialog: () => closeFileDialogFn && closeFileDialogFn(),
+      refreshProfileBadgeCount: () => refreshProfileBadgeCountFn && refreshProfileBadgeCountFn(),
+      syncOverlayTimingUI: (...args) => typeof syncOverlayTimingUI === 'function' && syncOverlayTimingUI(...args)
+    });
+    window.__nanodaw.cloud = cloudController;
+    // Kick off non-blocking session & recent-projects fetch in parallel with initial timeline startup
+    cloudController.refreshSessionAndProjects();
+  }
+
+  // Determine which project to load initially (:none:, ?new, ?share=shr_..., ?project=cloud:..., local file, or remote URL)
   const urlParams = new URLSearchParams(window.location.search);
+  const rawStartupShare = (urlParams.get('share') || '').trim();
   const rawStartupProject = urlParams.get('project');
   const isExplicitNewQuery = urlParams.has('new') || /(?:^\?|&)new(?=&|$)/i.test(window.location.search);
   let isNewProjectSession = Boolean(isExplicitNewQuery || rawStartupProject === ':none:');
 
-  if (isNewProjectSession) {
+  if (rawStartupShare && /^shr_[A-Za-z0-9_-]{20,80}$/.test(rawStartupShare) && cloudController) {
+    const ok = await cloudController.loadSharedCapabilityProject(rawStartupShare, { preserveCurrentHash: true });
+    if (!ok) {
+      await initEmptyNoneProject(90, false);
+    }
+  } else if (isNewProjectSession) {
     const tempo = parseInt(urlParams.get('bpm') || '90', 10) || 90;
     await initEmptyNoneProject(tempo, isExplicitNewQuery);
   } else {
     const projectParam = rawStartupProject || 'demo.json';
     await loadProjectFromUrl(projectParam, { preserveCurrentHash: true });
+  }
+
+  if (cloudController) {
+    cloudController.checkStartupAuthParams();
   }
 
   // Warn before closing/reloading tab whenever unsaved track or marker edits exist
@@ -437,6 +519,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const diagCount = window.zoomProfiler.getDiagCount ? window.zoomProfiler.getDiagCount() : 0;
     profileEventCountEl.textContent = diagCount > 0 ? `${evCount} ev + ${diagCount} rec` : `${evCount}`;
   }
+  refreshProfileBadgeCountFn = refreshProfileBadgeCount;
 
   let syncOverlayTimingUI = null;
 
@@ -446,6 +529,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       refreshProfileBadgeCount();
       if (typeof syncOverlayTimingUI === 'function') {
         syncOverlayTimingUI(true);
+      }
+      if (cloudController) {
+        cloudController.refreshSessionAndProjects();
       }
     });
   }
@@ -768,6 +854,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   const btnCloseShareModal = document.getElementById('btnCloseShareModal');
 
   async function handleShare() {
+    if (cloudController && await cloudController.handleHeaderShareClick()) {
+      return;
+    }
     const shareUrl = state.buildShareableUrl(true);
     const title = state.project?.title || 'NANOdaw Session';
     const text = `Listen to "${title}" multitrack recording on NANOdaw with customized mix and markers:`;
@@ -911,6 +1000,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       onConfirm();
     }
   }
+  confirmDiscardUnsavedChangesFn = confirmDiscardUnsavedChanges;
 
   function closeFileDialogIfOpen() {
     const dlg = document.getElementById('fileDialog');
@@ -2383,7 +2473,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return buf;
   }
 
-  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=b1';
+  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=b2';
   let workletInitPromise = null;
   let workletInitCtx = null;
 
@@ -8109,14 +8199,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // --- Unified File Dialog Controller (Tabs: Open | Save) ---
+  // --- Unified File Dialog Controller (Tabs: Open | Local Save | Cloud Save) ---
   const btnFile = document.getElementById('btnFile');
   const fileDialog = document.getElementById('fileDialog');
   const btnCloseFileDialog = document.getElementById('btnCloseFileDialog');
   const fileTabOpen = document.getElementById('fileTabOpen');
   const fileTabSave = document.getElementById('fileTabSave');
+  const fileTabCloudSave = document.getElementById('fileTabCloudSave');
   const filePanelOpen = document.getElementById('filePanelOpen');
   const filePanelSave = document.getElementById('filePanelSave');
+  const filePanelCloudSave = document.getElementById('filePanelCloudSave');
   const btnCancelAudioExport = document.getElementById('btnCancelAudioExport');
   const exportForm = document.getElementById('exportForm');
   const exportProjectNameInput = document.getElementById('exportProjectNameInput');
@@ -8147,19 +8239,27 @@ document.addEventListener('DOMContentLoaded', async () => {
   attachDialogLightDismissFallback(fileDialog);
 
   function setFileDialogTab(tabName, moveFocusToTab = false) {
-    const isSave = tabName === 'save';
-    activeFileTab = isSave ? 'save' : 'open';
+    const normalized = (tabName === 'save' || tabName === 'cloud-save') ? tabName : 'open';
+    activeFileTab = normalized;
+    const isOpen = normalized === 'open';
+    const isSave = normalized === 'save';
+    const isCloudSave = normalized === 'cloud-save';
 
     if (fileTabOpen) {
-      fileTabOpen.setAttribute('aria-selected', isSave ? 'false' : 'true');
-      fileTabOpen.tabIndex = isSave ? -1 : 0;
+      fileTabOpen.setAttribute('aria-selected', isOpen ? 'true' : 'false');
+      fileTabOpen.tabIndex = isOpen ? 0 : -1;
     }
     if (fileTabSave) {
       fileTabSave.setAttribute('aria-selected', isSave ? 'true' : 'false');
       fileTabSave.tabIndex = isSave ? 0 : -1;
     }
-    if (filePanelOpen) filePanelOpen.hidden = isSave;
+    if (fileTabCloudSave) {
+      fileTabCloudSave.setAttribute('aria-selected', isCloudSave ? 'true' : 'false');
+      fileTabCloudSave.tabIndex = isCloudSave ? 0 : -1;
+    }
+    if (filePanelOpen) filePanelOpen.hidden = !isOpen;
     if (filePanelSave) filePanelSave.hidden = !isSave;
+    if (filePanelCloudSave) filePanelCloudSave.hidden = !isCloudSave;
 
     if (isSave) {
       if (window.FlacCodec && typeof window.FlacCodec.ensureLibFlac === 'function') {
@@ -8167,10 +8267,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       populateAudioExportTargets();
       updateExportDialogUI();
+    } else if (isCloudSave && cloudController) {
+      cloudController.prepareCloudSaveTab();
+    } else if (isOpen && cloudController) {
+      cloudController.refreshSessionAndProjects();
     }
 
     if (moveFocusToTab) {
-      const targetBtn = isSave ? fileTabSave : fileTabOpen;
+      const targetBtn = isCloudSave ? fileTabCloudSave : (isSave ? fileTabSave : fileTabOpen);
       if (targetBtn) targetBtn.focus();
     }
   }
@@ -8181,21 +8285,28 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (fileTabSave) {
     fileTabSave.addEventListener('click', () => setFileDialogTab('save', false));
   }
+  if (fileTabCloudSave) {
+    fileTabCloudSave.addEventListener('click', () => setFileDialogTab('cloud-save', false));
+  }
 
   // Accessible keyboard roving tabindex (selection follows focus on ArrowLeft / ArrowRight / Home / End)
-  [fileTabOpen, fileTabSave].forEach((tabBtn) => {
+  const fileTabOrder = ['open', 'save', 'cloud-save'];
+  [fileTabOpen, fileTabSave, fileTabCloudSave].forEach((tabBtn) => {
     if (!tabBtn) return;
     tabBtn.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      const curIdx = Math.max(0, fileTabOrder.indexOf(activeFileTab));
+      if (e.key === 'ArrowRight') {
         e.preventDefault();
-        const nextTab = activeFileTab === 'open' ? 'save' : 'open';
-        setFileDialogTab(nextTab, true);
+        setFileDialogTab(fileTabOrder[(curIdx + 1) % fileTabOrder.length], true);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setFileDialogTab(fileTabOrder[(curIdx - 1 + fileTabOrder.length) % fileTabOrder.length], true);
       } else if (e.key === 'Home') {
         e.preventDefault();
         setFileDialogTab('open', true);
       } else if (e.key === 'End') {
         e.preventDefault();
-        setFileDialogTab('save', true);
+        setFileDialogTab('cloud-save', true);
       }
     });
   });
@@ -8331,11 +8442,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function closeFileDialog() {
-    if (exportInFlight) return;
+    if (exportInFlight || (cloudController && cloudController.isCloudSaveBusy())) return;
     if (fileDialog && fileDialog.open) {
       fileDialog.close();
     }
   }
+  closeFileDialogFn = closeFileDialog;
 
   function openFileDialog(initialTab = 'open', reopenPromptMessage = '', promptOptions = {}) {
     if (!fileDialog) return;

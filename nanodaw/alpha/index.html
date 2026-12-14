@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=b1">
+  <link rel="stylesheet" href="styles.css?v=b2">
 </head>
 <body>
   <!-- Top App Navigation -->
@@ -25,7 +25,7 @@
           <img src="nanodaw_logo.svg" alt="NANOdaw" class="app-logo-img">
         </div>
         <span class="app-title">NANOdaw</span>
-        <span class="version-badge" id="appVersionBadge">b1</span>
+        <span class="version-badge" id="appVersionBadge">b2</span>
       </div>
       <button type="button" class="project-title-badge" id="projectTitle" title="Rename Project">Loading...</button>
       <span class="wave-edit-mode-pill" id="waveEditModeBadge" hidden>WAVE EDIT MODE</span>
@@ -48,11 +48,12 @@
         <span class="btn-label-desktop">Share</span>
       </button>
 
-      <!-- Mobile / Extra Tools Menu Toggle -->
-      <button class="btn btn-secondary btn-header-action" id="btnToggleTools" title="Master Volume & Zoom Settings">
+      <!-- Mobile / Extra Tools & Account Menu Toggle -->
+      <button class="btn btn-secondary btn-header-action btn-tools-account" id="btnToggleTools" title="Account, Cloud Storage &amp; Master Controls">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
           <path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/>
         </svg>
+        <span class="account-status-dot" id="headerAccountDot" hidden aria-hidden="true"></span>
       </button>
     </div>
   </header>
@@ -439,150 +440,429 @@
     </div>
   </main>
 
-  <!-- Stackable Tools & Master Volume Overlay (Mobile Drawer / Popover) -->
+  <!-- Stackable Tools & Master Controls Overlay (Default Tab: Account | Controls) -->
   <div class="tools-overlay-backdrop hidden" id="toolsOverlay">
     <div class="tools-overlay-card">
       <div class="tools-overlay-header">
         <h4>Master Controls</h4>
-        <button class="btn-close-modal" id="btnCloseToolsOverlay">&times;</button>
+        <button type="button" class="btn-close-modal" id="btnCloseToolsOverlay" aria-label="Close Master Controls">&times;</button>
       </div>
-      <div class="tools-overlay-body">
-        <!-- Master Volume in Overlay -->
-        <div class="tools-row">
-          <label class="tools-row-label">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/>
-            </svg>
-            Master Volume:
-          </label>
-          <div class="tools-fader-wrap">
-            <input type="range" class="slider-styled" id="overlayMasterVol" min="0" max="1.5" step="0.01" value="1.0" style="width: 140px;">
-            <span class="fader-val-text" id="overlayMasterVolVal">0.0 dB</span>
-          </div>
-        </div>
 
-        <!-- Loop Toggle in Overlay -->
-        <div class="tools-row">
-          <label class="tools-row-label">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/>
-            </svg>
-            Loop Mode:
-          </label>
-          <button class="btn btn-secondary" id="overlayBtnLoop">Toggle Loop</button>
-        </div>
+      <!-- Two-Tab Switcher: Account (Default) | Controls -->
+      <div class="file-tablist tools-tablist" role="tablist" aria-label="Master Controls sections">
+        <button type="button" role="tab" id="toolsTabAccount" class="file-tab-btn" aria-selected="true">Account</button>
+        <button type="button" role="tab" id="toolsTabControls" class="file-tab-btn" aria-selected="false" tabindex="-1">Controls</button>
+      </div>
 
-        <!-- Zoom Controls in Overlay -->
-        <div class="tools-row">
-          <label class="tools-row-label">Timeline Zoom:</label>
-          <div class="tools-btn-group">
-            <button class="transport-btn" id="overlayZoomOut" title="Zoom Out">-</button>
-            <button class="transport-btn" id="overlayZoomIn" title="Zoom In">+</button>
-            <button class="btn btn-secondary" id="overlayZoomFit" style="padding: 6px 12px; font-size: 11px;">Fit</button>
-          </div>
-        </div>
+      <!-- Tab Panel 1 (Default): Account, Cloud Storage & Billing -->
+      <div role="tabpanel" id="toolsPanelAccount" aria-labelledby="toolsTabAccount">
+        <div class="account-panel-inner">
+          <div id="accountReturnPrompt" class="account-return-banner" role="status" aria-live="polite" hidden></div>
 
-        <!-- Pinch Feedback Runtime Toggle -->
-        <div class="tools-row">
-          <label class="tools-row-label">Pinch Feedback:</label>
-          <button class="btn btn-secondary" id="overlayBtnTogglePinchStretch" style="padding: 6px 12px; font-size: 11px;">
-            Waveform Stretch: ON
-          </button>
-        </div>
-
-        <div class="divider-text" style="margin: 10px 0 6px 0;">TIMING</div>
-
-        <!-- Inline Project Tempo, Tap Tempo & Time Signature inside Master Controls -->
-        <div class="tools-timing-section" role="group" aria-label="Project timing settings">
-          <div class="wave-edit-tempo-row">
-            <div class="wave-edit-dialog-field" style="flex: 1; min-width: 0;">
-              <label for="overlayTempoBpmInput" class="wave-edit-dialog-label">Tempo (BPM)</label>
-              <input
-                type="number"
-                id="overlayTempoBpmInput"
-                name="overlayTempoBpm"
-                class="export-text-input wave-edit-mono-input tools-timing-input"
-                min="30"
-                max="260"
-                step="1"
-                value="120"
-                inputmode="numeric"
-                enterkeyhint="done"
-              >
+          <!-- Signed-Out View -->
+          <div id="accountSignedOutView" class="account-section-stack">
+            <div class="account-pitch-card">
+              <div class="account-pitch-title">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="color:var(--accent-cyan);">
+                  <path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/>
+                </svg>
+                <span>NANOdaw Cloud</span>
+              </div>
+              <p class="account-pitch-sub">
+                150 MB free multitrack cloud storage with automatic <code>.v1</code>, <code>.v2</code> version backups.
+              </p>
             </div>
-            <button type="button" class="wave-edit-tap-pad tools-tap-pad" id="btnOverlayTapTempoPad">
-              <span class="wave-edit-tap-title">TAP TEMPO</span>
-              <span class="wave-edit-tap-sub" id="overlayTapTempoSub">Tap 3+ times</span>
+
+            <!-- Federated OAuth Providers (Shown automatically once Google / Facebook credentials are configured) -->
+            <div id="accountOAuthGroup" class="account-oauth-stack" hidden>
+              <button type="button" class="btn-oauth btn-oauth-google" id="btnAuthGoogle" hidden>
+                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#EA4335" d="M12 10.2v3.9h5.4c-.24 1.26-.97 2.33-2.06 3.05l3.33 2.58c1.94-1.79 3.06-4.43 3.06-7.55 0-.73-.07-1.43-.19-2.1H12z"/>
+                  <path fill="#34A853" d="M12 22c2.7 0 4.97-.9 6.63-2.42l-3.33-2.58c-.92.62-2.1.99-3.3.99-2.54 0-4.69-1.71-5.46-4.02H3.1v2.66A9.99 9.99 0 0 0 12 22z"/>
+                  <path fill="#FBBC05" d="M6.54 13.97A5.99 5.99 0 0 1 6.22 12c0-.68.12-1.35.32-1.97V7.37H3.1A9.99 9.99 0 0 0 2 12c0 1.61.39 3.14 1.1 4.63l3.44-2.66z"/>
+                  <path fill="#4285F4" d="M12 5.98c1.47 0 2.79.51 3.83 1.5l2.87-2.87C16.96 2.98 14.7 2 12 2A9.99 9.99 0 0 0 3.1 7.37l3.44 2.66C7.31 7.69 9.46 5.98 12 5.98z"/>
+                </svg>
+                <span>Continue with Google</span>
+              </button>
+              <button type="button" class="btn-oauth btn-oauth-facebook" id="btnAuthFacebook" hidden>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="#1877F2" aria-hidden="true">
+                  <path d="M22 12a10 10 0 1 0-11.56 9.88v-6.99H7.9V12h2.54V9.8c0-2.5 1.49-3.89 3.78-3.89 1.09 0 2.24.2 2.24.2v2.46H15.2c-1.24 0-1.63.77-1.63 1.56V12h2.77l-.44 2.89h-2.33v6.99A10 10 0 0 0 22 12z"/>
+                </svg>
+                <span>Continue with Facebook</span>
+              </button>
+              <div class="divider-text" id="accountOAuthDivider">OR</div>
+            </div>
+
+            <!-- Email Auth Mode Switcher (Sign In vs Create Account) -->
+            <div class="account-auth-mode-pills" id="accountAuthModePills" role="group" aria-label="Email authentication mode">
+              <button type="button" class="account-mode-pill active" id="btnAuthModeLogin" aria-pressed="true">Sign In</button>
+              <button type="button" class="account-mode-pill" id="btnAuthModeRegister" aria-pressed="false">Create Account</button>
+            </div>
+
+            <!-- Form 1: Email & Password Sign In -->
+            <form id="authSignInForm" class="account-auth-form">
+              <div class="account-field">
+                <label for="authLoginEmail" class="export-field-label">Email</label>
+                <input
+                  type="email"
+                  id="authLoginEmail"
+                  name="email"
+                  class="input-styled export-text-input"
+                  autocomplete="username"
+                  spellcheck="false"
+                  enterkeyhint="next"
+                  placeholder="you@example.com"
+                  required
+                >
+              </div>
+              <div class="account-field">
+                <label for="authLoginPassword" class="export-field-label">Password</label>
+                <div class="account-pw-wrap">
+                  <input
+                    type="password"
+                    id="authLoginPassword"
+                    name="password"
+                    class="input-styled export-text-input account-pw-input"
+                    autocomplete="current-password"
+                    enterkeyhint="done"
+                    required
+                  >
+                  <button type="button" class="btn-pw-toggle" id="btnToggleLoginPw" aria-label="Show password">Show</button>
+                </div>
+              </div>
+              <p id="authLoginError" class="export-field-error" role="alert" hidden></p>
+              <button type="submit" class="btn btn-primary export-submit-btn account-submit-btn" id="btnSubmitLogin">Sign In</button>
+              <div class="account-aux-links">
+                <button type="button" class="btn-link-subtle" id="btnShowForgotPw">Forgot password?</button>
+              </div>
+            </form>
+
+            <!-- Form 2: Email & Password Sign Up -->
+            <form id="authSignUpForm" class="account-auth-form" hidden>
+              <div class="account-field">
+                <label for="authRegName" class="export-field-label">Name <small style="font-weight:400; color:var(--text-muted);">(optional)</small></label>
+                <input
+                  type="text"
+                  id="authRegName"
+                  name="fullname"
+                  class="input-styled export-text-input"
+                  autocomplete="name"
+                  maxlength="80"
+                  enterkeyhint="next"
+                  placeholder="Alex"
+                >
+              </div>
+              <div class="account-field">
+                <label for="authRegEmail" class="export-field-label">Email</label>
+                <input
+                  type="email"
+                  id="authRegEmail"
+                  name="email"
+                  class="input-styled export-text-input"
+                  autocomplete="username"
+                  spellcheck="false"
+                  enterkeyhint="next"
+                  placeholder="you@example.com"
+                  required
+                >
+              </div>
+              <div class="account-field">
+                <label for="authRegPassword" class="export-field-label">Password <small style="font-weight:400; color:var(--text-muted);">(8+ characters)</small></label>
+                <div class="account-pw-wrap">
+                  <input
+                    type="password"
+                    id="authRegPassword"
+                    name="new-password"
+                    class="input-styled export-text-input account-pw-input"
+                    autocomplete="new-password"
+                    minlength="8"
+                    maxlength="128"
+                    enterkeyhint="done"
+                    required
+                  >
+                  <button type="button" class="btn-pw-toggle" id="btnToggleRegPw" aria-label="Show password">Show</button>
+                </div>
+              </div>
+              <p id="authRegError" class="export-field-error" role="alert" hidden></p>
+              <button type="submit" class="btn btn-primary export-submit-btn account-submit-btn" id="btnSubmitRegister">Create Account</button>
+            </form>
+
+            <!-- Form 3: Forgot Password -->
+            <form id="authForgotForm" class="account-auth-form" hidden>
+              <div class="account-field">
+                <label for="authForgotEmail" class="export-field-label">Account Email</label>
+                <input
+                  type="email"
+                  id="authForgotEmail"
+                  name="email"
+                  class="input-styled export-text-input"
+                  autocomplete="username"
+                  spellcheck="false"
+                  enterkeyhint="done"
+                  placeholder="you@example.com"
+                  required
+                >
+              </div>
+              <p id="authForgotNotice" class="account-inline-notice" role="status" hidden></p>
+              <button type="submit" class="btn btn-primary export-submit-btn account-submit-btn" id="btnSubmitForgot">Send Reset Link</button>
+              <div class="account-aux-links">
+                <button type="button" class="btn-link-subtle" id="btnBackToLogin">Back to Sign In</button>
+              </div>
+            </form>
+
+            <!-- Form 4: Set New Password (via ?reset_token=...) -->
+            <form id="authResetForm" class="account-auth-form" hidden>
+              <div class="account-field">
+                <label for="authResetPassword" class="export-field-label">New Password <small style="font-weight:400; color:var(--text-muted);">(8+ characters)</small></label>
+                <div class="account-pw-wrap">
+                  <input
+                    type="password"
+                    id="authResetPassword"
+                    name="new-password"
+                    class="input-styled export-text-input account-pw-input"
+                    autocomplete="new-password"
+                    minlength="8"
+                    maxlength="128"
+                    enterkeyhint="done"
+                    required
+                  >
+                  <button type="button" class="btn-pw-toggle" id="btnToggleResetPw" aria-label="Show password">Show</button>
+                </div>
+              </div>
+              <p id="authResetError" class="export-field-error" role="alert" hidden></p>
+              <button type="submit" class="btn btn-primary export-submit-btn account-submit-btn" id="btnSubmitReset">Save New Password</button>
+            </form>
+          </div>
+
+          <!-- Signed-In View -->
+          <div id="accountSignedInView" class="account-section-stack" hidden>
+            <div class="account-profile-card">
+              <div class="account-profile-main">
+                <div class="account-avatar" id="accountAvatarInitial">A</div>
+                <div class="account-profile-text">
+                  <div class="account-name-row">
+                    <span class="account-display-name" id="accountDisplayName">User</span>
+                    <span class="account-plan-pill" id="accountPlanPill">Free Tier</span>
+                  </div>
+                  <div class="account-email-text" id="accountEmailText">user@example.com</div>
+                  <div class="account-verify-row">
+                    <span class="account-verify-badge" id="accountVerifyBadge">Verified</span>
+                    <button type="button" class="btn-link-subtle" id="btnResendVerification" hidden>Verify email</button>
+                  </div>
+                </div>
+              </div>
+              <button type="button" class="btn btn-secondary account-signout-btn" id="btnAuthLogout">Sign Out</button>
+            </div>
+
+            <!-- Exclusive Founder Admin Console Launcher (Visible ONLY when verified alex.xandyboy@gmail.com) -->
+            <button type="button" class="btn account-admin-btn" id="btnOpenAdminConsole" hidden>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/>
+              </svg>
+              <span>Open Founder Admin Console</span>
+            </button>
+
+            <!-- Cloud Storage & Quota Meter Card -->
+            <div class="account-info-card">
+              <div class="account-card-header">
+                <span class="account-card-label">CLOUD STORAGE</span>
+                <span class="account-card-metric" id="accountStorageSummaryText">0.0 MB / 150.0 MB</span>
+              </div>
+              <div class="account-quota-track" role="progressbar" id="accountQuotaProgressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Cloud storage usage">
+                <div class="account-quota-fill" id="accountQuotaBarFill" style="width: 0%;"></div>
+              </div>
+              <div class="account-storage-breakdown" id="accountStorageBreakdown">
+                Active: 0.0 MB (0) &middot; Backups (.v1&hellip;): 0.0 MB (0)
+              </div>
+              <div class="account-storage-footer">
+                <span class="account-tier-hint" id="accountTierHintText">Up to 10 min/track on Free Tier</span>
+                <button type="button" class="btn btn-secondary account-mini-btn" id="btnAccountManageProjects">Manage Files&hellip;</button>
+              </div>
+            </div>
+
+            <!-- Prepaid Audio Credits & Billing Card -->
+            <div class="account-info-card">
+              <div class="account-card-header">
+                <span class="account-card-label">PREPAID AUDIO CREDITS</span>
+                <span class="account-wallet-balance" id="accountWalletBalanceText">$0.00</span>
+              </div>
+              <p class="account-billing-note" id="accountBillingRateNote">
+                First 150 MB always free &middot; $0.05/GB-month above 150 MB (no fixed subscriptions).
+              </p>
+
+              <!-- Beta Free-Tier Notice when Merchant Gateways are not yet enabled -->
+              <div id="accountBillingComingSoonBox" class="account-beta-billing-box">
+                <strong>Free Beta Tier Active:</strong> 150 MB cloud storage is included free. Prepaid wallet top-ups (PayPal, PayPay, Apple/Google Pay) will open soon.
+              </div>
+
+              <!--Expandable Credit & Usage Ledger -->
+              <details class="account-ledger-details" id="accountLedgerDetails">
+                <summary class="account-ledger-summary">Credit &amp; Usage History</summary>
+                <div class="account-ledger-list" id="accountLedgerList">
+                  <div class="account-ledger-empty">No credit transactions yet.</div>
+                </div>
+              </details>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab Panel 2: Master Audio, Zoom, Timing & Diagnostics Controls -->
+      <div role="tabpanel" id="toolsPanelControls" aria-labelledby="toolsTabControls" hidden>
+        <div class="tools-overlay-body">
+          <!-- Master Volume in Overlay -->
+          <div class="tools-row">
+            <label class="tools-row-label" for="overlayMasterVol">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/>
+              </svg>
+              Master Volume:
+            </label>
+            <div class="tools-fader-wrap">
+              <input type="range" class="slider-styled" id="overlayMasterVol" min="0" max="1.5" step="0.01" value="1.0" style="width: 140px;">
+              <span class="fader-val-text" id="overlayMasterVolVal">0.0 dB</span>
+            </div>
+          </div>
+
+          <!-- Loop Toggle in Overlay -->
+          <div class="tools-row">
+            <label class="tools-row-label">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/>
+              </svg>
+              Loop Mode:
+            </label>
+            <button type="button" class="btn btn-secondary" id="overlayBtnLoop">Toggle Loop</button>
+          </div>
+
+          <!-- Zoom Controls in Overlay -->
+          <div class="tools-row">
+            <label class="tools-row-label">Timeline Zoom:</label>
+            <div class="tools-btn-group">
+              <button type="button" class="transport-btn" id="overlayZoomOut" title="Zoom Out">-</button>
+              <button type="button" class="transport-btn" id="overlayZoomIn" title="Zoom In">+</button>
+              <button type="button" class="btn btn-secondary" id="overlayZoomFit" style="padding: 6px 12px; font-size: 11px;">Fit</button>
+            </div>
+          </div>
+
+          <!-- Pinch Feedback Runtime Toggle -->
+          <div class="tools-row">
+            <label class="tools-row-label">Pinch Feedback:</label>
+            <button type="button" class="btn btn-secondary" id="overlayBtnTogglePinchStretch" style="padding: 6px 12px; font-size: 11px;">
+              Waveform Stretch: ON
             </button>
           </div>
 
-          <div class="wave-edit-dialog-field">
-            <label for="overlaySigNumInput" class="wave-edit-dialog-label">Time Signature</label>
-            <div class="wave-edit-sig-row">
-              <input
-                type="number"
-                id="overlaySigNumInput"
-                name="overlaySigNum"
-                class="export-text-input wave-edit-mono-input wave-edit-sig-num tools-timing-input"
-                min="1"
-                max="12"
-                step="1"
-                value="4"
-                inputmode="numeric"
-                enterkeyhint="done"
-                aria-label="Beats per measure"
-              >
-              <span class="wave-edit-sig-slash" aria-hidden="true">/</span>
-              <select
-                id="overlaySigDenSelect"
-                name="overlaySigDen"
-                class="export-select wave-edit-mono-input wave-edit-sig-den tools-timing-input"
-                aria-label="Beat unit"
-              >
-                <option value="2">2</option>
-                <option value="4" selected>4</option>
-                <option value="8">8</option>
-              </select>
+          <div class="divider-text" style="margin: 10px 0 6px 0;">TIMING</div>
+
+          <!-- Inline Project Tempo, Tap Tempo & Time Signature inside Master Controls -->
+          <div class="tools-timing-section" role="group" aria-label="Project timing settings">
+            <div class="wave-edit-tempo-row">
+              <div class="wave-edit-dialog-field" style="flex: 1; min-width: 0;">
+                <label for="overlayTempoBpmInput" class="wave-edit-dialog-label">Tempo (BPM)</label>
+                <input
+                  type="number"
+                  id="overlayTempoBpmInput"
+                  name="overlayTempoBpm"
+                  class="export-text-input wave-edit-mono-input tools-timing-input"
+                  min="30"
+                  max="260"
+                  step="1"
+                  value="120"
+                  inputmode="numeric"
+                  enterkeyhint="done"
+                >
+              </div>
+              <button type="button" class="wave-edit-tap-pad tools-tap-pad" id="btnOverlayTapTempoPad">
+                <span class="wave-edit-tap-title">TAP TEMPO</span>
+                <span class="wave-edit-tap-sub" id="overlayTapTempoSub">Tap 3+ times</span>
+              </button>
+            </div>
+
+            <div class="wave-edit-dialog-field">
+              <label for="overlaySigNumInput" class="wave-edit-dialog-label">Time Signature</label>
+              <div class="wave-edit-sig-row">
+                <input
+                  type="number"
+                  id="overlaySigNumInput"
+                  name="overlaySigNum"
+                  class="export-text-input wave-edit-mono-input wave-edit-sig-num tools-timing-input"
+                  min="1"
+                  max="12"
+                  step="1"
+                  value="4"
+                  inputmode="numeric"
+                  enterkeyhint="done"
+                  aria-label="Beats per measure"
+                >
+                <span class="wave-edit-sig-slash" aria-hidden="true">/</span>
+                <select
+                  id="overlaySigDenSelect"
+                  name="overlaySigDen"
+                  class="export-select wave-edit-mono-input wave-edit-sig-den tools-timing-input"
+                  aria-label="Beat unit"
+                >
+                  <option value="2">2</option>
+                  <option value="4" selected>4</option>
+                  <option value="8">8</option>
+                </select>
+              </div>
             </div>
           </div>
-        </div>
 
-        <div class="divider-text" style="margin: 10px 0 6px 0;">DIAGNOSTICS & PROFILING</div>
+          <div class="divider-text" style="margin: 10px 0 6px 0;">DIAGNOSTICS &amp; PROFILING</div>
 
-        <!-- Tracing Mode Runtime Toggle -->
-        <div class="tools-row">
-          <span class="tools-row-label" id="tracingModeRowLabel">Tracing Mode:</span>
-          <button type="button" class="btn btn-secondary" id="overlayBtnToggleTracingMode" aria-labelledby="tracingModeRowLabel overlayBtnToggleTracingMode" style="padding: 6px 12px; font-size: 11px;">
-            Interactive
-          </button>
-        </div>
+          <!-- Tracing Mode Runtime Toggle -->
+          <div class="tools-row">
+            <span class="tools-row-label" id="tracingModeRowLabel">Tracing Mode:</span>
+            <button type="button" class="btn btn-secondary" id="overlayBtnToggleTracingMode" aria-labelledby="tracingModeRowLabel overlayBtnToggleTracingMode" style="padding: 6px 12px; font-size: 11px;">
+              Interactive
+            </button>
+          </div>
 
-        <!-- Get Profile Button in Settings Overlay -->
-        <div class="tools-actions-stack">
-          <button class="btn btn-primary" id="overlayBtnGetProfile" style="width: 100%; justify-content: center; padding: 10px; background: linear-gradient(135deg, #0284c7, #4f46e5); border: none; font-weight: 600; box-shadow: 0 2px 8px rgba(2, 132, 199, 0.3);">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
-            </svg>
-            Get Profile (<span id="profileEventCount">0</span> events)
-          </button>
+          <!-- Get Profile Button in Settings Overlay -->
+          <div class="tools-actions-stack">
+            <button type="button" class="btn btn-primary" id="overlayBtnGetProfile" style="width: 100%; justify-content: center; padding: 10px; background: linear-gradient(135deg, #0284c7, #4f46e5); border: none; font-weight: 600; box-shadow: 0 2px 8px rgba(2, 132, 199, 0.3);">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
+              </svg>
+              Get Profile (<span id="profileEventCount">0</span> events)
+            </button>
+          </div>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- Share Mix Modal -->
+  <!-- Share Mix Modal (Includes Two-Tier Cloud Privacy & Unlisted Capability Links) -->
   <div class="modal-backdrop hidden" id="shareModal">
     <div class="modal-card">
       <div class="modal-header">
         <h3>Share Multitrack Mix</h3>
-        <button class="btn-close-modal" id="btnCloseShareModal">&times;</button>
+        <button type="button" class="btn-close-modal" id="btnCloseShareModal" aria-label="Close Share dialog">&times;</button>
       </div>
       <div class="modal-body">
-        <p style="font-size: 13px; color: var(--text-secondary); line-height: 1.5;">
+        <!-- Two-Tier Cloud Project Privacy Control (Visible when sharing an owned NANOdaw Cloud project) -->
+        <div id="cloudShareAccessBox" class="cloud-share-access-card" hidden>
+          <div class="cloud-share-header-row">
+            <span class="cloud-share-title">Cloud Project Privacy</span>
+            <span class="cloud-share-status-pill" id="cloudShareStatusPill">Strict Private</span>
+          </div>
+          <p class="cloud-share-desc" id="cloudShareDescText">
+            Only you can open this project. Enable an unlisted link to let bandmates or friends listen with zero login required.
+          </p>
+          <div class="cloud-share-actions-row">
+            <button type="button" class="btn btn-primary account-mini-btn" id="btnEnableCloudShareLink">Enable Unlisted Link</button>
+            <button type="button" class="btn btn-secondary account-mini-btn" id="btnRegenerateCloudShareLink" hidden>Regenerate Link</button>
+            <button type="button" class="btn btn-danger-confirm account-mini-btn" id="btnRevokeCloudShareLink" hidden>Revoke Link</button>
+          </div>
+        </div>
+
+        <p id="shareModalGenericHint" style="font-size: 13px; color: var(--text-secondary); line-height: 1.5;">
           This URL contains your exact track volumes, mute/solo states, timing markers, and playhead position. Anyone who opens it will hear this exact mix with zero login required.
         </p>
         <input type="text" class="input-styled" id="shareUrlInput" readonly>
-        <button class="btn btn-share" id="btnCopyShareUrl" style="width: 100%; padding: 10px;">
+        <button type="button" class="btn btn-share" id="btnCopyShareUrl" style="width: 100%; padding: 10px;">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
             <path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/>
           </svg>
@@ -592,7 +872,7 @@
     </div>
   </div>
 
-  <!-- Unified File Dialog (Tabs: Open | Save) -->
+  <!-- Unified File Dialog (Tabs: Open | Local Save | Cloud Save) -->
   <dialog id="fileDialog" class="export-dialog file-dialog" closedby="any" aria-labelledby="fileDialogTitle">
     <div class="export-dialog-card">
       <div class="modal-header">
@@ -605,16 +885,54 @@
         <button type="button" class="btn-close-modal" id="btnCloseFileDialog" aria-label="Close File dialog">&times;</button>
       </div>
 
-      <!-- Accessible Two-Tab Switcher: Open (Left) | Save (Right) -->
+      <!-- Accessible Three-Tab Switcher: Open | Local Save | Cloud Save -->
       <div class="file-tablist" role="tablist" aria-label="File actions">
         <button type="button" role="tab" id="fileTabOpen" class="file-tab-btn" aria-selected="true">Open</button>
-        <button type="button" role="tab" id="fileTabSave" class="file-tab-btn" aria-selected="false" tabindex="-1">Save</button>
+        <button type="button" role="tab" id="fileTabSave" class="file-tab-btn" aria-selected="false" tabindex="-1">Local Save</button>
+        <button type="button" role="tab" id="fileTabCloudSave" class="file-tab-btn" aria-selected="false" tabindex="-1">Cloud Save</button>
       </div>
 
-      <!-- Left Tab Panel: Open -->
+      <!-- Tab Panel 1: Open -->
       <div role="tabpanel" id="filePanelOpen" aria-labelledby="fileTabOpen">
         <div class="file-tabpanel-inner">
           <div id="localReopenHintBanner" class="local-reopen-hint" role="status" aria-live="polite" hidden></div>
+
+          <!-- Top Dashed Box: "nanodaw cloud" (3 Most-Recent Cloud Projects + Pick Other Projects, or Sign-In Walkthrough) -->
+          <div class="nanodaw-cloud-dashed-box" id="nanodawCloudOpenBox">
+            <!-- Signed-Out Clickable Walkthrough Card -->
+            <button type="button" class="cloud-open-signin-card" id="btnCloudOpenSignIn">
+              <div class="cloud-box-title-row">
+                <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="currentColor" class="cloud-box-icon">
+                  <path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/>
+                </svg>
+                <span class="cloud-box-name">nanodaw cloud</span>
+              </div>
+              <span class="cloud-open-signin-sub">Sign in to open your cloud projects &amp; version backups (150 MB free)</span>
+            </button>
+
+            <!-- Signed-In Recent Cloud Shortcuts + Pick Other Projects -->
+            <div id="cloudOpenSignedInWrap" class="cloud-open-signedin-wrap" hidden>
+              <div class="cloud-box-header">
+                <div class="cloud-box-title-row">
+                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" class="cloud-box-icon">
+                    <path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/>
+                  </svg>
+                  <span class="cloud-box-name">nanodaw cloud</span>
+                </div>
+                <span class="cloud-box-user-pill" id="cloudOpenUserPill"></span>
+              </div>
+
+              <div id="cloudRecentProjectsList" class="cloud-recent-list" role="list" aria-label="Recent NANOdaw Cloud projects">
+                <!-- Populated dynamically with up to 3 most-recent cloud projects -->
+              </div>
+
+              <button type="button" class="btn btn-secondary cloud-browse-all-btn" id="btnBrowseAllCloudProjects">
+                Pick Other Projects&hellip;
+              </button>
+            </div>
+          </div>
+
+          <div class="divider-text">OR</div>
 
           <div class="local-bundle-dropzone" id="localBundleDropzone">
             <input type="file" class="visually-hidden" id="jsonFileInput" name="localProjectFile" accept=".nanodaw,.zip,application/zip,application/x-zip-compressed,application/octet-stream,.json,application/json">
@@ -787,6 +1105,100 @@
               <button type="button" class="btn btn-secondary" id="btnCancelAudioExport">Cancel</button>
               <button type="submit" class="btn btn-primary export-submit-btn" id="btnStartAudioExport">
                 Save Project (.nanodaw)
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- Tab Panel 3: Cloud Save -->
+      <div role="tabpanel" id="filePanelCloudSave" aria-labelledby="fileTabCloudSave" hidden>
+        <div class="file-tabpanel-inner">
+          <!-- Signed-Out Shortcut to Account Login -->
+          <div id="cloudSaveSignedOutBox" class="nanodaw-cloud-dashed-box cloud-save-signin-box">
+            <div class="cloud-box-title-row">
+              <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" class="cloud-box-icon">
+                <path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/>
+              </svg>
+              <span class="cloud-box-name">Sign in to NANOdaw Cloud</span>
+            </div>
+            <p class="cloud-save-signin-desc">
+              Save your <code>.nanodaw</code> projects online with 150 MB free storage and automatic <code>.v1</code>, <code>.v2</code> version history. Your live tracks stay untouched while signing in.
+            </p>
+            <button type="button" class="btn btn-primary export-submit-btn" id="btnCloudSaveGoSignIn">
+              Sign In / Create Account
+            </button>
+          </div>
+
+          <!-- Signed-In Cloud Save Form -->
+          <form id="cloudSaveForm" class="export-form" novalidate hidden>
+            <div class="cloud-save-account-bar" id="cloudSaveAccountBar">
+              <span class="cloud-save-user-email" id="cloudSaveUserEmail">user@example.com</span>
+              <span class="cloud-save-quota-pill" id="cloudSaveQuotaPill">0.0 / 150.0 MB</span>
+            </div>
+
+            <div class="export-field-group">
+              <label for="cloudSaveProjectNameInput" class="export-field-label">
+                Cloud Project Name <span aria-hidden="true" class="export-req-star">*</span>
+              </label>
+              <input
+                type="text"
+                class="input-styled export-text-input"
+                id="cloudSaveProjectNameInput"
+                name="cloudProjectName"
+                required
+                maxlength="80"
+                enterkeyhint="done"
+                placeholder="e.g. Blue Bossa Session"
+                aria-describedby="cloudSaveVersionNotice cloudSaveNameError"
+              >
+              <div id="cloudSaveVersionNotice" class="cloud-version-notice" role="status" aria-live="polite">
+                Will save as a new <code>.nanodaw</code> project in your NANOdaw Cloud.
+              </div>
+              <p id="cloudSaveNameError" class="export-field-error" role="alert"></p>
+            </div>
+
+            <fieldset class="export-fieldset">
+              <legend class="export-field-label">Cloud Archive Audio Storage</legend>
+              <div class="export-radio-list">
+                <div class="export-radio-line">
+                  <input type="radio" name="cloudBundleAudioMode" id="cloudModeFlac16" value="flac16" checked>
+                  <label for="cloudModeFlac16">
+                    <strong>FLAC 16-bit</strong>
+                    <span class="export-inline-note">Lossless (~55% smaller than WAV)</span>
+                  </label>
+                </div>
+                <div class="export-radio-line">
+                  <input type="radio" name="cloudBundleAudioMode" id="cloudModeFlac24" value="flac24">
+                  <label for="cloudModeFlac24">
+                    <strong>FLAC 24-bit</strong>
+                    <span class="export-inline-note">Studio Lossless (full 24-bit headroom)</span>
+                  </label>
+                </div>
+                <div class="export-radio-line">
+                  <input type="radio" name="cloudBundleAudioMode" id="cloudModeMp3" value="mp3">
+                  <label for="cloudModeMp3">
+                    <strong>MP3 192 kbps</strong>
+                    <span class="export-inline-note">Compact (~88% smaller — fits ~100 min in 150 MB)</span>
+                  </label>
+                </div>
+              </div>
+            </fieldset>
+
+            <div id="cloudSaveQuotaAlert" class="cloud-quota-alert" role="alert" hidden>
+              <span id="cloudSaveQuotaAlertText"></span>
+              <button type="button" class="btn btn-secondary account-mini-btn" id="btnCloudSaveManageStorage">Manage / Clear Old Versions&hellip;</button>
+            </div>
+
+            <div class="export-progress" id="cloudSaveProgress" hidden role="status" aria-live="polite">
+              <div class="loading-spinner" style="width:18px; height:18px; border-width:2px;"></div>
+              <span id="cloudSaveProgressText">Uploading to NANOdaw Cloud...</span>
+            </div>
+
+            <div class="export-dialog-actions">
+              <button type="button" class="btn btn-secondary" id="btnCancelCloudSave">Cancel</button>
+              <button type="submit" class="btn btn-primary export-submit-btn" id="btnStartCloudSave">
+                Save to NANOdaw Cloud
               </button>
             </div>
           </form>
@@ -1319,19 +1731,167 @@
     </div>
   </div>
 
+  <!-- All NANOdaw Cloud Projects Picker & Version Manager Dialog -->
+  <dialog id="cloudProjectsDialog" class="export-dialog cloud-projects-dialog" closedby="any" aria-labelledby="cloudProjectsDialogTitle">
+    <div class="export-dialog-card">
+      <div class="modal-header">
+        <h1 id="cloudProjectsDialogTitle" class="export-dialog-heading">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="color:var(--accent-cyan);">
+            <path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/>
+          </svg>
+          <span>NANOdaw Cloud Projects</span>
+        </h1>
+        <button type="button" class="btn-close-modal" id="btnCloseCloudProjectsDialog" aria-label="Close Cloud Projects dialog">&times;</button>
+      </div>
+
+      <div class="cloud-projects-toolbar">
+        <input
+          type="search"
+          id="cloudProjectsSearchInput"
+          class="input-styled export-text-input"
+          placeholder="Filter projects..."
+          enterkeyhint="search"
+          aria-label="Filter cloud projects"
+        >
+        <label class="cloud-backups-toggle-label">
+          <input type="checkbox" id="chkIncludeCloudBackups">
+          <span>Include backup versions (<code>.v1</code>, <code>.v2</code>&hellip;)</span>
+        </label>
+      </div>
+
+      <div id="cloudAllProjectsList" class="cloud-all-projects-list" role="list" aria-label="All cloud projects">
+        <!-- Populated dynamically -->
+      </div>
+
+      <div class="export-dialog-actions">
+        <span class="cloud-projects-quota-foot" id="cloudProjectsQuotaFooter"></span>
+        <button type="button" class="btn btn-secondary" id="btnDoneCloudProjectsDialog">Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Two-Step Cloud Delete Confirmation Dialog (Delete All Versions | Clear Old Versions | Delete Single .vN) -->
+  <dialog id="cloudDeleteConfirmDialog" class="confirm-dialog" closedby="any" aria-labelledby="cloudDeleteConfirmTitle">
+    <div class="confirm-dialog-card">
+      <h1 id="cloudDeleteConfirmTitle" class="confirm-dialog-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="3 6 5 6 21 6"></polyline>
+          <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+          <path d="M10 11v6"></path>
+          <path d="M14 11v6"></path>
+          <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+        </svg>
+        <span id="cloudDeleteConfirmTitleText">Delete Cloud Project?</span>
+      </h1>
+      <p id="cloudDeleteConfirmDesc" class="confirm-dialog-desc"></p>
+      <form method="dialog" class="confirm-dialog-actions">
+        <button type="submit" value="cancel" class="btn btn-secondary" id="btnCancelCloudDelete" autofocus>Cancel</button>
+        <button type="submit" value="confirm" class="btn btn-danger-confirm" id="btnConfirmCloudDelete">Delete</button>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Founder Admin Console Dialog (Strictly Gated to Verified alex.xandyboy@gmail.com) -->
+  <dialog id="adminConsoleDialog" class="export-dialog admin-console-dialog" closedby="any" aria-labelledby="adminConsoleTitle">
+    <div class="export-dialog-card admin-console-card">
+      <div class="modal-header">
+        <h1 id="adminConsoleTitle" class="export-dialog-heading">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="color:#34d399;">
+            <path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/>
+          </svg>
+          <span>NANOdaw Admin Console</span>
+        </h1>
+        <div class="admin-header-actions">
+          <button type="button" class="btn btn-secondary account-mini-btn" id="btnAdminRefresh">Refresh</button>
+          <button type="button" class="btn btn-secondary account-mini-btn" id="btnAdminExportCsv">Export CSV</button>
+          <button type="button" class="btn-close-modal" id="btnCloseAdminConsole" aria-label="Close Admin Console">&times;</button>
+        </div>
+      </div>
+
+      <!-- KPI Overview Cards -->
+      <div class="admin-kpi-grid" id="adminKpiGrid">
+        <div class="admin-kpi-card">
+          <span class="admin-kpi-label">Registered Users</span>
+          <span class="admin-kpi-value" id="adminKpiUsers">0</span>
+          <span class="admin-kpi-sub" id="adminKpiUsersSub">0 verified</span>
+        </div>
+        <div class="admin-kpi-card">
+          <span class="admin-kpi-label">Plan Split</span>
+          <span class="admin-kpi-value" id="adminKpiPlans">0 Free</span>
+          <span class="admin-kpi-sub" id="adminKpiPlansSub">0 Prepaid &middot; 0 Grace</span>
+        </div>
+        <div class="admin-kpi-card">
+          <span class="admin-kpi-label">R2 Cloud Stored</span>
+          <span class="admin-kpi-value" id="adminKpiStorage">0.0 MB</span>
+          <span class="admin-kpi-sub" id="adminKpiStorageSub">0 projects &middot; 0 backups</span>
+        </div>
+        <div class="admin-kpi-card">
+          <span class="admin-kpi-label">Est. R2 Cost / Liability</span>
+          <span class="admin-kpi-value" id="adminKpiR2Cost">$0.00/mo</span>
+          <span class="admin-kpi-sub" id="adminKpiLiabilitySub">$0.00 credits held</span>
+        </div>
+      </div>
+
+      <!-- Search, Plan Filter & Sort Controls -->
+      <div class="admin-filter-bar">
+        <input
+          type="search"
+          id="adminSearchInput"
+          class="input-styled export-text-input admin-search-input"
+          placeholder="Search email or name..."
+          enterkeyhint="search"
+          aria-label="Search users by email or name"
+        >
+        <select id="adminPlanFilter" class="input-styled export-select admin-filter-select" aria-label="Filter by plan level">
+          <option value="all">All Plans</option>
+          <option value="free">Free Tier</option>
+          <option value="paid">Prepaid Active</option>
+          <option value="grace">Depleted / Grace</option>
+        </select>
+        <select id="adminSortSelect" class="input-styled export-select admin-filter-select" aria-label="Sort users">
+          <option value="storage">Sort: Storage Used</option>
+          <option value="created">Sort: Newest Joined</option>
+          <option value="last_login">Sort: Last Active</option>
+          <option value="wallet">Sort: Credit Balance</option>
+        </select>
+      </div>
+
+      <!-- Responsive Container-Queried Semantic Users Table -->
+      <div tabindex="0" role="region" aria-labelledby="adminUsersTableCaption" class="admin-table-wrapper">
+        <table class="admin-users-table">
+          <caption id="adminUsersTableCaption" class="visually-hidden">Registered NANOdaw Cloud users, storage usage, and plan levels</caption>
+          <thead>
+            <tr>
+              <th scope="col">User Email</th>
+              <th scope="col">Plan Level</th>
+              <th scope="col">Storage (Active / Backups)</th>
+              <th scope="col">Credits</th>
+              <th scope="col">Activity</th>
+              <th scope="col">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="adminUsersTableBody">
+            <!-- Populated dynamically -->
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </dialog>
+
   <!-- App Toast Notification -->
   <div class="app-toast" id="appToast"></div>
 
   <!-- Script Modules -->
   <script src="js/lame.min.js"></script>
-  <script src="js/flac-codec.js?v=b1"></script>
-  <script src="js/project-bundle.js?v=b1"></script>
-  <script src="js/profiler.js?v=b1"></script>
-  <script src="js/mp3-decoder.js?v=b1"></script>
-  <script src="js/state-manager.js?v=b1"></script>
-  <script src="js/waveform-cache.js?v=b1"></script>
-  <script src="js/audio-engine.js?v=b1"></script>
-  <script src="js/timeline-ui.js?v=b1"></script>
-  <script src="js/app.js?v=b1"></script>
+  <script src="js/flac-codec.js?v=b2"></script>
+  <script src="js/project-bundle.js?v=b2"></script>
+  <script src="js/profiler.js?v=b2"></script>
+  <script src="js/mp3-decoder.js?v=b2"></script>
+  <script src="js/state-manager.js?v=b2"></script>
+  <script src="js/waveform-cache.js?v=b2"></script>
+  <script src="js/audio-engine.js?v=b2"></script>
+  <script src="js/timeline-ui.js?v=b2"></script>
+  <script src="js/cloud-client.js?v=b2"></script>
+  <script src="js/app.js?v=b2"></script>
 </body>
 </html>
