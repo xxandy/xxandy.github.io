@@ -314,10 +314,10 @@ class TimelineUI {
       });
     }
 
-    // Playhead line / handle dragging
+    // Playhead line / handle dragging (disabled in Wave Editing Mode so non-edit playhead is never altered)
     if (this.playheadHandle) {
       this.playheadHandle.addEventListener('mousedown', (e) => {
-        if (e.button !== 0) return;
+        if (e.button !== 0 || this.isWaveEditMode) return;
         e.stopPropagation();
         this.isDraggingPlayhead = true;
         const startX = e.clientX;
@@ -360,6 +360,21 @@ class TimelineUI {
     this.audio.on('playback_started', () => this.updatePlayheadPosition());
     this.audio.on('playback_paused', () => this.updatePlayheadPosition());
     this.audio.on('playback_stopped', () => this.updatePlayheadPosition());
+
+    // In-Edit Selection Loop Preview playhead events (isolated from regular playhead)
+    this.audio.on('edit_preview_started', ({ time }) => {
+      document.body.classList.add('is-edit-preview-playing');
+      this.updateEditPreviewPlayheadPosition(time);
+    });
+    this.audio.on('edit_preview_time_update', ({ time }) => {
+      this.updateEditPreviewPlayheadPosition(time);
+    });
+    this.audio.on('edit_preview_stopped', () => {
+      document.body.classList.remove('is-edit-preview-playing');
+      if (this.playheadLine && this.isWaveEditMode) {
+        this.playheadLine.style.display = 'none';
+      }
+    });
 
     // Chunk-based streaming & progressive decoding events
     this.audio.on('tracks_initialized', () => {
@@ -3031,7 +3046,30 @@ class TimelineUI {
     }
   }
 
+  updateEditPreviewPlayheadPosition(previewTime) {
+    if (!this.isWaveEditMode || !this.playheadLine) return;
+    if (!this.audio || !this.audio.isEditPreviewPlaying) {
+      this.playheadLine.style.display = 'none';
+      return;
+    }
+    const time = Math.max(0, Number(previewTime) || 0);
+    const headerWidth = this.getTrackHeaderWidth();
+    const playheadX = headerWidth + (time * this.pixelsPerSecond);
+    this.playheadLine.style.transform = `translateX(${playheadX}px)`;
+    const isBehindSidebar = playheadX < (this.scrollLeft + headerWidth - 1);
+    this.playheadLine.style.display = isBehindSidebar ? 'none' : 'block';
+  }
+
   updatePlayheadPosition() {
+    if (this.isWaveEditMode) {
+      if (this.audio && this.audio.isEditPreviewPlaying) {
+        this.updateEditPreviewPlayheadPosition(this.audio.editPreviewPlayheadPosition);
+      } else if (this.playheadLine) {
+        this.playheadLine.style.display = 'none';
+      }
+      return;
+    }
+
     const time = (this.audio && this.audio.playheadPosition !== undefined && this.audio.playheadPosition > 0)
       ? this.audio.playheadPosition
       : (this.state.currentTime || 0);

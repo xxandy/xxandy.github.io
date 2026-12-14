@@ -169,6 +169,17 @@ class AudioEngine {
     this.loopStart = 0;
     this.loopEnd = 0;
 
+    // In-Edit Selection Loop Preview State (isolated from non-edit playheadPosition & state.currentTime)
+    this.isEditPreviewPlaying = false;
+    this.editPreviewPlayheadPosition = 0;
+    this.editPreviewStartTime = 0;
+    this.editPreviewRange = null; // { t1, t2, dur }
+    this.editPreviewTrackSet = new Set();
+    this.editPreviewScheduledKeys = new Set();
+    this.editPreviewIterGains = new Set();
+    this.editPreviewRafId = null;
+    this.editPreviewTimerId = null;
+
     this.rafId = null;
     this.drainTimerId = null;
     this.eventListeners = new Map();
@@ -1517,6 +1528,18 @@ class AudioEngine {
   updateAllGains() {
     if (!this.audioCtx) return;
     const states = this.state.tracksState;
+
+    if (this.isEditPreviewPlaying) {
+      this.tracks.forEach((track, index) => {
+        if (!track || !track.gainNode) return;
+        const trackState = states[index] || { volume: 1.0, mute: false, solo: false };
+        const isSelectedForEdit = Boolean(this.editPreviewTrackSet && this.editPreviewTrackSet.has(index));
+        const vol = typeof trackState.volume === 'number' ? trackState.volume : 1.0;
+        track.gainNode.gain.value = isSelectedForEdit ? vol : 0;
+      });
+      return;
+    }
+
     const hasAnySolo = states.some(s => s && s.solo);
 
     this.tracks.forEach((track, index) => {
@@ -1560,6 +1583,9 @@ class AudioEngine {
    * Start multitrack playback from current playhead position
    */
   play(when = null) {
+    if (this.isEditPreviewPlaying) {
+      this.stopEditPreviewLoop();
+    }
     this.cancelPendingDrain();
     this.setPlaybackAudioSession();
     this.ensureAudioContextUnlocked();
@@ -1802,7 +1828,7 @@ class AudioEngine {
 
     this.drainTimerId = setTimeout(() => {
       this.drainTimerId = null;
-      if (this.isPlaying || this.playbackEpoch !== currentEpoch) return;
+      if (this.isPlaying || this.isEditPreviewPlaying || this.playbackEpoch !== currentEpoch) return;
 
       this.stopAllSources(0);
       this.tracks.forEach(track => {
@@ -1902,7 +1928,7 @@ class AudioEngine {
 
     // 4a. Disconnect all Web Audio source nodes right after the 20ms anti-click ramp so output is pure 0.0 silence
     setTimeout(() => {
-      if (this.isPlaying || this.playbackEpoch !== currentEpoch) return;
+      if (this.isPlaying || this.isEditPreviewPlaying || this.playbackEpoch !== currentEpoch) return;
       this.stopAllSources(0);
       if (!this.isRecording && !this.isRecordingMode && !this.isDialogSilencePlaying) {
         if (this.masterGain) {
@@ -1927,7 +1953,7 @@ class AudioEngine {
     const drainMs = Math.round(Math.max(850, (estLatSec + 0.50) * 1000));
     this.drainTimerId = setTimeout(() => {
       this.drainTimerId = null;
-      if (this.isPlaying || this.playbackEpoch !== currentEpoch) return;
+      if (this.isPlaying || this.isEditPreviewPlaying || this.playbackEpoch !== currentEpoch) return;
 
       this.tracks.forEach(track => {
         if (track) {
@@ -1955,6 +1981,9 @@ class AudioEngine {
    * Called when Stop button is clicked while stopped or on double-tap
    */
   hardReset() {
+    if (this.isEditPreviewPlaying) {
+      this.stopEditPreviewLoop();
+    }
     this.stop();
 
     if (this.audioCtx) {
@@ -2003,6 +2032,13 @@ class AudioEngine {
       if (!isScheduled) {
         this.activeSources.clear();
       }
+    }
+
+    if (!isScheduled && this.editPreviewIterGains && this.editPreviewIterGains.size > 0) {
+      for (const g of this.editPreviewIterGains) {
+        try { g.disconnect(); } catch (_) {}
+      }
+      this.editPreviewIterGains.clear();
     }
 
     // 2. Clean all track source maps
@@ -3476,5 +3512,374 @@ class AudioEngine {
     }
     this.loopEnd = this.getTotalDuration();
     return { changed: true, offset: track.offset };
+  }
+
+  // =========================================================================
+  // IN-EDIT SELECTION LOOP PREVIEW (v104)
+  // Sample-accurate [t1, t2] loop over selected tracks ONLY.
+  // Strictly isolated: NEVER mutates this.playheadPosition or state.currentTime.
+  // =========================================================================
+
+  startEditPreviewLoop(t1, t2, selectedTrackIndices) {
+    const startSec = Math.max(0, Number(t1) || 0);
+    const endSec = Math.max(startSec, Number(t2) || 0);
+    const dur = endSec - startSec;
+    if (!(dur > 1e-4)) return false;
+
+    const selSet = new Set(
+      Array.from(selectedTrackIndices || []).filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < this.tracks.length)
+    );
+    if (selSet.size === 0) return false;
+
+    if (this.isPlaying) {
+      this.stop();
+    }
+    if (this.isEditPreviewPlaying) {
+      this._clearEditPreviewTimers();
+      this.stopAllSources(0);
+    }
+
+    this.cancelPendingDrain();
+    this.setPlaybackAudioSession();
+    this.ensureAudioContextUnlocked();
+    if (!this.audioCtx) return false;
+
+    if (this.audioCtx.state === 'suspended' || this.audioCtx.state === 'interrupted') {
+      this.audioCtx.resume().catch(() => {});
+    }
+
+    this.playbackEpoch++;
+    this.isEditPreviewPlaying = true;
+    this.editPreviewRange = { t1: startSec, t2: endSec, dur };
+    this.editPreviewTrackSet = selSet;
+    this.editPreviewPlayheadPosition = startSec;
+    this.editPreviewScheduledKeys.clear();
+
+    // Connect track nodes and apply edit-selection gains (selected tracks audible, unselected muted)
+    this.reconnectAllTrackNodes();
+    this.updateAllGains();
+
+    if (this.masterGain) {
+      try {
+        this.masterGain.gain.cancelScheduledValues(0);
+        this.masterGain.gain.value = this.masterVolume;
+        this.masterGain.gain.setValueAtTime(this.masterVolume, this.audioCtx.currentTime);
+      } catch (_) {}
+    }
+
+    const leadSec = this.getPlaybackScheduleLeadSec();
+    this.editPreviewStartTime = this.audioCtx.currentTime + leadSec;
+
+    // Prioritize decoding chunks overlapping the start of the selection
+    this.prioritizeSeek(startSec);
+    this._maintainEditPreviewLookahead();
+    this._startEditPreviewTracker();
+
+    this.emit('edit_preview_started', {
+      time: startSec,
+      t1: startSec,
+      t2: endSec
+    });
+    return true;
+  }
+
+  updateEditPreviewTracks(selectedTrackIndices) {
+    if (!this.isEditPreviewPlaying) return;
+    const selSet = new Set(
+      Array.from(selectedTrackIndices || []).filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < this.tracks.length)
+    );
+    if (selSet.size === 0) {
+      this.stopEditPreviewLoop();
+      return;
+    }
+    this.editPreviewTrackSet = selSet;
+    this.updateAllGains();
+  }
+
+  _clearEditPreviewTimers() {
+    if (this.editPreviewRafId) {
+      cancelAnimationFrame(this.editPreviewRafId);
+      this.editPreviewRafId = null;
+    }
+    if (this.editPreviewTimerId) {
+      clearInterval(this.editPreviewTimerId);
+      this.editPreviewTimerId = null;
+    }
+  }
+
+  _maintainEditPreviewLookahead() {
+    if (!this.isEditPreviewPlaying || !this.audioCtx || !this.editPreviewRange) return;
+    const { t1, t2, dur } = this.editPreviewRange;
+    const audioNow = this.audioCtx.currentTime;
+    const elapsedSinceOrigin = audioNow - this.editPreviewStartTime;
+    const currentIter = Math.max(0, Math.floor(elapsedSinceOrigin / dur));
+
+    // Prune completed iteration keys so memory stays O(1) across infinite loops
+    if (currentIter > 1 && this.editPreviewScheduledKeys.size > 64) {
+      const minKeepPrefix = currentIter - 1;
+      for (const key of Array.from(this.editPreviewScheduledKeys)) {
+        const iterNum = parseInt(key.split(':')[0], 10);
+        if (iterNum < minKeepPrefix) {
+          this.editPreviewScheduledKeys.delete(key);
+        }
+      }
+    }
+
+    // Keep at least 350ms of hardware audio lookahead pre-scheduled across loop seams (capped to 6 iterations for ultra-short selections)
+    const horizonTime = Math.max(this.editPreviewStartTime + 0.35, audioNow + 0.35);
+    const maxFutureIter = currentIter + 6;
+
+    for (let k = currentIter; k <= maxFutureIter; k++) {
+      const iterAudioStart = this.editPreviewStartTime + (k * dur);
+      if (k > currentIter && iterAudioStart > horizonTime) break;
+      this._scheduleEditPreviewIterationChunks(k, iterAudioStart, t1, t2, dur, audioNow);
+    }
+
+    // Keep progressive chunk decoder warm inside [t1, t2] for long multi-chunk selections
+    const curLoopOffset = elapsedSinceOrigin > 0 ? (elapsedSinceOrigin % dur) : 0;
+    const targetPriTime = t1 + curLoopOffset;
+    if (dur > 18.0) {
+      this.prioritizeSeek(Math.min(t2, targetPriTime + 20.0));
+    }
+  }
+
+  _scheduleEditPreviewIterationChunks(iterIdx, iterAudioStart, t1, t2, dur, audioNow) {
+    const iterAudioEnd = iterAudioStart + dur;
+    if (iterAudioEnd <= audioNow + 0.004) return;
+
+    const fadeSec = Math.min(0.003, dur * 0.15);
+
+    for (let tIdx = 0; tIdx < this.tracks.length; tIdx++) {
+      const track = this.tracks[tIdx];
+      if (!track || !track.gainNode) continue;
+      const trackOffset = Number(track.offset) || 0;
+
+      if (track.chunks && track.chunks.length > 0) {
+        for (let cIdx = 0; cIdx < track.chunks.length; cIdx++) {
+          const chunk = track.chunks[cIdx];
+          if (!chunk) continue;
+          const chunkStart = trackOffset + chunk.startTime;
+          const chunkEnd = chunkStart + chunk.duration;
+          if (chunkEnd <= t1 + 1e-5 || chunkStart >= t2 - 1e-5) continue;
+
+          const key = `${iterIdx}:${tIdx}:${cIdx}`;
+          if (this.editPreviewScheduledKeys.has(key)) continue;
+
+          if (chunk.status !== 'decoded' || !chunk.buffer) {
+            if (chunk.status === 'pending') {
+              this.decodeTrackChunk(tIdx, cIdx).catch(() => {});
+            }
+            continue;
+          }
+
+          const overlapStart = Math.max(t1, chunkStart);
+          const overlapEnd = Math.min(t2, chunkEnd);
+          const overlapDur = overlapEnd - overlapStart;
+          if (!(overlapDur > 1e-4)) continue;
+
+          const targetWhen = iterAudioStart + (overlapStart - t1);
+          const targetEnd = targetWhen + overlapDur;
+          if (targetEnd <= audioNow + 0.004) {
+            this.editPreviewScheduledKeys.add(key);
+            continue;
+          }
+
+          const effectiveWhen = Math.max(targetWhen, audioNow + 0.004);
+          const lateSkip = Math.max(0, effectiveWhen - targetWhen);
+          const offsetInChunk = Math.max(0, (overlapStart - chunkStart) + lateSkip);
+          const playDur = Math.max(0, Math.min(overlapDur - lateSkip, chunk.buffer.duration - offsetInChunk));
+          if (!(playDur > 1e-4)) {
+            this.editPreviewScheduledKeys.add(key);
+            continue;
+          }
+
+          this._spawnEditPreviewSource(track, chunk.buffer, effectiveWhen, offsetInChunk, playDur, iterAudioStart, iterAudioEnd, fadeSec);
+          this.editPreviewScheduledKeys.add(key);
+        }
+      } else {
+        const singleBuf = track.buffer || track.fullAudioBuffer;
+        if (!singleBuf) continue;
+        const key = `${iterIdx}:${tIdx}:single`;
+        if (this.editPreviewScheduledKeys.has(key)) continue;
+
+        const clipStart = trackOffset;
+        const clipEnd = trackOffset + singleBuf.duration;
+        if (clipEnd <= t1 + 1e-5 || clipStart >= t2 - 1e-5) continue;
+
+        const overlapStart = Math.max(t1, clipStart);
+        const overlapEnd = Math.min(t2, clipEnd);
+        const overlapDur = overlapEnd - overlapStart;
+        if (!(overlapDur > 1e-4)) continue;
+
+        const targetWhen = iterAudioStart + (overlapStart - t1);
+        const targetEnd = targetWhen + overlapDur;
+        if (targetEnd <= audioNow + 0.004) {
+          this.editPreviewScheduledKeys.add(key);
+          continue;
+        }
+
+        const effectiveWhen = Math.max(targetWhen, audioNow + 0.004);
+        const lateSkip = Math.max(0, effectiveWhen - targetWhen);
+        const offsetInBuf = Math.max(0, (overlapStart - clipStart) + lateSkip);
+        const playDur = Math.max(0, Math.min(overlapDur - lateSkip, singleBuf.duration - offsetInBuf));
+        if (playDur > 1e-4) {
+          this._spawnEditPreviewSource(track, singleBuf, effectiveWhen, offsetInBuf, playDur, iterAudioStart, iterAudioEnd, fadeSec);
+        }
+        this.editPreviewScheduledKeys.add(key);
+      }
+    }
+  }
+
+  _spawnEditPreviewSource(track, buffer, when, offset, playDur, iterAudioStart, iterAudioEnd, fadeSec) {
+    if (!this.audioCtx || !track.gainNode) return;
+    try {
+      const envGain = this.audioCtx.createGain();
+      envGain.connect(track.gainNode);
+      this.editPreviewIterGains.add(envGain);
+
+      if (fadeSec > 1e-4) {
+        const startsAtLoopHead = Math.abs(when - iterAudioStart) < 0.006;
+        const endsAtLoopTail = Math.abs((when + playDur) - iterAudioEnd) < 0.006;
+        if (startsAtLoopHead) {
+          envGain.gain.setValueAtTime(0, when);
+          envGain.gain.linearRampToValueAtTime(1, when + fadeSec);
+        } else {
+          envGain.gain.setValueAtTime(1, when);
+        }
+        if (endsAtLoopTail && (when + playDur - fadeSec) > (when + fadeSec)) {
+          envGain.gain.setValueAtTime(1, when + playDur - fadeSec);
+          envGain.gain.linearRampToValueAtTime(0, when + playDur);
+        }
+      } else {
+        envGain.gain.value = 1;
+      }
+
+      const source = this.audioCtx.createBufferSource();
+      source.buffer = buffer;
+      source._scheduledStartTime = when;
+      source.connect(envGain);
+      if (this.activeSources) this.activeSources.add(source);
+
+      source.onended = () => {
+        if (this.activeSources) this.activeSources.delete(source);
+        this.editPreviewIterGains.delete(envGain);
+        try { source.disconnect(); } catch (_) {}
+        try { envGain.disconnect(); } catch (_) {}
+      };
+
+      source.start(when, offset, playDur);
+    } catch (e) {
+      console.warn('Error scheduling edit preview loop source:', e);
+    }
+  }
+
+  _startEditPreviewTracker() {
+    this._clearEditPreviewTimers();
+
+    // Background lookahead heartbeat (keeps loop seamless even if rAF pauses briefly during mobile touch gestures)
+    this.editPreviewTimerId = setInterval(() => {
+      if (!this.isEditPreviewPlaying) return;
+      this._maintainEditPreviewLookahead();
+    }, 80);
+
+    const tick = () => {
+      if (!this.isEditPreviewPlaying || !this.audioCtx || !this.editPreviewRange) return;
+
+      this._maintainEditPreviewLookahead();
+
+      const { t1, t2, dur } = this.editPreviewRange;
+      const rawElapsed = this.audioCtx.currentTime - this.editPreviewStartTime;
+      const outputLatSec = this.getEstimatedOutputLatencySec();
+      const audibleElapsed = rawElapsed - outputLatSec;
+
+      const loopPos = audibleElapsed <= 0
+        ? t1
+        : (t1 + (audibleElapsed % dur));
+
+      this.editPreviewPlayheadPosition = Math.max(t1, Math.min(t2, loopPos));
+      this.emit('edit_preview_time_update', {
+        time: this.editPreviewPlayheadPosition,
+        t1,
+        t2
+      });
+
+      this.editPreviewRafId = requestAnimationFrame(tick);
+    };
+
+    this.editPreviewRafId = requestAnimationFrame(tick);
+  }
+
+  stopEditPreviewLoop() {
+    if (!this.isEditPreviewPlaying) return;
+    this.cancelPendingDrain();
+    this._clearEditPreviewTimers();
+
+    this.isEditPreviewPlaying = false;
+    this.editPreviewRange = null;
+    this.editPreviewScheduledKeys.clear();
+    this.playbackEpoch++;
+    const currentEpoch = this.playbackEpoch;
+
+    // Restore normal Play-mode mute/solo/volume gains without touching this.playheadPosition or state.currentTime
+    this.updateAllGains();
+    this.emit('edit_preview_stopped', { preservedPlayhead: this.playheadPosition });
+
+    const estLatSec = this.getEstimatedOutputLatencySec();
+    if (this.masterGain && this.audioCtx && this.audioCtx.state === 'running') {
+      try {
+        const now = this.audioCtx.currentTime;
+        if (this.activeSources) {
+          for (const source of Array.from(this.activeSources)) {
+            if (source && typeof source._scheduledStartTime === 'number' && source._scheduledStartTime > now + 0.005) {
+              try {
+                source.onended = null;
+                source.stop(0);
+                source.disconnect();
+              } catch (_) {}
+              this.activeSources.delete(source);
+            }
+          }
+        }
+        this.masterGain.gain.cancelScheduledValues(now);
+        this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now);
+        this.masterGain.gain.linearRampToValueAtTime(0, now + 0.015);
+        this.stopAllSources(now + 0.020);
+      } catch (_) {
+        this.stopAllSources(0);
+      }
+    } else {
+      this.stopAllSources(0);
+    }
+
+    setTimeout(() => {
+      if (this.isPlaying || this.isEditPreviewPlaying || this.playbackEpoch !== currentEpoch) return;
+      this.stopAllSources(0);
+      if (!this.isRecording && !this.isRecordingMode && !this.isDialogSilencePlaying && this.masterGain) {
+        try { this.masterGain.gain.value = 0; } catch (_) {}
+      }
+    }, 28);
+
+    const drainMs = Math.round(Math.max(850, (estLatSec + 0.50) * 1000));
+    this.drainTimerId = setTimeout(() => {
+      this.drainTimerId = null;
+      if (this.isPlaying || this.isEditPreviewPlaying || this.playbackEpoch !== currentEpoch) return;
+      this.tracks.forEach((track) => {
+        if (track) {
+          if (track.gainNode) {
+            try { track.gainNode.disconnect(); } catch (_) {}
+            track.gainNode = null;
+          }
+          if (track.analyserNode) {
+            try { track.analyserNode.disconnect(); } catch (_) {}
+            track.analyserNode = null;
+          }
+        }
+      });
+      if (!this.isRecording && !this.isRecordingMode && this.audioCtx && (this.audioCtx.state === 'running' || this.audioCtx.state === 'interrupted')) {
+        try {
+          this.audioCtx.suspend().catch(() => {});
+        } catch (_) {}
+      }
+    }, drainMs);
   }
 }

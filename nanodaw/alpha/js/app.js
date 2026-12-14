@@ -2383,7 +2383,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return buf;
   }
 
-  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=103';
+  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=104';
   let workletInitPromise = null;
   let workletInitCtx = null;
 
@@ -8640,6 +8640,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const btnEditTempoMeter = document.getElementById('btnEditTempoMeter');
   const editTempoMeterFull = document.getElementById('editTempoMeterFull');
   const editTempoMeterShort = document.getElementById('editTempoMeterShort');
+  const btnEditPreviewPlay = document.getElementById('btnEditPreviewPlay');
 
   const btnToggleBarsDesktop = document.getElementById('btnToggleBarsDesktop');
   const btnToggleBeatsDesktop = document.getElementById('btnToggleBeatsDesktop');
@@ -8707,6 +8708,61 @@ document.addEventListener('DOMContentLoaded', async () => {
   let waveEditOpInFlight = false;
   let activeEditParamMode = 'loop'; // 'loop' | 'gap'
   let tapTempoTimestamps = [];
+
+  function stopWaveEditPreviewIfPlaying() {
+    if (audio && audio.isEditPreviewPlaying && typeof audio.stopEditPreviewLoop === 'function') {
+      audio.stopEditPreviewLoop();
+    }
+  }
+
+  function updateEditPreviewPlayButtonUI(isPlaying) {
+    if (!btnEditPreviewPlay) return;
+    if (isPlaying) {
+      btnEditPreviewPlay.classList.add('playing');
+      btnEditPreviewPlay.title = 'Stop Selection Loop (Space)';
+      btnEditPreviewPlay.setAttribute('aria-label', 'Stop selection loop preview');
+      btnEditPreviewPlay.innerHTML = `
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <rect x="5" y="5" width="14" height="14" rx="2"/>
+        </svg>
+      `;
+    } else {
+      btnEditPreviewPlay.classList.remove('playing');
+      btnEditPreviewPlay.title = 'Loop Play Selection (Space)';
+      btnEditPreviewPlay.setAttribute('aria-label', 'Loop play selected range and tracks');
+      btnEditPreviewPlay.innerHTML = `
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <polygon points="6 4 20 12 6 20 6 4"/>
+        </svg>
+      `;
+    }
+  }
+
+  audio.on('edit_preview_started', () => {
+    updateEditPreviewPlayButtonUI(true);
+    requestWakeLock();
+  });
+  audio.on('edit_preview_stopped', () => {
+    updateEditPreviewPlayButtonUI(false);
+    if (!audio.isPlaying) {
+      releaseWakeLock();
+    }
+  });
+
+  function handleToggleWaveEditPreviewPlay() {
+    if (!isWaveEditActive) return;
+    if (audio.isEditPreviewPlaying) {
+      audio.stopEditPreviewLoop();
+      return;
+    }
+    const range = timeline.getWaveEditRange();
+    if (!range || !timeline.editSelectedTracks || timeline.editSelectedTracks.size === 0) return;
+    audio.startEditPreviewLoop(range.t1, range.t2, timeline.editSelectedTracks);
+  }
+
+  if (btnEditPreviewPlay) {
+    btnEditPreviewPlay.addEventListener('click', handleToggleWaveEditPreviewPlay);
+  }
 
   function getNormalizedProjectMeter() {
     const bpm = state.getProjectTempo ? state.getProjectTempo() : 120;
@@ -8882,7 +8938,31 @@ document.addEventListener('DOMContentLoaded', async () => {
       btnEditTracksMobileToggle.disabled = Boolean(locked || totalTracks === 0);
     }
 
-    // 4. 5 Edit Action Buttons aria-disabled state
+    // 4. In-Edit Selection Loop Preview Play / Stop button visibility & live track/range sync
+    const hasSelection = Boolean(range && selCount > 0);
+    if (btnEditPreviewPlay) {
+      const wasHidden = btnEditPreviewPlay.hidden;
+      btnEditPreviewPlay.hidden = !hasSelection;
+      if (wasHidden !== btnEditPreviewPlay.hidden) {
+        syncToolbarRovingStops(waveEditToolbar);
+      }
+    }
+    if (audio.isEditPreviewPlaying) {
+      if (!hasSelection) {
+        stopWaveEditPreviewIfPlaying();
+      } else if (
+        audio.editPreviewRange &&
+        (Math.abs(audio.editPreviewRange.t1 - range.t1) > 1e-4 || Math.abs(audio.editPreviewRange.t2 - range.t2) > 1e-4)
+      ) {
+        // Selection markers changed -> stop preview cleanly so next press starts from the new left marker
+        stopWaveEditPreviewIfPlaying();
+      } else {
+        // Track jewels changed while range stayed fixed -> update audible mix of selected tracks live!
+        audio.updateEditPreviewTracks(selectedTracks);
+      }
+    }
+
+    // 5. 5 Edit Action Buttons aria-disabled state
     const canRunOps = Boolean(!locked && range && selCount > 0);
     [
       btnEditClear, btnEditDelete, btnEditLoop, btnEditGap, btnEditMove,
@@ -8933,9 +9013,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function exitWaveEditMode() {
     if (!isWaveEditActive) return;
+    stopWaveEditPreviewIfPlaying();
     isWaveEditActive = false;
     pendingWaveEditUndo = null;
     setMutuallyExclusiveUndoKeepUI(null);
+    if (btnEditPreviewPlay) btnEditPreviewPlay.hidden = true;
 
     if (tempoMeterDialog && tempoMeterDialog.open) tempoMeterDialog.close();
     if (editParamDialog && editParamDialog.open) editParamDialog.close();
@@ -9258,6 +9340,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // 1-Level Undo Snapshot Capture & 2-Step Undo / Keep Execution
   function getValidatedWaveEditContext() {
     if (waveEditOpInFlight) return null;
+    stopWaveEditPreviewIfPlaying();
     if (pendingWaveEditUndo) {
       showToast(`Choose "Undo" or "Keep" on "${pendingWaveEditUndo.opLabel} applied" first.`, 'info', 2200);
       return null;
@@ -9301,6 +9384,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function performWaveEditUndo() {
     if (!pendingWaveEditUndo || waveEditOpInFlight) return;
+    stopWaveEditPreviewIfPlaying();
     const snap = pendingWaveEditUndo;
     pendingWaveEditUndo = null;
 
@@ -9324,6 +9408,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function performWaveEditKeep() {
     if (!pendingWaveEditUndo || waveEditOpInFlight) return;
+    stopWaveEditPreviewIfPlaying();
     const opLabel = pendingWaveEditUndo.opLabel;
     pendingWaveEditUndo = null;
     setMutuallyExclusiveUndoKeepUI(null);
@@ -9578,6 +9663,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
 
     if (isWaveEditActive) {
+      if (e.code === 'Space') {
+        const focusedInteractive = e.target && e.target.closest && e.target.closest('button, [role="checkbox"], input, select, textarea, a');
+        if (!focusedInteractive && btnEditPreviewPlay && !btnEditPreviewPlay.hidden) {
+          e.preventDefault();
+          handleToggleWaveEditPreviewPlay();
+        }
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ' && !e.shiftKey) {
         if (pendingWaveEditUndo) {
           e.preventDefault();

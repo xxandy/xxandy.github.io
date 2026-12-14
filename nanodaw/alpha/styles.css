@@ -3502,9 +3502,17 @@ body.is-wave-edit-mode {
 
 body.is-wave-edit-mode .transport-left-group,
 body.is-wave-edit-mode .marker-nav-bar,
-body.is-wave-edit-mode #playheadLine,
+body.is-wave-edit-mode:not(.is-edit-preview-playing) #playheadLine,
 body.is-wave-edit-mode .ruler-corner-play-only {
   display: none !important;
+}
+
+body.is-wave-edit-mode #playheadHandle {
+  pointer-events: none !important;
+}
+
+body.is-wave-edit-mode.is-edit-preview-playing #playheadLine {
+  transition: none !important;
 }
 
 body.is-wave-edit-mode .transport-bar {
@@ -3677,6 +3685,42 @@ body.is-wave-edit-mode .transport-bar {
 .wave-edit-tempo-note {
   font-family: var(--font-main);
   color: #7dd3fc;
+}
+
+/* Narrow In-Edit Selection Loop Play / Stop Button (same 30px width as zoom trio buttons) */
+.wave-edit-preview-play-btn {
+  width: 30px;
+  min-width: 30px;
+  max-width: 30px;
+  height: 34px;
+  padding: 0;
+  border-radius: 6px;
+  background: #10b981;
+  border: 1px solid #059669;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+@media (hover: hover) {
+  .wave-edit-preview-play-btn:hover {
+    background: #059669;
+    border-color: #047857;
+    color: #ffffff;
+  }
+}
+
+.wave-edit-preview-play-btn.playing {
+  background: #ef4444;
+  border-color: #dc2626;
+  color: #ffffff;
+}
+
+@media (hover: hover) {
+  .wave-edit-preview-play-btn.playing:hover {
+    background: #dc2626;
+    border-color: #b91c1c;
+    color: #ffffff;
+  }
 }
 
 /* Light-Blue Icon-Only Grid Toggles: Bars (◆) & Single-Dot Beats (•) */
@@ -4040,6 +4084,50 @@ body.is-wave-edit-mode .track-sidebar-cell {
     min-height: 32px;
     font-size: 11px;
   }
+
+  body.is-wave-edit-mode .wave-edit-preview-play-btn {
+    width: 30px;
+    min-width: 30px;
+    max-width: 30px;
+    height: 32px;
+  }
+}
+
+@media (max-width: 420px) {
+  body.is-wave-edit-mode .transport-bar {
+    padding: 0 6px;
+    gap: 4px;
+  }
+
+  body.is-wave-edit-mode .wave-edit-toolbar {
+    gap: 4px;
+  }
+
+  body.is-wave-edit-mode .wave-edit-btn-done {
+    padding: 5px 7px;
+    font-size: 11px;
+  }
+
+  body.is-wave-edit-mode .wave-edit-time-box {
+    padding: 2px 5px;
+    gap: 3px;
+  }
+
+  body.is-wave-edit-mode .wave-edit-time-short {
+    font-size: 10.5px;
+  }
+
+  body.is-wave-edit-mode .wave-edit-tempo-btn {
+    padding: 5px 6px;
+    font-size: 10.5px;
+  }
+
+  body.is-wave-edit-mode .zoom-controls {
+    gap: 2px;
+  }
+}
+
+@media (max-width: 768px) {
 
   body.is-wave-edit-mode .selected-track-pane {
     display: none !important;
