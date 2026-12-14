@@ -3440,6 +3440,839 @@ dialog::backdrop {
   }
 }
 
+/* ==========================================================================
+   Detailed Wave Editing Mode (v99) — Toolbars, Jewels, 2-Lane Ruler & Modals
+   ========================================================================== */
+
+[hidden] {
+  display: none !important;
+}
+
+.btn-edit-launcher {
+  padding: 4px 8px;
+  color: #bae6fd;
+  border-color: rgba(56, 189, 248, 0.28);
+  background: rgba(56, 189, 248, 0.10);
+}
+
+@media (hover: hover) {
+  .btn-edit-launcher:hover {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: #38bdf8;
+    color: #ffffff;
+  }
+}
+
+.wave-edit-mode-pill {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.15);
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  color: #fcd34d;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 560px) {
+  .wave-edit-mode-pill {
+    display: none !important;
+  }
+}
+
+/* Default Play Mode: hide Wave-Edit-only Jewel / Ruler Corner additions */
+.track-edit-jewel-wrap,
+.track-handle-dot .jewel-check-svg,
+.ruler-corner-edit-desktop,
+.ruler-corner-edit-mobile,
+.mobile-only-inline,
+.wave-edit-time-short {
+  display: none;
+}
+
+/* Active Wave Editing Mode Visibility Overrides */
+body.is-wave-edit-mode {
+  --ruler-height: 52px;
+}
+
+body.is-wave-edit-mode .transport-left-group,
+body.is-wave-edit-mode .marker-nav-bar,
+body.is-wave-edit-mode #playheadLine,
+body.is-wave-edit-mode .ruler-corner-play-only {
+  display: none !important;
+}
+
+body.is-wave-edit-mode .transport-bar {
+  min-height: 52px;
+  height: auto;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  background: #131a27;
+  border-bottom-color: #253147;
+}
+
+/* Wave Edit Primary Toolbar */
+.wave-edit-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.wave-edit-sep {
+  inline-size: 0;
+  block-size: 22px;
+  border-inline-start: 1px solid #263349;
+  flex-shrink: 0;
+}
+
+.wave-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-family: var(--font-main);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  border-radius: 7px;
+  border: 1px solid #2d3b54;
+  background: #1a2334;
+  color: #e2e8f0;
+  padding: 7px 10px;
+  min-height: 34px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease, box-shadow 0.14s ease;
+}
+
+@media (hover: hover) {
+  .wave-edit-btn:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: #233047;
+    border-color: #475d82;
+    color: #ffffff;
+  }
+}
+
+.wave-edit-btn:focus-visible,
+.wave-edit-btn-mini:focus-visible,
+.wave-edit-clear-pins-btn:focus-visible,
+.track-sidebar-cell[role="checkbox"]:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+.wave-edit-btn:disabled,
+.wave-edit-btn[aria-disabled="true"] {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
+.wave-edit-btn-done {
+  background: linear-gradient(135deg, #0ea5e9, #0284c7);
+  border-color: #38bdf8;
+  color: #03111f;
+  font-weight: 700;
+  padding-inline: 12px;
+}
+
+@media (hover: hover) {
+  .wave-edit-btn-done:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: linear-gradient(135deg, #38bdf8, #0ea5e9);
+    border-color: #7dd3fc;
+    color: #020b14;
+  }
+
+  .wave-edit-btn-delete-op:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: rgba(248, 113, 113, 0.14);
+    border-color: #f87171;
+  }
+}
+
+/* Start + Duration Readout Box */
+.wave-edit-time-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: #080b11;
+  border: 1px solid #253147;
+  border-radius: 7px;
+  padding: 3px 9px;
+  min-height: 34px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wave-edit-time-col {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.wave-edit-time-cap {
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #94a3b8;
+  line-height: 1;
+}
+
+.wave-edit-time-cap-dur {
+  color: #38bdf8;
+}
+
+.wave-edit-time-val,
+.wave-edit-time-short {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: #f1f5f9;
+  line-height: 1.1;
+}
+
+.wave-edit-time-val-dur {
+  color: #7dd3fc;
+}
+
+.wave-edit-time-plus {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: #64748b;
+}
+
+.wave-edit-clear-pins-btn {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .wave-edit-clear-pins-btn:hover:not(:disabled) {
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.08);
+  }
+}
+
+.wave-edit-clear-pins-btn:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.wave-edit-tempo-btn {
+  font-family: var(--font-mono);
+}
+
+.wave-edit-tempo-note {
+  font-family: var(--font-main);
+  color: #7dd3fc;
+}
+
+/* Light-Blue Icon-Only Grid Toggles: Bars (◆) & Single-Dot Beats (•) */
+.wave-edit-grid-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.wave-edit-icon-toggle {
+  width: 36px;
+  height: 34px;
+  padding: 0;
+  flex-shrink: 0;
+  color: #93c5fd;
+}
+
+.wave-edit-icon-toggle[aria-pressed="true"] {
+  background: rgba(56, 189, 248, 0.20);
+  border-color: #38bdf8;
+  color: #7dd3fc;
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.38);
+}
+
+/* Desktop Fixed-Width Operations Slot & 2-Step Mutually Exclusive Undo/Keep */
+.wave-edit-desktop-ops-slot {
+  width: 404px;
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.wave-edit-5btn-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.wave-edit-undo-keep-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  width: 100%;
+  gap: 2px;
+}
+
+.wave-edit-applied-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: 1.05;
+  color: #7dd3fc;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wave-edit-undo-keep-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  width: 100%;
+}
+
+.wave-edit-btn-undo {
+  min-height: 26px;
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 700;
+  border-radius: 6px;
+  border-color: rgba(251, 191, 36, 0.55);
+  background: rgba(251, 191, 36, 0.14);
+  color: #fde68a;
+}
+
+@media (hover: hover) {
+  .wave-edit-btn-undo:hover {
+    background: rgba(251, 191, 36, 0.26);
+    border-color: #fbbf24;
+    color: #fef3c7;
+  }
+}
+
+.wave-edit-btn-keep {
+  min-height: 26px;
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 700;
+  border-radius: 6px;
+  border-color: rgba(52, 211, 153, 0.6);
+  background: rgba(16, 185, 129, 0.20);
+  color: #a7f3d0;
+}
+
+@media (hover: hover) {
+  .wave-edit-btn-keep:hover {
+    background: rgba(16, 185, 129, 0.32);
+    border-color: #34d399;
+    color: #d1fae5;
+  }
+}
+
+/* Directional Blue Triangle Icon on Move Button */
+.move-tri-svg {
+  color: #38bdf8;
+  transition: transform 0.14s ease;
+}
+
+.move-tri-svg.is-left {
+  transform: scaleX(-1);
+}
+
+/* Mobile Row 2 Action Bar (Hidden on Desktop; revealed on <= 768px in Wave Editing Mode) */
+.wave-edit-mobile-ops-bar {
+  display: none;
+  height: 48px;
+  padding: 0 8px;
+  gap: 6px;
+  align-items: center;
+  background: #101622;
+  border-bottom: 1px solid #253147;
+  flex-shrink: 0;
+  z-index: 38;
+}
+
+.wave-edit-mobile-ops-slot {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.wave-edit-mobile-op-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+  width: 100%;
+}
+
+.wave-edit-mobile-op-btn {
+  width: 100%;
+  height: 34px;
+  padding: 0;
+}
+
+/* Ruler Corner All / None Controls in Wave Editing Mode */
+.wave-edit-btn-mini {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-main);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  border-radius: 6px;
+  border: 1px solid #334463;
+  background: #1a2436;
+  color: #bae6fd;
+  padding: 5px 8px;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+}
+
+@media (hover: hover) {
+  .wave-edit-btn-mini:hover:not(:disabled) {
+    background: #24344f;
+    border-color: #38bdf8;
+    color: #ffffff;
+  }
+}
+
+.wave-edit-btn-mini:disabled {
+  opacity: 0.36;
+  cursor: default;
+}
+
+body.is-wave-edit-mode .ruler-corner-edit-desktop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 8px;
+  padding: 0 4px;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.ruler-corner-edit-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ruler-corner-edit-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #e2e8f0;
+  white-space: nowrap;
+}
+
+.ruler-corner-edit-sub {
+  font-size: 10px;
+  font-weight: 500;
+  color: #94a3b8;
+  white-space: nowrap;
+}
+
+.ruler-corner-edit-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.ruler-corner-mobile-toggle {
+  width: 100%;
+  padding: 6px 2px;
+  font-size: 10.5px;
+}
+
+/* Unified Track Jewel + Checkmark (Desktop 240px & Mobile 44px) */
+body.is-wave-edit-mode .desktop-track-header {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+}
+
+body.is-wave-edit-mode .desktop-track-header .track-info {
+  min-width: 0;
+  flex: 1;
+}
+
+body.is-wave-edit-mode .desktop-track-header .track-controls,
+body.is-wave-edit-mode .desktop-track-header .track-vu-meter {
+  display: none !important;
+}
+
+body.is-wave-edit-mode .desktop-track-header .track-edit-jewel-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.track-edit-jewel {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform 0.14s ease, box-shadow 0.14s ease, opacity 0.14s ease, background-color 0.14s ease;
+}
+
+.track-edit-jewel.is-selected {
+  transform: scale(1.08);
+  box-shadow: 0 0 0 2px #ffffff, 0 0 10px currentColor;
+}
+
+.track-edit-jewel.is-selected .jewel-check-svg {
+  display: block;
+}
+
+.track-edit-jewel.is-excluded {
+  background: transparent !important;
+  border: 2px solid currentColor;
+  opacity: 0.42;
+  box-shadow: none;
+}
+
+.track-edit-jewel.is-excluded .jewel-check-svg {
+  display: none;
+}
+
+body.is-wave-edit-mode .track-row.edit-track-selected {
+  background: rgba(56, 189, 248, 0.045);
+}
+
+body.is-wave-edit-mode .track-row.edit-track-selected .track-sidebar-cell {
+  background: #131b2a;
+}
+
+body.is-wave-edit-mode .track-row.edit-track-excluded .track-lane {
+  opacity: 0.34;
+}
+
+body.is-wave-edit-mode .track-row.edit-track-excluded .track-name {
+  color: var(--text-secondary);
+}
+
+body.is-wave-edit-mode .track-sidebar-cell {
+  cursor: pointer;
+}
+
+.edit-tracks-overlay {
+  position: absolute;
+  pointer-events: none;
+  z-index: 24;
+  display: none;
+}
+
+/* Mobile Responsive Overrides for Wave Editing Mode (<= 768px) */
+@media (max-width: 768px) {
+  .mobile-only-inline {
+    display: inline;
+  }
+
+  .wave-edit-time-desktop {
+    display: none !important;
+  }
+
+  .wave-edit-time-short {
+    display: inline;
+  }
+
+  body.is-wave-edit-mode {
+    --ruler-height: 48px;
+  }
+
+  body.is-wave-edit-mode .transport-bar {
+    min-height: 46px;
+    height: 46px;
+    padding: 0 8px;
+    gap: 5px;
+    flex-wrap: nowrap;
+  }
+
+  body.is-wave-edit-mode .wave-edit-toolbar {
+    gap: 5px;
+    flex-wrap: nowrap;
+  }
+
+  body.is-wave-edit-mode .wave-edit-btn-done {
+    padding: 6px 9px;
+    min-height: 32px;
+    font-size: 11.5px;
+  }
+
+  body.is-wave-edit-mode .wave-edit-time-box {
+    padding: 2px 6px;
+    gap: 4px;
+    min-height: 32px;
+  }
+
+  body.is-wave-edit-mode .wave-edit-time-short {
+    font-size: 11px;
+  }
+
+  body.is-wave-edit-mode .wave-edit-tempo-btn {
+    padding: 6px 7px;
+    min-height: 32px;
+    font-size: 11px;
+  }
+
+  body.is-wave-edit-mode .selected-track-pane {
+    display: none !important;
+  }
+
+  body.is-wave-edit-mode .wave-edit-mobile-ops-bar {
+    display: flex;
+  }
+
+  body.is-wave-edit-mode .ruler-corner-edit-desktop {
+    display: none !important;
+  }
+
+  body.is-wave-edit-mode .ruler-corner-edit-mobile {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+  }
+
+  body.is-wave-edit-mode .ruler-corner {
+    padding: 0 3px;
+  }
+
+  body.is-wave-edit-mode .track-mobile-delete-btn {
+    display: none !important;
+  }
+
+  body.is-wave-edit-mode .track-handle-dot {
+    width: 19px;
+    height: 19px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  body.is-wave-edit-mode .track-handle-dot.is-edit-selected {
+    border-color: transparent !important;
+    opacity: 1 !important;
+    transform: scale(1.08) !important;
+    box-shadow: 0 0 0 2px #ffffff, 0 0 10px currentColor !important;
+  }
+
+  body.is-wave-edit-mode .track-handle-dot.is-edit-selected .jewel-check-svg {
+    display: block;
+  }
+
+  body.is-wave-edit-mode .track-handle-dot.is-edit-excluded {
+    background: transparent !important;
+    border: 2px solid currentColor !important;
+    opacity: 0.42 !important;
+    transform: none !important;
+    box-shadow: none !important;
+  }
+
+  body.is-wave-edit-mode .track-handle-dot.is-edit-excluded .jewel-check-svg {
+    display: none;
+  }
+}
+
+/* Wave Edit Dialogs (Edit Launcher, Tempo/Tap Tempo, Loop/Gap Parameter) */
+.wave-edit-dialog {
+  border-color: #263248;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.78), 0 0 24px rgba(56, 189, 248, 0.14);
+  width: min(calc(100vw - 28px), 392px);
+  max-width: 392px;
+}
+
+.wave-edit-dialog-card {
+  gap: 14px;
+}
+
+.wave-edit-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wave-edit-dialog-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wave-edit-dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wave-edit-dialog-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+
+.wave-edit-inline-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wave-edit-inline-row .export-text-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.wave-edit-or-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #64748b;
+}
+
+.wave-edit-or-divider::before,
+.wave-edit-or-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: #263248;
+}
+
+.wave-edit-enter-btn {
+  width: 100%;
+  min-height: 40px;
+  font-size: 13px;
+}
+
+.wave-edit-tempo-row {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.wave-edit-mono-input {
+  font-family: var(--font-mono);
+}
+
+.wave-edit-tap-pad {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  background: rgba(56, 189, 248, 0.14);
+  color: #bae6fd;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
+}
+
+@media (hover: hover) {
+  .wave-edit-tap-pad:hover {
+    background: rgba(56, 189, 248, 0.24);
+    border-color: #38bdf8;
+  }
+}
+
+.wave-edit-tap-pad:active {
+  transform: scale(0.97);
+  background: rgba(56, 189, 248, 0.32);
+}
+
+.wave-edit-tap-title {
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.wave-edit-tap-sub {
+  font-size: 11px;
+  color: rgba(186, 230, 253, 0.85);
+  font-family: var(--font-mono);
+}
+
+.wave-edit-sig-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wave-edit-sig-num {
+  width: 78px !important;
+  text-align: center;
+}
+
+.wave-edit-sig-slash {
+  font-size: 16px;
+  font-weight: 700;
+  color: #94a3b8;
+}
+
+.wave-edit-sig-den {
+  width: 92px !important;
+}
+
+.wave-edit-preset-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.btn-edit-param-preset {
+  min-width: 32px;
+  padding: 6px 8px;
+  font-family: var(--font-mono);
+}
+
+.wave-edit-param-preview {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #7dd3fc;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wave-edit-btn,
+  .wave-edit-btn-mini,
+  .track-edit-jewel,
+  .move-tri-svg,
+  .wave-edit-tap-pad {
+    transition: none !important;
+  }
+}
+
 
 
 

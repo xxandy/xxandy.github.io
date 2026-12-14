@@ -61,6 +61,20 @@ class TimelineUI {
     this.swipedOpenTrackIndex = null;
     this.onRequestDeleteTrack = null;
 
+    // Wave Editing Mode State (v99)
+    this.isWaveEditMode = false;
+    const gridPrefs = this._loadWaveEditGridPrefs();
+    this.editShowBars = gridPrefs.showBars;
+    this.editShowBeats = gridPrefs.showBeats;
+    this.editSelectedTracks = new Set();
+    this.editPins = []; // pins[0] = "From" (1st picked), pins[1] = "To" (2nd picked)
+    this.editActionsLocked = false;
+    this.editTracksOverlay = null;
+    this._editRulerHits = [];
+    this._editLaneSplitY = 25;
+    this.onWaveEditSelectionChange = null;
+    this.onWaveEditLockedInteraction = null;
+
     // Runtime flag for Option C (hardware-stretched waveform) vs Option A (dots only, waveform suppressed)
     let storedStretch = null;
     try {
@@ -92,7 +106,39 @@ class TimelineUI {
   }
 
   getRulerHeight() {
+    if (this.isWaveEditMode) {
+      return this.isMobile() ? 48 : 52;
+    }
     return this.isMobile() ? 28 : 34;
+  }
+
+  _loadWaveEditGridPrefs() {
+    try {
+      const raw = localStorage.getItem('nanodaw_wave_edit_grid_prefs');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return {
+          showBars: typeof parsed.showBars === 'boolean' ? parsed.showBars : true,
+          showBeats: typeof parsed.showBeats === 'boolean' ? parsed.showBeats : false
+        };
+      }
+    } catch (_) {}
+    return { showBars: true, showBeats: false };
+  }
+
+  _saveWaveEditGridPrefs() {
+    try {
+      localStorage.setItem('nanodaw_wave_edit_grid_prefs', JSON.stringify({
+        showBars: Boolean(this.editShowBars),
+        showBeats: Boolean(this.editShowBeats)
+      }));
+    } catch (_) {}
+  }
+
+  formatTrackOffset(offset) {
+    const val = Number(offset) || 0;
+    if (Math.abs(val) <= 1e-3) return 't0 (0.0s)';
+    return `${val > 0 ? '+' : ''}${val.toFixed(2)}s`;
   }
 
   initEvents() {
@@ -209,11 +255,12 @@ class TimelineUI {
       }
     });
 
-    // Ruler click / drag for playhead scrub
+    // Ruler click / drag for playhead scrub (or 2-lane marker pin selection in Wave Editing Mode)
     const rulerTarget = this.rulerWrap || this.rulerCanvas;
     if (rulerTarget) {
       rulerTarget.addEventListener('mousedown', (e) => {
         if (e.button !== 0) return;
+        if (this.isWaveEditMode) return;
         const rect = rulerTarget.getBoundingClientRect();
         const clickX = e.clientX - rect.left;
         const time = Math.max(0, clickX / this.pixelsPerSecond);
@@ -249,8 +296,14 @@ class TimelineUI {
         window.addEventListener('mouseup', onMouseUp);
       });
 
-      // Double click ruler to add marker
+      rulerTarget.addEventListener('click', (e) => {
+        if (!this.isWaveEditMode) return;
+        this.handleWaveEditRulerClick(e, rulerTarget);
+      });
+
+      // Double click ruler to add marker (Play mode only)
       rulerTarget.addEventListener('dblclick', (e) => {
+        if (this.isWaveEditMode) return;
         const rect = rulerTarget.getBoundingClientRect();
         const clickX = e.clientX - rect.left;
         const time = Math.max(0, clickX / this.pixelsPerSecond);
@@ -400,9 +453,22 @@ class TimelineUI {
         if (payload.zoom && payload.zoom !== this.pixelsPerSecond) {
           this.applyZoom(payload.zoom);
         }
-      } else if (type === 'marker_added' || type === 'marker_updated' || type === 'marker_deleted') {
+      } else if (type === 'marker_added' || type === 'marker_updated' || type === 'marker_deleted' || type === 'markers_bulk_updated' || type === 'markers_restored') {
+        if (this.isWaveEditMode) {
+          this.reanchorEditGridPins(false);
+        }
         this.renderMarkerElements();
         this.renderRuler();
+        if (this.isWaveEditMode) {
+          this.renderEditTracksOverlay();
+          this.notifyWaveEditSelectionChanged();
+        }
+      } else if (type === 'project_meter_changed') {
+        if (this.isWaveEditMode) {
+          this.reanchorEditGridPins(true);
+        } else {
+          this.renderRuler();
+        }
       }
     });
   }
@@ -488,8 +554,7 @@ class TimelineUI {
       this.paneTrackName.textContent = track.name || `Track ${idx + 1}`;
     }
     if (this.paneOffsetBadge) {
-      const offset = Number(track.offset) || 0;
-      this.paneOffsetBadge.textContent = offset > 0 ? `+${offset.toFixed(2)}s` : 't0 (0.0s)';
+      this.paneOffsetBadge.textContent = this.formatTrackOffset(track.offset);
     }
     if (this.paneBtnMute) {
       this.paneBtnMute.classList.toggle('active', trackState.mute);
@@ -726,12 +791,16 @@ class TimelineUI {
       });
     }
 
-    // 2. Scale beat-matching sync lines SVG overlay smoothly with pinch
+    // 2. Scale beat-matching sync lines SVG overlay & wave-edit selection overlay smoothly with pinch
     if (this.syncLinesOverlay) {
       const headerWidth = this.getTrackHeaderWidth();
       const focalPixelX = headerWidth + (this.pinchFocalTime * this.touchPinchInitialZoom);
       this.syncLinesOverlay.style.transformOrigin = `${focalPixelX}px 0`;
       this.syncLinesOverlay.style.transform = `scaleX(${effectiveRatio})`;
+    }
+    if (this.editTracksOverlay && this.isWaveEditMode) {
+      this.editTracksOverlay.style.transformOrigin = `${this.pinchCanvasFocalX}px 0`;
+      this.editTracksOverlay.style.transform = `scaleX(${effectiveRatio})`;
     }
 
     // 3. Timeline ruler recomputes timestamps and draws cue dots in realtime (NO GPU stretching)
@@ -745,10 +814,14 @@ class TimelineUI {
     if (!this.isPinching) return;
     this.isPinching = false;
 
-    // Reset sync lines overlay transform so it redraws sharply at final zoom
+    // Reset sync lines & edit selection overlay transforms so they redraw sharply at final zoom
     if (this.syncLinesOverlay) {
       this.syncLinesOverlay.style.transform = '';
       this.syncLinesOverlay.style.transformOrigin = '';
+    }
+    if (this.editTracksOverlay) {
+      this.editTracksOverlay.style.transform = '';
+      this.editTracksOverlay.style.transformOrigin = '';
     }
 
     // Hide uncached tracks cue overlay
@@ -758,9 +831,9 @@ class TimelineUI {
       ctx.clearRect(0, 0, this.pinchTracksOverlay.width, this.pinchTracksOverlay.height);
     }
 
-    // Restore marker elements layer
+    // Restore marker elements layer (only outside Wave Editing Mode)
     if (this.markerLayer) {
-      this.markerLayer.style.display = '';
+      this.markerLayer.style.display = this.isWaveEditMode ? 'none' : '';
     }
 
     // Reset all CSS transforms & opacities on track canvases
@@ -1085,6 +1158,24 @@ class TimelineUI {
       ctx.translate(-canvasCssStartX, 0);
     }
 
+    if (this.isWaveEditMode) {
+      this.renderWaveEditRuler({
+        ctx,
+        zoom,
+        isPinching,
+        win,
+        canvasCssStartX,
+        canvasCssWidth,
+        height
+      });
+      ctx.restore();
+      if (profiler && STEP) profiler.endStep(STEP.RULER_CANVAS_PAINT);
+      if (this.pinchTracksOverlay) {
+        this.pinchTracksOverlay.style.display = 'none';
+      }
+      return;
+    }
+
     // Bottom border line
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
     ctx.lineWidth = 1;
@@ -1230,6 +1321,13 @@ class TimelineUI {
 
   renderMarkerElements() {
     if (!this.markerLayer || this.isPinching) return;
+    if (this.isWaveEditMode) {
+      this.markerLayer.innerHTML = '';
+      this.markerLayer.style.display = 'none';
+      this.updateMarkerPillBar();
+      return;
+    }
+    this.markerLayer.style.display = '';
     this.markerLayer.innerHTML = '';
 
     const markers = this.state.markers;
@@ -1379,11 +1477,17 @@ class TimelineUI {
       const color = t.color || '#00f2fe';
       const offset = Number(t.offset) || 0;
       const isSelected = index === selectedIdx;
+      const isEditSelected = this.editSelectedTracks.has(index);
 
-      const isDimmed = hasAnySolo ? !trackState.solo : trackState.mute;
+      const isDimmed = this.isWaveEditMode
+        ? false
+        : (hasAnySolo ? !trackState.solo : trackState.mute);
 
       const row = document.createElement('div');
-      row.className = `track-row ${isDimmed ? 'track-dimmed' : ''} ${isSelected ? 'track-selected' : ''}`;
+      const editRowClass = this.isWaveEditMode
+        ? (isEditSelected ? 'edit-track-selected' : 'edit-track-excluded')
+        : '';
+      row.className = `track-row ${isDimmed ? 'track-dimmed' : ''} ${!this.isWaveEditMode && isSelected ? 'track-selected' : ''} ${editRowClass}`.trim();
       row.dataset.index = index;
 
       // Mobile Swipe-Right Revealed Delete Button (tucked on the left at x=0, revealed when sliding track right at t=0)
@@ -1407,6 +1511,9 @@ class TimelineUI {
 
       // Handle track selection when row is clicked
       row.addEventListener('click', (e) => {
+        if (this.isWaveEditMode) {
+          return;
+        }
         if (row._suppressClickUntil && performance.now() < row._suppressClickUntil) {
           e.stopPropagation();
           return;
@@ -1424,9 +1531,29 @@ class TimelineUI {
       const sidebarCell = document.createElement('div');
       sidebarCell.className = 'track-sidebar-cell';
       sidebarCell.style.borderLeft = `4px solid ${color}`;
+      if (this.isWaveEditMode) {
+        sidebarCell.setAttribute('role', 'checkbox');
+        sidebarCell.setAttribute('aria-checked', isEditSelected ? 'true' : 'false');
+        sidebarCell.setAttribute('aria-label', `Include ${t.name || `Track ${index + 1}`} in waveform edit selection`);
+        sidebarCell.tabIndex = 0;
+        sidebarCell.title = `Click to ${isEditSelected ? 'exclude' : 'include'} ${t.name || `Track ${index + 1}`} in edit selection`;
+        sidebarCell.addEventListener('keydown', (ke) => {
+          if (!this.isWaveEditMode) return;
+          if (ke.key === ' ' || ke.key === 'Enter') {
+            ke.preventDefault();
+            this.toggleEditTrackSelection(index);
+          }
+        });
+      }
 
-      // In mobile mode only: first click selects track; when already selected, next click toggles mute
+      // In Wave Editing Mode: clicking sidebar cell (desktop header or mobile jewel) toggles track in edit selection.
+      // In Play Mode (mobile only): first click selects track; when already selected, next click toggles mute.
       sidebarCell.addEventListener('click', (e) => {
+        if (this.isWaveEditMode) {
+          e.stopPropagation();
+          this.toggleEditTrackSelection(index);
+          return;
+        }
         if (this.isMobile()) {
           e.stopPropagation();
           if (row._suppressClickUntil && performance.now() < row._suppressClickUntil) {
@@ -1444,7 +1571,7 @@ class TimelineUI {
         }
       });
 
-      const offsetStr = offset > 0 ? `+${offset.toFixed(2)}s` : 't0 (0.0s)';
+      const offsetStr = this.formatTrackOffset(offset);
 
       // Determine initial status text
       let statusText = 'Loading...';
@@ -1462,6 +1589,17 @@ class TimelineUI {
       } else if (loadedTrack?.buffer) {
         statusText = `${loadedTrack.duration.toFixed(1)}s`;
       }
+
+      const checkSvgDesktop = `
+        <svg class="jewel-check-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#04111d" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="20 6 9 17 4 12"></polyline>
+        </svg>
+      `;
+      const checkSvgMobile = `
+        <svg class="jewel-check-svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#04111d" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="20 6 9 17 4 12"></polyline>
+        </svg>
+      `;
 
       // 1. Desktop Track Header content
       const desktopHeader = document.createElement('div');
@@ -1482,6 +1620,11 @@ class TimelineUI {
               <span class="vu-led"></span>
             </span>
           </div>
+        </div>
+        <div class="track-edit-jewel-wrap" aria-hidden="true">
+          <span class="track-edit-jewel ${isEditSelected ? 'is-selected' : 'is-excluded'}" style="background: ${color}; color: ${color};">
+            ${checkSvgDesktop}
+          </span>
         </div>
         <div class="track-controls">
           <div class="btn-group">
@@ -1508,7 +1651,7 @@ class TimelineUI {
       const mobileHandle = document.createElement('div');
       mobileHandle.className = 'mobile-track-handle';
       mobileHandle.innerHTML = `
-        <span class="track-handle-dot ${trackState.mute ? 'muted' : ''}" style="background: ${color}; color: ${color};" title="Track ${index + 1}: ${trackState.mute ? 'Muted' : 'Active'}"></span>
+        <span class="track-handle-dot ${trackState.mute ? 'muted' : ''} ${isEditSelected ? 'is-edit-selected' : 'is-edit-excluded'}" style="background: ${color}; color: ${color};" title="Track ${index + 1}: ${trackState.mute ? 'Muted' : 'Active'}">${checkSvgMobile}</span>
         <span class="track-handle-num">${index + 1}</span>
       `;
 
@@ -1586,7 +1729,7 @@ class TimelineUI {
     let active = false;
 
     const beginGesture = (clientX, clientY) => {
-      if (!this.isMobile() || this.isPinching || (this.audio && this.audio.isRecording)) return false;
+      if (!this.isMobile() || this.isWaveEditMode || this.isPinching || (this.audio && this.audio.isRecording)) return false;
       if (this.swipedOpenTrackIndex !== null && this.swipedOpenTrackIndex !== index) {
         this.closeAllMobileDeleteRows();
       }
@@ -1773,8 +1916,9 @@ class TimelineUI {
       const idx = parseInt(canvas.dataset.index, 10);
       const loadedTrack = this.audio.tracks[idx];
       const trackState = this.state.tracksState[idx] || { volume: 1.0, mute: false, solo: false };
-      const isDimmed = hasAnySolo ? !trackState.solo : trackState.mute;
-      const isSelected = idx === selectedIdx;
+      const isEditSel = this.editSelectedTracks.has(idx);
+      const isDimmed = this.isWaveEditMode ? !isEditSel : (hasAnySolo ? !trackState.solo : trackState.mute);
+      const isSelected = this.isWaveEditMode ? isEditSel : (idx === selectedIdx);
 
       this.waveforms.renderTrackCanvas(
         canvas,
@@ -1783,8 +1927,8 @@ class TimelineUI {
         this.timelineWidth,
         trackHeight,
         {
-          isMuted: trackState.mute,
-          isSoloed: trackState.solo,
+          isMuted: this.isWaveEditMode ? false : trackState.mute,
+          isSoloed: this.isWaveEditMode ? false : trackState.solo,
           isDimmed,
           isSelected,
           window: win
@@ -1792,6 +1936,7 @@ class TimelineUI {
       );
     });
     this.renderSyncLines();
+    this.renderEditTracksOverlay();
   }
 
   renderWaveformForTrack(trackIndex) {
@@ -1803,8 +1948,9 @@ class TimelineUI {
     const loadedTrack = this.audio.tracks[trackIndex];
     const trackState = this.state.tracksState[trackIndex] || { volume: 1.0, mute: false, solo: false };
     const hasAnySolo = this.state.tracksState.some(s => s && s.solo);
-    const isDimmed = hasAnySolo ? !trackState.solo : trackState.mute;
-    const isSelected = trackIndex === this.state.selectedTrackIndex;
+    const isEditSel = this.editSelectedTracks.has(trackIndex);
+    const isDimmed = this.isWaveEditMode ? !isEditSel : (hasAnySolo ? !trackState.solo : trackState.mute);
+    const isSelected = this.isWaveEditMode ? isEditSel : (trackIndex === this.state.selectedTrackIndex);
     const trackHeight = this.getTrackHeight();
 
     this.waveforms.renderTrackCanvas(
@@ -1814,14 +1960,872 @@ class TimelineUI {
       this.timelineWidth,
       trackHeight,
       {
-        isMuted: trackState.mute,
-        isSoloed: trackState.solo,
+        isMuted: this.isWaveEditMode ? false : trackState.mute,
+        isSoloed: this.isWaveEditMode ? false : trackState.solo,
         isDimmed,
         isSelected,
         window: win
       }
     );
     this.renderSyncLines();
+    this.renderEditTracksOverlay();
+  }
+
+  // =========================================================================
+  // WAVE EDITING MODE (v99) — 2-Lane Ruler, From->To Crosshair, Track Jewels
+  // =========================================================================
+
+  setWaveEditMode(enabled, initialSelectedTrackIndex = null) {
+    const next = Boolean(enabled);
+    this.isWaveEditMode = next;
+    this.editActionsLocked = false;
+    this.closeAllMobileDeleteRows();
+
+    if (next) {
+      this.clearSyncLines();
+      this.editSelectedTracks.clear();
+      const totalTracks = this.state.project?.tracks?.length || 0;
+      const initIdx = Number.isInteger(initialSelectedTrackIndex)
+        ? initialSelectedTrackIndex
+        : this.state.selectedTrackIndex;
+      if (totalTracks > 0 && initIdx >= 0 && initIdx < totalTracks) {
+        this.editSelectedTracks.add(initIdx);
+      }
+      this.editPins = [];
+    } else {
+      this.editPins = [];
+      this._editRulerHits = [];
+      if (this.editTracksOverlay) {
+        this.editTracksOverlay.style.display = 'none';
+      }
+    }
+
+    this.render();
+    this.notifyWaveEditSelectionChanged();
+  }
+
+  setEditActionsLocked(locked) {
+    this.editActionsLocked = Boolean(locked);
+    this.notifyWaveEditSelectionChanged();
+  }
+
+  setEditGridVisibility({ showBars, showBeats }) {
+    if (typeof showBars === 'boolean') this.editShowBars = showBars;
+    if (typeof showBeats === 'boolean') this.editShowBeats = showBeats;
+    this._saveWaveEditGridPrefs();
+    if (this.isWaveEditMode) {
+      this.renderRuler();
+      this.renderEditTracksOverlay();
+      this.notifyWaveEditSelectionChanged();
+    }
+  }
+
+  toggleEditTrackSelection(index) {
+    if (!this.isWaveEditMode) return;
+    if (this.editActionsLocked) {
+      if (typeof this.onWaveEditLockedInteraction === 'function') {
+        this.onWaveEditLockedInteraction();
+      }
+      return;
+    }
+    const totalTracks = this.state.project?.tracks?.length || 0;
+    if (index < 0 || index >= totalTracks) return;
+    if (this.editSelectedTracks.has(index)) {
+      this.editSelectedTracks.delete(index);
+    } else {
+      this.editSelectedTracks.add(index);
+    }
+    this._syncEditTrackRowDomStates();
+    this.renderWaveforms();
+    this.notifyWaveEditSelectionChanged();
+  }
+
+  selectAllEditTracks() {
+    if (!this.isWaveEditMode) return;
+    if (this.editActionsLocked) {
+      if (typeof this.onWaveEditLockedInteraction === 'function') {
+        this.onWaveEditLockedInteraction();
+      }
+      return;
+    }
+    const totalTracks = this.state.project?.tracks?.length || 0;
+    this.editSelectedTracks.clear();
+    for (let i = 0; i < totalTracks; i++) {
+      this.editSelectedTracks.add(i);
+    }
+    this._syncEditTrackRowDomStates();
+    this.renderWaveforms();
+    this.notifyWaveEditSelectionChanged();
+  }
+
+  clearAllEditTracks() {
+    if (!this.isWaveEditMode) return;
+    if (this.editActionsLocked) {
+      if (typeof this.onWaveEditLockedInteraction === 'function') {
+        this.onWaveEditLockedInteraction();
+      }
+      return;
+    }
+    this.editSelectedTracks.clear();
+    this._syncEditTrackRowDomStates();
+    this.renderWaveforms();
+    this.notifyWaveEditSelectionChanged();
+  }
+
+  _syncEditTrackRowDomStates() {
+    if (!this.tracksContainer) return;
+    this.tracksContainer.querySelectorAll('.track-row').forEach((row) => {
+      const idx = parseInt(row.dataset.index, 10);
+      const isSel = this.editSelectedTracks.has(idx);
+      const tName = this.state.project?.tracks?.[idx]?.name || `Track ${idx + 1}`;
+      row.classList.toggle('edit-track-selected', isSel);
+      row.classList.toggle('edit-track-excluded', !isSel);
+      const sidebar = row.querySelector('.track-sidebar-cell');
+      if (sidebar && this.isWaveEditMode) {
+        sidebar.setAttribute('aria-checked', isSel ? 'true' : 'false');
+        sidebar.title = `Click to ${isSel ? 'exclude' : 'include'} ${tName} in edit selection`;
+      }
+      const deskJewel = row.querySelector('.track-edit-jewel');
+      if (deskJewel) {
+        deskJewel.classList.toggle('is-selected', isSel);
+        deskJewel.classList.toggle('is-excluded', !isSel);
+      }
+      const mobDot = row.querySelector('.track-handle-dot');
+      if (mobDot) {
+        mobDot.classList.toggle('is-edit-selected', isSel);
+        mobDot.classList.toggle('is-edit-excluded', !isSel);
+      }
+    });
+  }
+
+  clearEditPins() {
+    if (this.editActionsLocked) {
+      if (typeof this.onWaveEditLockedInteraction === 'function') {
+        this.onWaveEditLockedInteraction();
+      }
+      return;
+    }
+    this.editPins = [];
+    if (this.isWaveEditMode) {
+      this.renderRuler();
+      this.renderEditTracksOverlay();
+      this.notifyWaveEditSelectionChanged();
+    }
+  }
+
+  setEditPins(pins) {
+    this.editPins = Array.isArray(pins) ? pins.map((p) => ({ ...p })) : [];
+    if (this.isWaveEditMode) {
+      this.renderRuler();
+      this.renderEditTracksOverlay();
+      this.notifyWaveEditSelectionChanged();
+    }
+  }
+
+  _getEditMeter() {
+    const bpm = this.state.getProjectTempo ? this.state.getProjectTempo() : 120;
+    const rawSig = this.state.getProjectTimeSignature ? this.state.getProjectTimeSignature() : [4, 4];
+    const num = Array.isArray(rawSig) ? (Number(rawSig[0]) || 4) : (Number(rawSig?.num) || 4);
+    const den = Array.isArray(rawSig) ? (Number(rawSig[1]) || 4) : (Number(rawSig?.den) || 4);
+    return { bpm, num, den };
+  }
+
+  reanchorEditGridPins(shouldRedraw = true) {
+    const { bpm, num: sigNum, den: sigDen } = this._getEditMeter();
+    const beatSec = (60 / bpm) * (4 / sigDen);
+    const barSec = sigNum * beatSec;
+
+    const nextPins = [];
+    for (const p of this.editPins) {
+      if (p.kind === 'measure' && Number.isInteger(p.barIdx) && p.barIdx >= 1) {
+        nextPins.push({
+          ...p,
+          time: Number(((p.barIdx - 1) * barSec).toFixed(6))
+        });
+      } else if (p.kind === 'beat' && Number.isInteger(p.barIdx) && p.barIdx >= 1) {
+        const clampedBeat = Math.max(1, Math.min(sigNum, p.beatIdx || 2));
+        if (clampedBeat === 1) {
+          nextPins.push({
+            kind: 'measure',
+            id: `bar_${p.barIdx}`,
+            barIdx: p.barIdx,
+            beatIdx: 1,
+            label: `M${p.barIdx}`,
+            time: Number(((p.barIdx - 1) * barSec).toFixed(6))
+          });
+        } else {
+          nextPins.push({
+            ...p,
+            id: `beat_${p.barIdx}_${clampedBeat}`,
+            beatIdx: clampedBeat,
+            label: `${p.barIdx}.${clampedBeat}`,
+            time: Number((((p.barIdx - 1) * barSec) + ((clampedBeat - 1) * beatSec)).toFixed(6))
+          });
+        }
+      } else if (p.kind === 'manual') {
+        const found = (this.state.markers || []).find((m) => m.id === p.id);
+        if (found) {
+          nextPins.push({
+            ...p,
+            label: found.name,
+            time: found.time
+          });
+        }
+      } else {
+        nextPins.push({ ...p });
+      }
+    }
+    this.editPins = nextPins;
+    if (shouldRedraw && this.isWaveEditMode) {
+      this.renderRuler();
+      this.renderEditTracksOverlay();
+      this.notifyWaveEditSelectionChanged();
+    }
+  }
+
+  getWaveEditRange() {
+    if (!this.editPins || this.editPins.length < 2) return null;
+    const fromPin = this.editPins[0];
+    const toPin = this.editPins[1];
+    const t1 = Math.min(fromPin.time, toPin.time);
+    const t2 = Math.max(fromPin.time, toPin.time);
+    const dur = t2 - t1;
+    if (!Number.isFinite(dur) || dur < 1e-4) return null;
+    return {
+      t1,
+      t2,
+      dur,
+      fromPin,
+      toPin,
+      fromTime: fromPin.time,
+      toTime: toPin.time,
+      moveDelta: toPin.time - fromPin.time,
+      fromIsLeft: fromPin.time < toPin.time
+    };
+  }
+
+  notifyWaveEditSelectionChanged() {
+    if (typeof this.onWaveEditSelectionChange === 'function') {
+      this.onWaveEditSelectionChange({
+        isWaveEditMode: this.isWaveEditMode,
+        pins: this.editPins.slice(),
+        range: this.getWaveEditRange(),
+        selectedTracks: new Set(this.editSelectedTracks),
+        totalTracks: this.state.project?.tracks?.length || 0,
+        showBars: this.editShowBars,
+        showBeats: this.editShowBeats,
+        locked: this.editActionsLocked
+      });
+    }
+  }
+
+  _isEditCandidatePinned(candidate) {
+    return this.editPins.some((p) =>
+      (p.id && candidate.id && p.id === candidate.id) ||
+      (p.kind === candidate.kind && Math.abs(p.time - candidate.time) < 1e-3)
+    );
+  }
+
+  _drawRoundedRectPath(ctx, x, y, w, h, r) {
+    if (typeof ctx.roundRect === 'function') {
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, r);
+      return;
+    }
+    const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.lineTo(x + w - radius, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+    ctx.lineTo(x + w, y + h - radius);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+    ctx.lineTo(x + radius, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+    ctx.lineTo(x, y + radius);
+    ctx.quadraticCurveTo(x, y, x + radius, y);
+    ctx.closePath();
+  }
+
+  renderWaveEditRuler({ ctx, zoom, isPinching, win, canvasCssStartX, canvasCssWidth, height }) {
+    const compact = this.isMobile();
+    const laneSplitY = compact ? 23 : 25;
+    this._editLaneSplitY = laneSplitY;
+    const hits = [];
+
+    let startSec;
+    let endSec;
+    let timeToX;
+    if (isPinching && this.isPinching) {
+      const headerWidth = this.getTrackHeaderWidth();
+      const focalScreenX = this.pinchAnchorScreenX;
+      const focalTime = this.pinchFocalTime;
+      const focalTimelineX = (focalScreenX - headerWidth) + this.scrollLeft;
+      timeToX = (t) => focalTimelineX + ((t - focalTime) * zoom);
+      startSec = Math.max(0, focalTime - ((focalTimelineX - canvasCssStartX) / zoom));
+      endSec = focalTime + ((canvasCssWidth - (focalTimelineX - canvasCssStartX)) / zoom);
+    } else {
+      const totalSeconds = this.timelineWidth / zoom;
+      startSec = win ? win.startSec : 0;
+      endSec = win ? win.endSec : totalSeconds;
+      timeToX = (t) => t * zoom;
+    }
+
+    // Subtle horizontal divider separating Top Lane (Manual Flags) and Bottom Lane (◆ Mx / • Beats)
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.15)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(canvasCssStartX, laneSplitY + 0.5);
+    ctx.lineTo(canvasCssStartX + canvasCssWidth, laneSplitY + 0.5);
+    ctx.stroke();
+
+    // Bottom border line
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+    ctx.beginPath();
+    ctx.moveTo(canvasCssStartX, height - 0.5);
+    ctx.lineTo(canvasCssStartX + canvasCssWidth, height - 0.5);
+    ctx.stroke();
+
+    // Cyan selection range wash across both ruler lanes
+    const range = this.getWaveEditRange();
+    if (range) {
+      const x1 = timeToX(range.t1);
+      const x2 = timeToX(range.t2);
+      const visX1 = Math.max(canvasCssStartX - 2, x1);
+      const visX2 = Math.min(canvasCssStartX + canvasCssWidth + 2, x2);
+      if (visX2 > visX1) {
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+        ctx.fillRect(visX1, 0, visX2 - visX1, height);
+      }
+    }
+
+    const { bpm, num: sigNum, den: sigDen } = this._getEditMeter();
+    const beatSec = (60 / bpm) * (4 / sigDen);
+    const barSec = sigNum * beatSec;
+    const pxPerBeat = beatSec * zoom;
+    const pxPerBar = barSec * zoom;
+    const maxTimelineSec = Math.max(endSec, this.timelineWidth / zoom);
+
+    const firstBarIdx = Math.max(1, Math.floor(Math.max(0, startSec - barSec) / barSec) + 1);
+    const lastBarIdx = Math.min(
+      Math.ceil(maxTimelineSec / barSec) + 1,
+      Math.ceil((endSec + barSec) / barSec) + 1
+    );
+
+    const botDotY = height - 10;
+    const diamondY = height - 11;
+
+    // 1. Bottom Lane: Light-Blue single-dot Beat markers (•) when Beats ON and pxPerBeat >= 14
+    if (this.editShowBeats && pxPerBeat >= 14) {
+      for (let barIdx = firstBarIdx; barIdx <= lastBarIdx; barIdx++) {
+        const barTime = (barIdx - 1) * barSec;
+        for (let b = 2; b <= sigNum; b++) {
+          const t = barTime + (b - 1) * beatSec;
+          if (t > maxTimelineSec + 1e-5) break;
+          const x = timeToX(t);
+          if (x < canvasCssStartX - 16 || x > canvasCssStartX + canvasCssWidth + 16) continue;
+
+          const candidate = {
+            kind: 'beat',
+            id: `beat_${barIdx}_${b}`,
+            barIdx,
+            beatIdx: b,
+            label: `${barIdx}.${b}`,
+            time: Number(t.toFixed(6))
+          };
+          const pinned = this._isEditCandidatePinned(candidate);
+
+          ctx.strokeStyle = pinned ? '#38bdf8' : 'rgba(125, 211, 252, 0.35)';
+          ctx.lineWidth = pinned ? 2 : 1;
+          ctx.beginPath();
+          ctx.moveTo(x, botDotY + 3);
+          ctx.lineTo(x, height);
+          ctx.stroke();
+
+          ctx.fillStyle = pinned ? '#38bdf8' : 'rgba(125, 211, 252, 0.82)';
+          ctx.beginPath();
+          ctx.arc(x, botDotY, pinned ? 4.2 : 2.7, 0, Math.PI * 2);
+          ctx.fill();
+
+          if (pinned) {
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(x, botDotY, 5.5, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+
+          if (!isPinching) {
+            hits.push({ ...candidate, lane: 'bottom', hitX: x, anchorX: x, hitY: botDotY });
+          }
+        }
+      }
+    }
+
+    // 2. Bottom Lane: Light-Blue Measure diamonds (◆) with bottom-justified Mx text
+    if (this.editShowBars) {
+      const barStride = pxPerBar >= 12 ? 1 : (pxPerBar >= 6 ? 2 : (pxPerBar >= 3 ? 4 : Math.max(8, Math.ceil(24 / Math.max(0.5, pxPerBar)))));
+      const labelStride = pxPerBar >= 38 ? 1 : (pxPerBar >= 20 ? 2 : (pxPerBar >= 10 ? 4 : Math.max(8, barStride)));
+
+      for (let barIdx = firstBarIdx; barIdx <= lastBarIdx; barIdx++) {
+        const t = (barIdx - 1) * barSec;
+        if (t > maxTimelineSec + 1e-5) break;
+        const candidate = {
+          kind: 'measure',
+          id: `bar_${barIdx}`,
+          barIdx,
+          beatIdx: 1,
+          label: `M${barIdx}`,
+          time: Number(t.toFixed(6))
+        };
+        const pinned = this._isEditCandidatePinned(candidate);
+        if (!pinned && ((barIdx - 1) % barStride !== 0)) continue;
+
+        const x = timeToX(t);
+        if (x < canvasCssStartX - 60 || x > canvasCssStartX + canvasCssWidth + 24) continue;
+
+        ctx.strokeStyle = pinned ? '#38bdf8' : 'rgba(56, 189, 248, 0.44)';
+        ctx.lineWidth = pinned ? 2 : 1;
+        ctx.beginPath();
+        ctx.moveTo(x, laneSplitY + 3);
+        ctx.lineTo(x, height);
+        ctx.stroke();
+
+        ctx.fillStyle = pinned ? '#7dd3fc' : '#38bdf8';
+        ctx.beginPath();
+        ctx.moveTo(x, diamondY - 4.5);
+        ctx.lineTo(x + 4.5, diamondY);
+        ctx.lineTo(x, diamondY + 4.5);
+        ctx.lineTo(x - 4.5, diamondY);
+        ctx.closePath();
+        ctx.fill();
+
+        if (pinned) {
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+
+        let labelW = 0;
+        const showLabel = pinned || ((barIdx - 1) % labelStride === 0 && (!compact || pxPerBar >= 28));
+        if (showLabel) {
+          ctx.font = '700 11px "JetBrains Mono", monospace';
+          labelW = ctx.measureText(candidate.label).width;
+          if (pinned) {
+            ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+            this._drawRoundedRectPath(ctx, x - 6, height - 20, labelW + 16, 17, 4);
+            ctx.fill();
+          }
+          ctx.fillStyle = pinned ? '#e0f2fe' : '#bae6fd';
+          ctx.fillText(candidate.label, x + 6, height - 6);
+        }
+
+        if (!isPinching) {
+          hits.push({
+            ...candidate,
+            lane: 'bottom',
+            anchorX: x,
+            hitX: x + (labelW ? labelW * 0.35 : 0),
+            hitY: diamondY
+          });
+        }
+      }
+    } else if (!this.editShowBeats) {
+      // Both Bars and Beats OFF: render subtle passive time ticks in bottom lane for spatial reference
+      const TIME_INTERVALS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
+      const stepSec = TIME_INTERVALS.find((intv) => intv >= 80 / zoom) || 600;
+      const startTick = Math.max(0, Math.floor(startSec / stepSec) * stepSec);
+      const endTick = Math.ceil(endSec / stepSec) * stepSec;
+      ctx.font = '9px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#64748b';
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+      ctx.lineWidth = 1;
+      for (let t = startTick; t <= endTick; t += stepSec) {
+        const x = timeToX(t);
+        if (x < canvasCssStartX - 20 || x > canvasCssStartX + canvasCssWidth + 20) continue;
+        ctx.beginPath();
+        ctx.moveTo(x, height);
+        ctx.lineTo(x, height - 7);
+        ctx.stroke();
+        const mins = Math.floor(t / 60);
+        const secs = Math.floor(t % 60).toString().padStart(2, '0');
+        ctx.fillText(`${mins}:${secs}`, x + 3, height - 6);
+      }
+    }
+
+    // 3. Top Lane: Manual Project Marker Flag Boxes (0..laneSplitY, zero overlap with Mx!)
+    const manualMarkers = this.state.markers || [];
+    manualMarkers.forEach((m) => {
+      const x = timeToX(m.time);
+      if (x < canvasCssStartX - 100 || x > canvasCssStartX + canvasCssWidth + 30) return;
+
+      const markerColor = m.color || '#38bdf8';
+      const candidate = {
+        kind: 'manual',
+        id: m.id,
+        label: m.name || 'Marker',
+        time: m.time,
+        color: markerColor
+      };
+      const pinned = this._isEditCandidatePinned(candidate);
+
+      ctx.save();
+      ctx.strokeStyle = pinned ? '#ffffff' : markerColor;
+      ctx.lineWidth = pinned ? 2 : 1.5;
+      ctx.globalAlpha = pinned ? 0.95 : 0.55;
+      ctx.beginPath();
+      ctx.moveTo(x, 3);
+      ctx.lineTo(x, height);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.font = '700 11px Inter, sans-serif';
+      const maxChars = compact ? 7 : 11;
+      const rawName = candidate.label;
+      const textStr = rawName.length > maxChars ? `${rawName.slice(0, maxChars - 1)}…` : rawName;
+      const textW = ctx.measureText(textStr).width;
+      const boxW = Math.ceil(textW + 14);
+      const boxH = compact ? 17 : 18;
+      const boxX = Math.min(Math.max(2, this.timelineWidth - boxW - 2), Math.max(2, x - 2));
+      const boxY = 3;
+
+      ctx.fillStyle = pinned ? markerColor : '#131c2e';
+      ctx.strokeStyle = pinned ? '#ffffff' : markerColor;
+      ctx.lineWidth = pinned ? 2 : 1.5;
+      this._drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = pinned ? '#04111d' : '#f8fafc';
+      ctx.fillText(textStr, boxX + 6, boxY + (compact ? 12 : 13));
+
+      if (!isPinching) {
+        hits.push({
+          ...candidate,
+          lane: 'top',
+          anchorX: x,
+          boxX,
+          boxW,
+          hitX: boxX + (boxW / 2),
+          hitY: boxY + (boxH / 2)
+        });
+      }
+    });
+
+    if (!isPinching) {
+      this._editRulerHits = hits;
+    }
+  }
+
+  handleWaveEditRulerClick(e, rulerTarget) {
+    if (!this.isWaveEditMode) return;
+    if (this.editActionsLocked) {
+      if (typeof this.onWaveEditLockedInteraction === 'function') {
+        this.onWaveEditLockedInteraction();
+      }
+      return;
+    }
+
+    const rect = rulerTarget.getBoundingClientRect();
+    const clickX = e.clientX - rect.left;
+    const clickY = e.clientY - rect.top;
+    const splitY = this._editLaneSplitY || (this.isMobile() ? 23 : 25);
+    const preferredLane = clickY < splitY ? 'top' : 'bottom';
+    const hits = this._editRulerHits || [];
+
+    const findBestInLane = (lane) => {
+      let best = null;
+      let bestDist = 26;
+      for (let i = 0; i < hits.length; i++) {
+        const m = hits[i];
+        if (m.lane !== lane) continue;
+        let d;
+        if (m.lane === 'top' && clickX >= m.boxX - 3 && clickX <= m.boxX + m.boxW + 3) {
+          d = 0;
+        } else {
+          d = Math.abs((m.anchorX != null ? m.anchorX : m.hitX) - clickX);
+          const altD = Math.abs(m.hitX - clickX);
+          if (altD < d) d = altD;
+        }
+        if (d <= bestDist) {
+          bestDist = d;
+          best = m;
+        }
+      }
+      return best;
+    };
+
+    const best = findBestInLane(preferredLane) || findBestInLane(preferredLane === 'top' ? 'bottom' : 'top');
+    if (!best) return;
+
+    const makePin = (m) => ({
+      kind: m.kind,
+      id: m.id,
+      label: m.label,
+      time: m.time,
+      barIdx: m.barIdx || null,
+      beatIdx: m.beatIdx || null
+    });
+
+    const existingIdx = this.editPins.findIndex((p) =>
+      (p.id && best.id && p.id === best.id) ||
+      (p.kind === best.kind && Math.abs(p.time - best.time) < 1e-3)
+    );
+
+    if (existingIdx !== -1) {
+      this.editPins.splice(existingIdx, 1);
+    } else if (this.editPins.length === 0) {
+      // 1st picked marker = "From"
+      this.editPins.push(makePin(best));
+    } else if (this.editPins.length === 1) {
+      // 2nd picked marker = "To"
+      this.editPins.push(makePin(best));
+    } else {
+      // Replace whichever pin (From = pins[0] or To = pins[1]) is closer in time, preserving its From/To role
+      const d0 = Math.abs(this.editPins[0].time - best.time);
+      const d1 = Math.abs(this.editPins[1].time - best.time);
+      const slot = d0 <= d1 ? 0 : 1;
+      this.editPins[slot] = makePin(best);
+    }
+
+    this.renderRuler();
+    this.renderEditTracksOverlay();
+    this.notifyWaveEditSelectionChanged();
+  }
+
+  ensureEditTracksOverlay(canvasCssStartX, canvasCssWidth) {
+    if (!this.editTracksOverlay) {
+      this.editTracksOverlay = document.createElement('canvas');
+      this.editTracksOverlay.id = 'editTracksOverlay';
+      this.editTracksOverlay.className = 'edit-tracks-overlay';
+      if (this.timelineContent) {
+        this.timelineContent.appendChild(this.editTracksOverlay);
+      }
+    }
+    const headerWidth = this.getTrackHeaderWidth();
+    const tracksH = this.tracksContainer ? this.tracksContainer.offsetHeight : 0;
+    const tracksTop = this.tracksContainer ? this.tracksContainer.offsetTop : 0;
+    const dpr = window.devicePixelRatio || 1;
+    const targetW = Math.max(1, Math.min(32768, Math.round(canvasCssWidth * dpr)));
+    const targetH = Math.max(1, Math.min(32768, Math.round(Math.max(1, tracksH) * dpr)));
+
+    if (this.editTracksOverlay.width !== targetW || this.editTracksOverlay.height !== targetH) {
+      this.editTracksOverlay.width = targetW;
+      this.editTracksOverlay.height = targetH;
+    }
+    this.editTracksOverlay.style.position = 'absolute';
+    this.editTracksOverlay.style.top = `${tracksTop}px`;
+    this.editTracksOverlay.style.left = `${headerWidth + canvasCssStartX}px`;
+    this.editTracksOverlay.style.width = `${canvasCssWidth}px`;
+    this.editTracksOverlay.style.height = `${tracksH}px`;
+    this.editTracksOverlay.style.pointerEvents = 'none';
+    this.editTracksOverlay.style.zIndex = '24';
+    this.editTracksOverlay.style.display = tracksH > 0 ? 'block' : 'none';
+    return this.editTracksOverlay;
+  }
+
+  renderEditTracksOverlay() {
+    if (!this.isWaveEditMode || !this.tracksContainer) {
+      if (this.editTracksOverlay) {
+        this.editTracksOverlay.style.display = 'none';
+      }
+      return;
+    }
+
+    const tracksH = this.tracksContainer.offsetHeight || 0;
+    if (tracksH <= 0) {
+      if (this.editTracksOverlay) this.editTracksOverlay.style.display = 'none';
+      return;
+    }
+
+    const win = this.activeWindow || this.getViewportWindow();
+    const canvasCssStartX = win ? win.startX : 0;
+    const canvasCssWidth = win ? win.width : this.timelineWidth;
+    const overlay = this.ensureEditTracksOverlay(canvasCssStartX, canvasCssWidth);
+    const dpr = window.devicePixelRatio || 1;
+    const ctx = overlay.getContext('2d');
+
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, canvasCssWidth, tracksH);
+    ctx.translate(-canvasCssStartX, 0);
+
+    const zoom = this.pixelsPerSecond;
+    const startSec = win ? win.startSec : 0;
+    const endSec = win ? win.endSec : (this.timelineWidth / zoom);
+    const maxTimelineSec = Math.max(endSec, this.timelineWidth / zoom);
+
+    const { bpm, num: sigNum, den: sigDen } = this._getEditMeter();
+    const beatSec = (60 / bpm) * (4 / sigDen);
+    const barSec = sigNum * beatSec;
+    const pxPerBeat = beatSec * zoom;
+    const pxPerBar = barSec * zoom;
+
+    const firstBarIdx = Math.max(1, Math.floor(Math.max(0, startSec - barSec) / barSec) + 1);
+    const lastBarIdx = Math.min(
+      Math.ceil(maxTimelineSec / barSec) + 1,
+      Math.ceil((endSec + barSec) / barSec) + 1
+    );
+
+    // 1. Subtle vertical grid lines for Bars (dashed) and Beats (dotted)
+    if (this.editShowBeats && pxPerBeat >= 18) {
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.07)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 4]);
+      for (let barIdx = firstBarIdx; barIdx <= lastBarIdx; barIdx++) {
+        const barTime = (barIdx - 1) * barSec;
+        for (let b = 2; b <= sigNum; b++) {
+          const t = barTime + (b - 1) * beatSec;
+          const bx = t * zoom;
+          if (bx < canvasCssStartX - 2 || bx > canvasCssStartX + canvasCssWidth + 2) continue;
+          ctx.beginPath();
+          ctx.moveTo(bx, 0);
+          ctx.lineTo(bx, tracksH);
+          ctx.stroke();
+        }
+      }
+      ctx.setLineDash([]);
+    }
+
+    if (this.editShowBars && pxPerBar >= 8) {
+      const barStride = pxPerBar >= 12 ? 1 : 2;
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.13)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      for (let barIdx = firstBarIdx; barIdx <= lastBarIdx; barIdx++) {
+        if ((barIdx - 1) % barStride !== 0) continue;
+        const bx = ((barIdx - 1) * barSec) * zoom;
+        if (bx < canvasCssStartX - 2 || bx > canvasCssStartX + canvasCssWidth + 2) continue;
+        ctx.beginPath();
+        ctx.moveTo(bx, 0);
+        ctx.lineTo(bx, tracksH);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    }
+
+    // 2. Subtle manual project marker vertical guide lines
+    (this.state.markers || []).forEach((m) => {
+      const mx = m.time * zoom;
+      if (mx < canvasCssStartX - 2 || mx > canvasCssStartX + canvasCssWidth + 2) return;
+      ctx.save();
+      ctx.strokeStyle = m.color || '#38bdf8';
+      ctx.globalAlpha = 0.25;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(mx, 0);
+      ctx.lineTo(mx, tracksH);
+      ctx.stroke();
+      ctx.restore();
+    });
+
+    // 3. Pinned marker boundary lines across all tracks
+    this.editPins.forEach((p) => {
+      const px = p.time * zoom;
+      if (px < canvasCssStartX - 4 || px > canvasCssStartX + canvasCssWidth + 4) return;
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.68)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(px, 0);
+      ctx.lineTo(px, tracksH);
+      ctx.stroke();
+    });
+
+    // 4. 2D Crosshair Selection Boxes + Inward-Pointing Blue "From" Direction Triangle
+    const range = this.getWaveEditRange();
+    if (range) {
+      const x1 = range.t1 * zoom;
+      const x2 = range.t2 * zoom;
+      if (x2 >= canvasCssStartX - 20 && x1 <= canvasCssStartX + canvasCssWidth + 20) {
+        const compact = this.isMobile();
+        const rows = this.tracksContainer.querySelectorAll('.track-row');
+        rows.forEach((row) => {
+          const idx = parseInt(row.dataset.index, 10);
+          const rowTop = row.offsetTop;
+          const rowH = row.offsetHeight;
+          const isSel = this.editSelectedTracks.has(idx);
+
+          if (isSel) {
+            const boxTop = rowTop + 2;
+            const boxH = Math.max(4, rowH - 4);
+            const visLeft = Math.max(canvasCssStartX - 4, x1);
+            const visRight = Math.min(canvasCssStartX + canvasCssWidth + 4, x2);
+            if (visRight > visLeft) {
+              ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+              ctx.fillRect(visLeft, boxTop, visRight - visLeft, boxH);
+            }
+
+            // Horizontal top & bottom borders across visible window + vertical edges at x1 / x2
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = 2;
+            if (visRight > visLeft) {
+              ctx.beginPath();
+              ctx.moveTo(visLeft, boxTop);
+              ctx.lineTo(visRight, boxTop);
+              ctx.moveTo(visLeft, boxTop + boxH);
+              ctx.lineTo(visRight, boxTop + boxH);
+              ctx.stroke();
+            }
+            if (x1 >= canvasCssStartX - 4 && x1 <= canvasCssStartX + canvasCssWidth + 4) {
+              ctx.beginPath();
+              ctx.moveTo(x1, boxTop);
+              ctx.lineTo(x1, boxTop + boxH);
+              ctx.stroke();
+            }
+            if (x2 >= canvasCssStartX - 4 && x2 <= canvasCssStartX + canvasCssWidth + 4) {
+              ctx.beginPath();
+              ctx.moveTo(x2, boxTop);
+              ctx.lineTo(x2, boxTop + boxH);
+              ctx.stroke();
+            }
+
+            // Small blue triangle vertically centered on the "From" edge, pointing horizontally inwards!
+            const midY = rowTop + (rowH / 2);
+            const triW = Math.min(11, Math.max(6, (x2 - x1) * 0.35));
+            const triHalfH = compact ? 5.5 : 6.5;
+
+            if (range.fromIsLeft) {
+              if (x1 >= canvasCssStartX - 16 && x1 <= canvasCssStartX + canvasCssWidth + 16) {
+                ctx.save();
+                ctx.fillStyle = '#38bdf8';
+                ctx.shadowColor = 'rgba(56, 189, 248, 0.75)';
+                ctx.shadowBlur = 6;
+                ctx.beginPath();
+                ctx.moveTo(x1 + 1, midY - triHalfH);
+                ctx.lineTo(x1 + 1 + triW, midY);
+                ctx.lineTo(x1 + 1, midY + triHalfH);
+                ctx.closePath();
+                ctx.fill();
+                ctx.restore();
+              }
+            } else {
+              if (x2 >= canvasCssStartX - 16 && x2 <= canvasCssStartX + canvasCssWidth + 16) {
+                ctx.save();
+                ctx.fillStyle = '#38bdf8';
+                ctx.shadowColor = 'rgba(56, 189, 248, 0.75)';
+                ctx.shadowBlur = 6;
+                ctx.beginPath();
+                ctx.moveTo(x2 - 1, midY - triHalfH);
+                ctx.lineTo(x2 - 1 - triW, midY);
+                ctx.lineTo(x2 - 1, midY + triHalfH);
+                ctx.closePath();
+                ctx.fill();
+                ctx.restore();
+              }
+            }
+          } else {
+            const visLeft = Math.max(canvasCssStartX - 4, x1);
+            const visRight = Math.min(canvasCssStartX + canvasCssWidth + 4, x2);
+            if (visRight > visLeft) {
+              ctx.fillStyle = 'rgba(8, 12, 20, 0.36)';
+              ctx.fillRect(visLeft, rowTop, visRight - visLeft, rowH);
+            }
+          }
+        });
+      }
+    }
+
+    ctx.restore();
   }
 
   ensureSyncLinesOverlay() {

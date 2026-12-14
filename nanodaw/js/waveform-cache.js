@@ -148,7 +148,7 @@ class WaveformCache {
       ctx.translate(-canvasCssStartX, 0);
     }
 
-    const offset = Math.max(0, Number(track.offset) || 0);
+    const offset = Number(track.offset) || 0;
     const duration = Math.max(0.1, Number(track.duration) || (track.buffer ? track.buffer.duration : 0) || 30);
     const trackStartX = Math.round(offset * pixelsPerSecond);
     const trackWidth = Math.max(4, Math.round(duration * pixelsPerSecond));
@@ -325,7 +325,7 @@ class WaveformCache {
           const chunkEndX = Math.min(trackEndX, chunkStartX + chunkWidth);
           const totalPoints = chunk.minPeaks.length;
 
-          const drawStartX = Math.max(chunkStartX, Math.floor(windowStartX));
+          const drawStartX = Math.max(0, chunkStartX, Math.floor(windowStartX));
           const drawEndX = Math.min(chunkEndX, Math.ceil(windowEndX));
 
           for (let x = drawStartX; x < drawEndX; x += step) {
@@ -354,7 +354,7 @@ class WaveformCache {
         const barW = step - 0.5;
         const windowStartX = win ? win.startX : 0;
         const windowEndX = win ? (win.startX + win.width) : trackEndX;
-        const drawStartX = Math.max(trackStartX, Math.floor(windowStartX));
+        const drawStartX = Math.max(0, trackStartX, Math.floor(windowStartX));
         const maxDrawX = Math.min(trackEndX, Math.ceil(windowEndX));
         ctx.beginPath();
         for (let x = drawStartX; x < maxDrawX; x += step) {

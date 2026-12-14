@@ -957,7 +957,7 @@ class AudioEngine {
         detectedInfo = window.FlacCodec.detectAudioFormatInfo(preloadedBytes);
       }
 
-      const offset = Math.max(0, Number(t.offset) || 0);
+      const offset = Number(t.offset) || 0;
       let explicitDur = (typeof t.duration === 'number' && t.duration > 0) ? t.duration : null;
       if (!explicitDur && detectedInfo && typeof detectedInfo.duration === 'number' && detectedInfo.duration > 0) {
         explicitDur = detectedInfo.duration;
@@ -2724,8 +2724,15 @@ class AudioEngine {
       source.connect(gain);
       gain.connect(offlineCtx.destination);
 
-      const offsetSec = Math.max(0, tracks[i].offset || 0);
-      source.start(offsetSec);
+      const rawOffsetSec = Number(tracks[i].offset) || 0;
+      if (rawOffsetSec >= 0) {
+        source.start(rawOffsetSec);
+      } else {
+        const skipSec = -rawOffsetSec;
+        if (skipSec < buf.duration) {
+          source.start(0, skipSec);
+        }
+      }
     }
 
     const rendered = await offlineCtx.startRendering();
@@ -2748,27 +2755,32 @@ class AudioEngine {
     const trackSlug = slugFn(track.name || `track-${trackIndex + 1}`, `track-${trackIndex + 1}`);
 
     const rawBuffer = await this.getTrackAudioBuffer(trackIndex);
-    const offsetSec = Math.max(0, Number(track.offset) || 0);
+    const rawOffsetSec = Number(track.offset) || 0;
     const sampleRate = rawBuffer.sampleRate;
     const numChannels = rawBuffer.numberOfChannels;
-    const offsetSamples = Math.round(offsetSec * sampleRate);
-    const totalSamples = offsetSamples + rawBuffer.length;
+    const skipSamples = rawOffsetSec < 0
+      ? Math.min(rawBuffer.length, Math.round((-rawOffsetSec) * sampleRate))
+      : 0;
+    const offsetSamples = rawOffsetSec > 0 ? Math.round(rawOffsetSec * sampleRate) : 0;
+    const activeSrcSamples = Math.max(0, rawBuffer.length - skipSamples);
+    const totalSamples = Math.max(1, offsetSamples + activeSrcSamples);
 
     const OfflineCtxClass = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-    const offlineCtx = new OfflineCtxClass(numChannels, Math.max(1, totalSamples), sampleRate);
-    const outBuffer = offlineCtx.createBuffer(numChannels, Math.max(1, totalSamples), sampleRate);
+    const offlineCtx = new OfflineCtxClass(numChannels, totalSamples, sampleRate);
+    const outBuffer = offlineCtx.createBuffer(numChannels, totalSamples, sampleRate);
 
-    // First offsetSamples are pure zeros (silence)
-    // Audio starts at offsetSamples with a smooth 15ms cosine ramp
+    // Pre-offset silence (when offset > 0) or clipped start at t=0 (when offset < 0) with a smooth 15ms cosine ramp
     const rampSeconds = 0.015;
-    const rampSamples = Math.min(rawBuffer.length, Math.round(sampleRate * rampSeconds));
+    const rampSamples = Math.min(activeSrcSamples, Math.round(sampleRate * rampSeconds));
 
     for (let ch = 0; ch < numChannels; ch++) {
       const srcData = rawBuffer.getChannelData(ch);
       const dstData = outBuffer.getChannelData(ch);
-      dstData.set(srcData, offsetSamples);
+      if (activeSrcSamples > 0) {
+        dstData.set(srcData.subarray(skipSamples, skipSamples + activeSrcSamples), offsetSamples);
+      }
 
-      // Amplitude ramp to soften the change from pre-offset silence to audio start
+      // Amplitude ramp to soften the start transition
       for (let i = 0; i < rampSamples; i++) {
         const gain = 0.5 * (1 - Math.cos(Math.PI * (i / rampSamples)));
         dstData[offsetSamples + i] *= gain;
@@ -2776,7 +2788,7 @@ class AudioEngine {
     }
 
     const { blob, ext, depthSuffix } = await this._encodeBufferByFormat(outBuffer, format, bitDepth);
-    const filename = `${projectSlug}_${trackSlug}_offset_${offsetSec.toFixed(2)}s${depthSuffix}.${ext}`;
+    const filename = `${projectSlug}_${trackSlug}_offset_${rawOffsetSec.toFixed(2)}s${depthSuffix}.${ext}`;
     return { blob, filename };
   }
 
@@ -3020,5 +3032,449 @@ class AudioEngine {
         totalBytes: zipBytes.byteLength
       }
     };
+  }
+
+  // =========================================================================
+  // Detailed Edit Mode — Sample-Accurate Waveform Operations & 1-Level Undo
+  // =========================================================================
+
+  _allocateAudioBuffer(numChannels, numFrames, sampleRate) {
+    const ch = Math.max(1, numChannels | 0);
+    const len = Math.max(1, numFrames | 0);
+    const sr = sampleRate || this.audioCtx?.sampleRate || 48000;
+    if (this.audioCtx && typeof this.audioCtx.createBuffer === 'function') {
+      return this.audioCtx.createBuffer(ch, len, sr);
+    }
+    const OfflineCtxClass = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (OfflineCtxClass) {
+      const tmp = new OfflineCtxClass(ch, 1, sr);
+      return tmp.createBuffer(ch, len, sr);
+    }
+    const ctx = this.getOrCreateAudioContext();
+    return ctx.createBuffer(ch, len, sr);
+  }
+
+  _applyCosineFadeIn(samples, startIdx, maxCount) {
+    if (!samples || maxCount <= 1) return;
+    const avail = Math.min(maxCount, samples.length - startIdx);
+    if (avail <= 1) return;
+    for (let i = 0; i < avail; i++) {
+      const g = 0.5 * (1 - Math.cos(Math.PI * (i / avail)));
+      samples[startIdx + i] *= g;
+    }
+  }
+
+  _applyCosineFadeOut(samples, endExclusiveIdx, maxCount) {
+    if (!samples || maxCount <= 1) return;
+    const avail = Math.min(maxCount, endExclusiveIdx);
+    if (avail <= 1) return;
+    const base = endExclusiveIdx - avail;
+    for (let i = 0; i < avail; i++) {
+      const g = 0.5 * (1 + Math.cos(Math.PI * ((i + 1) / avail)));
+      samples[base + i] *= g;
+    }
+  }
+
+  /**
+   * Capture a lightweight 1-level undo snapshot for a track before running an edit operation.
+   * Because edit operations allocate new AudioBuffers instead of mutating in-place, retaining
+   * references to existing AudioBuffers costs zero extra sample cloning.
+   */
+  captureTrackEditSnapshot(trackIndex) {
+    const track = this.tracks[trackIndex];
+    if (!track) return null;
+    return {
+      trackIndex,
+      offset: Number(track.offset) || 0,
+      duration: Number(track.duration) || 0,
+      hasExplicitDuration: track.hasExplicitDuration,
+      durationDetected: track.durationDetected,
+      fullAudioBuffer: track.fullAudioBuffer || null,
+      fullAudioPromise: track.fullAudioPromise || null,
+      chunks: Array.isArray(track.chunks) ? track.chunks.map((c) => ({ ...c })) : [],
+      loader: track.loader || null,
+      mp3Decoder: track.mp3Decoder || null,
+      sourceBytes: track.sourceBytes || null,
+      sourceFormat: track.sourceFormat || null,
+      sourceBitDepth: track.sourceBitDepth || null,
+      waveformDirty: Boolean(track.waveformDirty)
+    };
+  }
+
+  /**
+   * Restore a track from its 1-level undo snapshot (reverting buffers, chunks, signed offset, and Smart-Hybrid sourceBytes).
+   */
+  restoreTrackEditSnapshot(snap) {
+    if (!snap) return false;
+    const track = this.tracks[snap.trackIndex];
+    if (!track) return false;
+
+    track.offset = snap.offset;
+    track.duration = snap.duration;
+    track.hasExplicitDuration = snap.hasExplicitDuration;
+    track.durationDetected = snap.durationDetected;
+    track.fullAudioBuffer = snap.fullAudioBuffer;
+    track.fullAudioPromise = snap.fullAudioPromise;
+    track.chunks = snap.chunks.map((c) => ({ ...c }));
+    track.loader = snap.loader;
+    track.mp3Decoder = snap.mp3Decoder;
+    track.sourceBytes = snap.sourceBytes;
+    track.sourceFormat = snap.sourceFormat;
+    track.sourceBitDepth = snap.sourceBitDepth;
+    track.waveformDirty = snap.waveformDirty;
+
+    if (this.state?.project?.tracks?.[snap.trackIndex]) {
+      this.state.project.tracks[snap.trackIndex].offset = track.offset;
+      this.state.project.tracks[snap.trackIndex].duration = track.duration;
+    }
+    this.loopEnd = this.getTotalDuration();
+    return true;
+  }
+
+  _rebuildTrackFromAudioBuffer(trackIndex, newAudioBuffer, newOffset) {
+    const track = this.tracks[trackIndex];
+    if (!track || !newAudioBuffer) return false;
+
+    const CHUNK_DURATION = 20.0;
+    const duration = newAudioBuffer.duration;
+    const sampleRate = newAudioBuffer.sampleRate;
+    const numChannels = newAudioBuffer.numberOfChannels;
+    const numChunks = Math.max(1, Math.ceil(Math.max(0.001, duration) / CHUNK_DURATION));
+    const chunks = [];
+
+    for (let k = 0; k < numChunks; k++) {
+      const chunkStartSec = k * CHUNK_DURATION;
+      const chunkDurSec = Math.max(0.001, Math.min(CHUNK_DURATION, duration - chunkStartSec));
+      const startSample = Math.min(newAudioBuffer.length, Math.floor(chunkStartSec * sampleRate));
+      const endSample = Math.min(newAudioBuffer.length, Math.max(startSample + 1, Math.round((chunkStartSec + chunkDurSec) * sampleRate)));
+      const chunkSamples = Math.max(1, endSample - startSample);
+
+      const chunkBuffer = this._allocateAudioBuffer(numChannels, chunkSamples, sampleRate);
+      for (let ch = 0; ch < numChannels; ch++) {
+        chunkBuffer.getChannelData(ch).set(newAudioBuffer.getChannelData(ch).subarray(startSample, startSample + chunkSamples));
+      }
+
+      const peaks = this.computeBufferSlicePeaks(newAudioBuffer, startSample, startSample + chunkSamples, chunkDurSec);
+      chunks.push({
+        index: k,
+        startTime: chunkStartSec,
+        duration: chunkDurSec,
+        status: 'decoded',
+        buffer: chunkBuffer,
+        minPeaks: peaks.minPeaks,
+        maxPeaks: peaks.maxPeaks,
+        totalPoints: peaks.totalPoints
+      });
+    }
+
+    track.offset = Number(Number(newOffset || 0).toFixed(6));
+    track.duration = duration;
+    track.hasExplicitDuration = true;
+    track.durationDetected = true;
+    track.chunks = chunks;
+    track.loader = null;
+    track.mp3Decoder = null;
+    track.fullAudioBuffer = newAudioBuffer;
+    track.fullAudioPromise = Promise.resolve(newAudioBuffer);
+
+    this.markTrackWaveformDirty(trackIndex);
+
+    if (this.state?.project?.tracks?.[trackIndex]) {
+      this.state.project.tracks[trackIndex].offset = track.offset;
+      this.state.project.tracks[trackIndex].duration = duration;
+    }
+
+    const totalDuration = this.getTotalDuration();
+    if (this.loopEnd < totalDuration || this.loopEnd > totalDuration) {
+      this.loopEnd = totalDuration;
+    }
+    return true;
+  }
+
+  /**
+   * 3) Clear Selection: Silence audio inside [t1, t2] in-place without shifting timeline length or offset.
+   */
+  async clearTrackRange(trackIndex, t1, t2) {
+    const track = this.tracks[trackIndex];
+    if (!track || !(t2 > t1)) return { changed: false };
+
+    const buf = await this.getTrackAudioBuffer(trackIndex);
+    const O = Number(track.offset) || 0;
+    const sr = buf.sampleRate;
+    const N = buf.length;
+    const L = buf.duration;
+
+    if (t2 <= O || t1 >= O + L) {
+      return { changed: false };
+    }
+
+    const s1 = Math.max(0, Math.min(N, Math.round((t1 - O) * sr)));
+    const s2 = Math.max(s1, Math.min(N, Math.round((t2 - O) * sr)));
+    if (s2 <= s1) return { changed: false };
+
+    const fadeLen = Math.max(2, Math.round(sr * 0.003)); // 3ms raised-cosine micro-fade
+    const outBuf = this._allocateAudioBuffer(buf.numberOfChannels, N, sr);
+
+    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+      const dst = outBuf.getChannelData(ch);
+      dst.set(buf.getChannelData(ch));
+      for (let i = s1; i < s2; i++) dst[i] = 0;
+      if (s1 > 0) this._applyCosineFadeOut(dst, s1, fadeLen);
+      if (s2 < N) this._applyCosineFadeIn(dst, s2, fadeLen);
+    }
+
+    this._rebuildTrackFromAudioBuffer(trackIndex, outBuf, O);
+    return { changed: true };
+  }
+
+  /**
+   * 4) Delete Selection: Excise [t1, t2] and pull all audio right of t2 earlier to t1.
+   */
+  async deleteTrackRange(trackIndex, t1, t2) {
+    const track = this.tracks[trackIndex];
+    if (!track || !(t2 > t1)) return { changed: false };
+
+    const O = Number(track.offset) || 0;
+    const D = t2 - t1;
+
+    // Entire deleted span is strictly before track start -> pure offset shift left by D!
+    if (t2 <= O) {
+      track.offset = Number((O - D).toFixed(6));
+      if (this.state?.project?.tracks?.[trackIndex]) {
+        this.state.project.tracks[trackIndex].offset = track.offset;
+      }
+      if (this.state && typeof this.state.markUnsavedEdit === 'function') {
+        this.state.markUnsavedEdit('track_offset_changed');
+      }
+      this.loopEnd = this.getTotalDuration();
+      return { changed: true, offsetOnly: true };
+    }
+
+    const buf = await this.getTrackAudioBuffer(trackIndex);
+    const sr = buf.sampleRate;
+    const N = buf.length;
+    const L = buf.duration;
+
+    // Entire deleted span is strictly after track end -> untouched
+    if (t1 >= O + L) {
+      return { changed: false };
+    }
+
+    const fadeLen = Math.max(2, Math.round(sr * 0.003));
+
+    // Selection covers entire track clip -> leave minimal silent stub at t1
+    if (t1 <= O && t2 >= O + L) {
+      const stubLen = Math.max(1, Math.round(sr * 0.005));
+      const stubBuf = this._allocateAudioBuffer(buf.numberOfChannels, stubLen, sr);
+      this._rebuildTrackFromAudioBuffer(trackIndex, stubBuf, t1);
+      return { changed: true };
+    }
+
+    // Selection trims front of clip (t1 < O < t2 < O + L) and pulls new start to t1
+    if (t1 < O && t2 < O + L) {
+      const cutSample = Math.max(0, Math.min(N - 1, Math.round((t2 - O) * sr)));
+      const remLen = Math.max(1, N - cutSample);
+      const outBuf = this._allocateAudioBuffer(buf.numberOfChannels, remLen, sr);
+      for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+        const dst = outBuf.getChannelData(ch);
+        dst.set(buf.getChannelData(ch).subarray(cutSample, cutSample + remLen));
+        this._applyCosineFadeIn(dst, 0, fadeLen);
+      }
+      this._rebuildTrackFromAudioBuffer(trackIndex, outBuf, t1);
+      return { changed: true };
+    }
+
+    // Selection starts inside clip (O <= t1 < O + L)
+    const s1 = Math.max(0, Math.min(N, Math.round((t1 - O) * sr)));
+    const s2 = Math.max(s1, Math.min(N, Math.round((t2 - O) * sr)));
+    const headLen = s1;
+    const tailLen = Math.max(0, N - s2);
+    const outLen = Math.max(1, headLen + tailLen);
+    const outBuf = this._allocateAudioBuffer(buf.numberOfChannels, outLen, sr);
+
+    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+      const src = buf.getChannelData(ch);
+      const dst = outBuf.getChannelData(ch);
+      if (headLen > 0) {
+        dst.set(src.subarray(0, headLen), 0);
+        this._applyCosineFadeOut(dst, headLen, fadeLen);
+      }
+      if (tailLen > 0) {
+        dst.set(src.subarray(s2, s2 + tailLen), headLen);
+        this._applyCosineFadeIn(dst, headLen, fadeLen);
+      }
+    }
+
+    this._rebuildTrackFromAudioBuffer(trackIndex, outBuf, O);
+    return { changed: true };
+  }
+
+  /**
+   * 5) Loop Selection: Insert `addedCopies` (integer n >= 0; 0 = no-op) additional copies of [t1, t2] at t2,
+   *    pushing all waveform data after t2 right by n * (t2 - t1).
+   */
+  async loopTrackRange(trackIndex, t1, t2, addedCopies) {
+    const track = this.tracks[trackIndex];
+    const copies = Math.floor(Number(addedCopies) || 0);
+    if (!track || !(t2 > t1) || copies <= 0) return { changed: false };
+
+    const O = Number(track.offset) || 0;
+    const D = t2 - t1;
+
+    // Looping silence strictly ahead of track start pushes track offset right by copies * D
+    if (t2 <= O) {
+      track.offset = Number((O + copies * D).toFixed(6));
+      if (this.state?.project?.tracks?.[trackIndex]) {
+        this.state.project.tracks[trackIndex].offset = track.offset;
+      }
+      if (this.state && typeof this.state.markUnsavedEdit === 'function') {
+        this.state.markUnsavedEdit('track_offset_changed');
+      }
+      this.loopEnd = this.getTotalDuration();
+      return { changed: true, offsetOnly: true };
+    }
+
+    const buf = await this.getTrackAudioBuffer(trackIndex);
+    const sr = buf.sampleRate;
+    const N = buf.length;
+    const L = buf.duration;
+
+    // Selection is strictly after track ends -> nothing to repeat or push on this track
+    if (t1 >= O + L) {
+      return { changed: false };
+    }
+
+    const fadeLen = Math.max(2, Math.round(sr * 0.003));
+    const newOffset = Math.min(O, t1);
+    const cellLen = Math.max(1, Math.round(D * sr));
+    const headLen = O < t1 ? Math.min(N, Math.max(0, Math.round((t1 - O) * sr))) : 0;
+    const tailStart = O + L > t2 ? Math.max(0, Math.min(N, Math.round((t2 - O) * sr))) : N;
+    const tailLen = Math.max(0, N - tailStart);
+    const totalPlays = 1 + copies;
+    const outLen = Math.max(1, headLen + totalPlays * cellLen + tailLen);
+    const outBuf = this._allocateAudioBuffer(buf.numberOfChannels, outLen, sr);
+
+    // Overlap between timeline [t1, t2] and buffer [O, O + L]
+    const overlapTimelineStart = Math.max(t1, O);
+    const overlapTimelineEnd = Math.min(t2, O + L);
+    const cellWriteOffset = Math.max(0, Math.min(cellLen, Math.round((overlapTimelineStart - t1) * sr)));
+    const srcReadStart = Math.max(0, Math.min(N, Math.round((overlapTimelineStart - O) * sr)));
+    const copyCount = overlapTimelineEnd > overlapTimelineStart
+      ? Math.max(0, Math.min(cellLen - cellWriteOffset, N - srcReadStart, Math.round((overlapTimelineEnd - overlapTimelineStart) * sr)))
+      : 0;
+
+    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+      const src = buf.getChannelData(ch);
+      const dst = outBuf.getChannelData(ch);
+
+      if (headLen > 0) {
+        dst.set(src.subarray(0, headLen), 0);
+        this._applyCosineFadeOut(dst, headLen, fadeLen);
+      }
+
+      const cell = new Float32Array(cellLen);
+      if (copyCount > 0) {
+        cell.set(src.subarray(srcReadStart, srcReadStart + copyCount), cellWriteOffset);
+        this._applyCosineFadeIn(cell, cellWriteOffset, fadeLen);
+        this._applyCosineFadeOut(cell, cellWriteOffset + copyCount, fadeLen);
+      }
+
+      let writePos = headLen;
+      for (let p = 0; p < totalPlays; p++) {
+        dst.set(cell, writePos);
+        writePos += cellLen;
+      }
+
+      if (tailLen > 0) {
+        dst.set(src.subarray(tailStart, tailStart + tailLen), writePos);
+        this._applyCosineFadeIn(dst, writePos, fadeLen);
+      }
+    }
+
+    this._rebuildTrackFromAudioBuffer(trackIndex, outBuf, newOffset);
+    return { changed: true };
+  }
+
+  /**
+   * 6) Insert Gap: Insert blank silence of duration n * (t2 - t1) at t1 (n = 0 is a no-op),
+   *    pushing all waveform starting at t1 later in time.
+   */
+  async insertGapInTrack(trackIndex, t1, t2, gapMultiplier) {
+    const track = this.tracks[trackIndex];
+    const mult = Number(gapMultiplier) || 0;
+    if (!track || !(t2 > t1) || mult <= 0) return { changed: false };
+
+    const O = Number(track.offset) || 0;
+    const D = t2 - t1;
+    const gapSec = mult * D;
+
+    // Gap starts at or before track start -> pure offset push right by gapSec!
+    if (t1 <= O) {
+      track.offset = Number((O + gapSec).toFixed(6));
+      if (this.state?.project?.tracks?.[trackIndex]) {
+        this.state.project.tracks[trackIndex].offset = track.offset;
+      }
+      if (this.state && typeof this.state.markUnsavedEdit === 'function') {
+        this.state.markUnsavedEdit('track_offset_changed');
+      }
+      this.loopEnd = this.getTotalDuration();
+      return { changed: true, offsetOnly: true };
+    }
+
+    const buf = await this.getTrackAudioBuffer(trackIndex);
+    const sr = buf.sampleRate;
+    const N = buf.length;
+    const L = buf.duration;
+
+    // Gap inserted at or after track end -> untouched
+    if (t1 >= O + L) {
+      return { changed: false };
+    }
+
+    const fadeLen = Math.max(2, Math.round(sr * 0.003));
+    const splitSample = Math.max(0, Math.min(N, Math.round((t1 - O) * sr)));
+    const gapSamples = Math.max(1, Math.round(gapSec * sr));
+    const outLen = N + gapSamples;
+    const outBuf = this._allocateAudioBuffer(buf.numberOfChannels, outLen, sr);
+
+    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+      const src = buf.getChannelData(ch);
+      const dst = outBuf.getChannelData(ch);
+      if (splitSample > 0) {
+        dst.set(src.subarray(0, splitSample), 0);
+        this._applyCosineFadeOut(dst, splitSample, fadeLen);
+      }
+      const tailLen = N - splitSample;
+      if (tailLen > 0) {
+        const tailDstStart = splitSample + gapSamples;
+        dst.set(src.subarray(splitSample, N), tailDstStart);
+        this._applyCosineFadeIn(dst, tailDstStart, fadeLen);
+      }
+    }
+
+    this._rebuildTrackFromAudioBuffer(trackIndex, outBuf, O);
+    return { changed: true };
+  }
+
+  /**
+   * 7) Move Track Offset: Strictly NON-DESTRUCTIVE signed start-time shift by deltaSeconds = t_to - t_from.
+   *    Even when track.offset becomes negative (< 0), pre-zero samples remain intact in the underlying audio buffer
+   *    and in saved .nanodaw archives so subsequent rightward Moves can reveal them again.
+   */
+  moveTrackOffset(trackIndex, deltaSeconds) {
+    const track = this.tracks[trackIndex];
+    const delta = Number(deltaSeconds) || 0;
+    if (!track || Math.abs(delta) < 1e-6) return { changed: false };
+
+    track.offset = Number(((Number(track.offset) || 0) + delta).toFixed(6));
+    if (this.state?.project?.tracks?.[trackIndex]) {
+      this.state.project.tracks[trackIndex].offset = track.offset;
+    }
+    if (this.state && typeof this.state.markUnsavedEdit === 'function') {
+      this.state.markUnsavedEdit('track_offset_changed');
+      this.state.scheduleUrlUpdate();
+    }
+    this.loopEnd = this.getTotalDuration();
+    return { changed: true, offset: track.offset };
   }
 }

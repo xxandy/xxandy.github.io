@@ -11,12 +11,14 @@
  * Add new waveform/clip/arrangement edit event names here as features expand.
  */
 const UNSAVED_EDIT_EVENTS = new Set([
-  'track_added',      // Recording a take or generating a metronome track
-  'track_deleted',    // Deleting a track
-  'marker_added',     // Adding a timeline marker
-  'marker_updated',   // Renaming or repositioning a timeline marker
-  'marker_deleted',   // Deleting a timeline marker
-  'waveform_edited'   // Destructive or non-destructive waveform edits
+  'track_added',          // Recording a take or generating a metronome track
+  'track_deleted',        // Deleting a track
+  'marker_added',         // Adding a timeline marker
+  'marker_updated',       // Renaming or repositioning a timeline marker
+  'marker_deleted',       // Deleting a timeline marker
+  'waveform_edited',      // Destructive waveform edits (Clear, Delete, Loop, Insert Gap)
+  'track_offset_changed', // Non-destructive track start offset shifts (Move)
+  'project_meter_changed' // Project tempo (BPM) or time signature changes
 ]);
 
 class StateManager {
@@ -49,6 +51,58 @@ class StateManager {
   clearUnsavedChanges() {
     this.hasUnsavedChanges = false;
     this.unsavedEditReasons.clear();
+  }
+
+  restoreUnsavedSnapshot(hasUnsaved, reasonsIterable) {
+    this.hasUnsavedChanges = Boolean(hasUnsaved);
+    this.unsavedEditReasons = new Set(reasonsIterable || []);
+  }
+
+  getProjectTempo() {
+    const raw = Number(this.project && (this.project.tempo ?? this.project.bpm));
+    return (!isNaN(raw) && raw >= 20 && raw <= 300) ? raw : 120;
+  }
+
+  getProjectTimeSignature() {
+    const ts = this.project && this.project.timeSignature;
+    if (Array.isArray(ts) && ts.length >= 2) {
+      const num = Math.max(1, Math.min(16, parseInt(ts[0], 10) || 4));
+      const denRaw = parseInt(ts[1], 10) || 4;
+      const den = [2, 4, 8, 16].includes(denRaw) ? denRaw : 4;
+      return [num, den];
+    }
+    return [4, 4];
+  }
+
+  setProjectTempoAndMeter(bpm, timeSignature) {
+    if (!this.project) {
+      this.project = { projectId: this._makeShortId(6), title: 'Untitled Project', tracks: [], markers: [] };
+    }
+    const prevTempo = this.getProjectTempo();
+    const prevTs = this.getProjectTimeSignature();
+
+    let nextTempo = prevTempo;
+    if (bpm !== undefined && bpm !== null && !isNaN(Number(bpm))) {
+      nextTempo = Math.max(20, Math.min(300, Math.round(Number(bpm) * 100) / 100));
+    }
+
+    let nextTs = prevTs;
+    if (Array.isArray(timeSignature) && timeSignature.length >= 2) {
+      const num = Math.max(1, Math.min(16, parseInt(timeSignature[0], 10) || prevTs[0]));
+      const denRaw = parseInt(timeSignature[1], 10) || prevTs[1];
+      const den = [2, 4, 8, 16].includes(denRaw) ? denRaw : prevTs[1];
+      nextTs = [num, den];
+    }
+
+    const changed = Math.abs(nextTempo - prevTempo) > 1e-4 || nextTs[0] !== prevTs[0] || nextTs[1] !== prevTs[1];
+    this.project.tempo = nextTempo;
+    this.project.bpm = nextTempo;
+    this.project.timeSignature = nextTs;
+
+    if (changed) {
+      this.notify('project_meter_changed', { tempo: nextTempo, timeSignature: nextTs });
+    }
+    return { tempo: nextTempo, timeSignature: nextTs, changed };
   }
 
   _makeShortId(len = 6) {
@@ -180,6 +234,9 @@ class StateManager {
         projectData.tempo = projectData.bpm;
       } else if (typeof projectData.bpm === 'undefined' && typeof projectData.tempo === 'number') {
         projectData.bpm = projectData.tempo;
+      }
+      if (!Array.isArray(projectData.timeSignature) || projectData.timeSignature.length < 2) {
+        projectData.timeSignature = [4, 4];
       }
       if (!projectData.projectId) {
         projectData.projectId = this._makeShortId(6);
@@ -499,6 +556,61 @@ class StateManager {
     if (index === -1) return;
     const removed = this.markers.splice(index, 1)[0];
     this.notify('marker_deleted', { marker: removed, markers: this.markers });
+  }
+
+  /**
+   * Shift manual project markers to the right of a selection when ALL tracks are ripple-edited.
+   *  - mode === 'delete': markers at t >= t2 shift left by -(t2 - t1); markers in (t1, t2) snap to t1
+   *  - mode === 'loop':   markers at t >= t2 shift right by +addedSeconds
+   *  - mode === 'gap':    markers at t > t1  shift right by +addedSeconds
+   */
+  shiftMarkersForRippleEdit(mode, t1, t2, deltaOrAddedSeconds) {
+    if (!Array.isArray(this.markers) || this.markers.length === 0) return false;
+    let changed = false;
+    const dur = Math.max(0, t2 - t1);
+
+    if (mode === 'delete' && dur > 0) {
+      this.markers.forEach((m) => {
+        if (m.time >= t2 - 1e-6) {
+          m.time = Math.max(0, Number((m.time - dur).toFixed(4)));
+          changed = true;
+        } else if (m.time > t1 + 1e-6) {
+          m.time = Math.max(0, Number(t1.toFixed(4)));
+          changed = true;
+        }
+      });
+    } else if (mode === 'loop' && deltaOrAddedSeconds > 0) {
+      this.markers.forEach((m) => {
+        if (m.time >= t2 - 1e-6) {
+          m.time = Math.max(0, Number((m.time + deltaOrAddedSeconds).toFixed(4)));
+          changed = true;
+        }
+      });
+    } else if (mode === 'gap' && deltaOrAddedSeconds > 0) {
+      this.markers.forEach((m) => {
+        if (m.time > t1 + 1e-6) {
+          m.time = Math.max(0, Number((m.time + deltaOrAddedSeconds).toFixed(4)));
+          changed = true;
+        }
+      });
+    }
+
+    if (changed) {
+      this.markers.sort((a, b) => a.time - b.time);
+      this.notify('marker_updated', { markers: this.markers });
+    }
+    return changed;
+  }
+
+  restoreMarkersSnapshot(markersSnapshot) {
+    this.markers = (markersSnapshot || []).map((m) => ({
+      id: m.id,
+      name: m.name,
+      time: m.time,
+      color: m.color
+    }));
+    this.listeners.forEach(cb => cb('markers_restored', { markers: this.markers }));
+    this.scheduleUrlUpdate();
   }
 
   setCurrentTime(t) {

@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=98">
+  <link rel="stylesheet" href="styles.css?v=99">
 </head>
 <body>
   <!-- Top App Navigation -->
@@ -25,9 +25,10 @@
           <img src="nanodaw_logo.svg" alt="NANOdaw" class="app-logo-img">
         </div>
         <span class="app-title">NANOdaw</span>
-        <span class="version-badge" id="appVersionBadge">v98</span>
+        <span class="version-badge" id="appVersionBadge">v99</span>
       </div>
       <button type="button" class="project-title-badge" id="projectTitle" title="Rename Project">Loading...</button>
+      <span class="wave-edit-mode-pill" id="waveEditModeBadge" hidden>WAVE EDIT MODE</span>
     </div>
 
     <div class="header-actions">
@@ -82,11 +83,10 @@
         </button>
       </div>
 
-      <!-- Compact Add Marker Button (+ ⚑) -->
-      <button class="btn btn-secondary btn-compact-marker" id="btnAddMarker" title="Add Marker at Playhead (Shift+M)">
-        <span class="marker-plus-sign">+</span>
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
-          <path d="M14.4 6L14 4H5v17h2v-7h5.6l.4 2h7V6z"/>
+      <!-- Compact Pencil Edit & Marker Launcher Button -->
+      <button type="button" class="btn btn-secondary btn-compact-marker btn-edit-launcher" id="btnEditMenu" title="Edit &amp; Markers (Shift+M to quick-add marker)" aria-label="Edit and Markers">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1.003 1.003 0 0 0 0-1.42l-2.34-2.34a1.003 1.003 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.84-1.82z"/>
         </svg>
       </button>
 
@@ -132,6 +132,113 @@
             <path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/>
           </svg>
         </button>
+      </div>
+    </div>
+
+    <!-- Wave Editing Mode Primary Toolbar (Desktop Full Row / Mobile Row 1) -->
+    <div id="waveEditToolbar" class="wave-edit-toolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Waveform editing controls" hidden>
+      <!-- End Editing Mode (Plain text "Done" — no checkmark per UX spec) -->
+      <button type="button" class="wave-edit-btn wave-edit-btn-done" id="btnExitWaveEdit" title="End Wave Editing Mode and return to Playback / Record">Done</button>
+
+      <!-- Start + Duration Selection Readout -->
+      <div class="wave-edit-time-box" role="group" aria-label="Selection start and duration">
+        <div class="wave-edit-time-col wave-edit-time-desktop">
+          <span class="wave-edit-time-cap">Start</span>
+          <span class="wave-edit-time-val" id="editSelStartDisplay">--:--.---</span>
+        </div>
+        <span class="wave-edit-time-short" id="editSelStartShort">--:--.-</span>
+        <span class="wave-edit-time-plus" aria-hidden="true">+</span>
+        <div class="wave-edit-time-col wave-edit-time-desktop">
+          <span class="wave-edit-time-cap wave-edit-time-cap-dur">Duration</span>
+          <span class="wave-edit-time-val wave-edit-time-val-dur" id="editSelDurDisplay">--:--.---</span>
+        </div>
+        <span class="wave-edit-time-short wave-edit-time-val-dur" id="editSelDurShort">--.-s</span>
+        <button type="button" class="wave-edit-clear-pins-btn" id="btnClearEditPins" title="Unpin selected markers" aria-label="Unpin selected markers">&times;</button>
+      </div>
+
+      <span class="wave-edit-sep desktop-only" role="separator" aria-orientation="vertical"></span>
+
+      <!-- Tempo / Tap Tempo / Time Signature Button -->
+      <button type="button" class="wave-edit-btn wave-edit-tempo-btn" id="btnEditTempoMeter" title="Change Project Tempo (with Tap Tempo) &amp; Time Signature">
+        <span class="wave-edit-tempo-note desktop-only" aria-hidden="true">&#9833;</span>
+        <span class="wave-edit-tempo-full desktop-only" id="editTempoMeterFull">120 BPM &middot; 4/4</span>
+        <span class="wave-edit-tempo-short mobile-only-inline" id="editTempoMeterShort">120&middot;4/4</span>
+      </button>
+
+      <!-- Desktop Icon-Only Light-Blue Grid Toggles: Bars (◆) & Single-Dot Beats (•) -->
+      <div class="wave-edit-grid-group desktop-only" role="group" aria-label="Grid markers">
+        <button type="button" class="wave-edit-btn wave-edit-icon-toggle" id="btnToggleBarsDesktop" aria-pressed="true" aria-label="Toggle Measure Markers (Bars)" title="Measure Markers (Bars)">
+          <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+            <polygon points="12,5 19,12 12,19 5,12" fill="currentColor"/>
+          </svg>
+        </button>
+        <button type="button" class="wave-edit-btn wave-edit-icon-toggle" id="btnToggleBeatsDesktop" aria-pressed="false" aria-label="Toggle Beat Markers (Beats)" title="Beat Markers (Beats)">
+          <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="4.5" fill="currentColor"/>
+          </svg>
+        </button>
+      </div>
+
+      <span class="wave-edit-sep desktop-only" role="separator" aria-orientation="vertical"></span>
+
+      <!-- Desktop Operations Slot: Strictly Mutually Exclusive between [5 Edit Buttons] and ["xxx applied" + Undo/Keep] -->
+      <div class="wave-edit-desktop-ops-slot desktop-only">
+        <div id="desktopEdit5BtnGroup" class="wave-edit-5btn-row" role="group" aria-label="Waveform edit actions">
+          <button type="button" class="wave-edit-btn wave-edit-op-btn" id="btnEditClear" aria-disabled="true" title="Clear selection to silence in-place">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 20H7L3 16c-.8-.8-.8-2 0-2.8L13.8 2.4c.8-.8 2-.8 2.8 0L21 6.8c.8.8.8 2 0 2.8L11 19.6"/>
+              <path d="M6.5 12.5l5 5"/>
+            </svg>
+            <span>Clear</span>
+          </button>
+
+          <button type="button" class="wave-edit-btn wave-edit-btn-delete-op wave-edit-op-btn" id="btnEditDelete" aria-disabled="true" title="Delete selection and pull right audio earlier">
+            <svg width="19" height="15" viewBox="0 0 30 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="2" y1="8.6" x2="8.6" y2="15.4" stroke="#f87171" stroke-width="2.4"/>
+              <line x1="8.6" y1="8.6" x2="2" y2="15.4" stroke="#f87171" stroke-width="2.4"/>
+              <line x1="12.5" y1="4" x2="12.5" y2="20" stroke-dasharray="2.5 2.5"/>
+              <line x1="24.5" y1="12" x2="16" y2="12"/>
+              <polyline points="19.5 8.5 15.7 12 19.5 15.5"/>
+              <line x1="28" y1="4" x2="28" y2="20"/>
+            </svg>
+            <span>Delete</span>
+          </button>
+
+          <button type="button" class="wave-edit-btn wave-edit-op-btn" id="btnEditLoop" aria-disabled="true" title="Insert n additional copies of selection">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="17 1 21 5 17 9"/>
+              <path d="M3 11V9a4 4 0 0 1 4-4h14"/>
+              <polyline points="7 23 3 19 7 15"/>
+              <path d="M21 13v2a4 4 0 0 1-4 4H3"/>
+            </svg>
+            <span>Loop&hellip;</span>
+          </button>
+
+          <button type="button" class="wave-edit-btn wave-edit-op-btn" id="btnEditGap" aria-disabled="true" title="Insert n &times; selection duration of blank silence">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="4" y1="4" x2="4" y2="20"/>
+              <line x1="20" y1="4" x2="20" y2="20" stroke-dasharray="2.5 2.5"/>
+              <line x1="8" y1="12" x2="16.5" y2="12"/>
+              <polyline points="13 8.5 16.8 12 13 15.5"/>
+            </svg>
+            <span>Gap&hellip;</span>
+          </button>
+
+          <button type="button" class="wave-edit-btn wave-edit-op-btn" id="btnEditMove" aria-disabled="true" title="Move selected tracks from 1st marker (From) to 2nd marker (To)">
+            <svg class="move-tri-svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <polygon points="6,4 20,12 6,20"/>
+            </svg>
+            <span>Move</span>
+          </button>
+        </div>
+
+        <div id="desktopEditUndoKeepGroup" class="wave-edit-undo-keep-stack" hidden>
+          <span class="wave-edit-applied-label" id="desktopAppliedOpLabel">Clear applied</span>
+          <div class="wave-edit-undo-keep-row">
+            <button type="button" class="wave-edit-btn wave-edit-btn-undo" id="btnDesktopEditUndo" title="Revert the edit just applied">&#8630; Undo</button>
+            <button type="button" class="wave-edit-btn wave-edit-btn-keep" id="btnDesktopEditKeep" title="Confirm and keep this edit">&#10003; Keep</button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -211,6 +318,78 @@
     </div>
   </section>
 
+  <!-- Mobile Row 2 Wave Edit Action Bar (Replaces Selected Track Inspector on <= 768px in Wave Editing Mode) -->
+  <section id="waveEditMobileOpsBar" class="wave-edit-mobile-ops-bar" role="toolbar" focusgroup="toolbar wrap" aria-label="Mobile waveform editing actions" hidden>
+    <div class="wave-edit-grid-group" role="group" aria-label="Grid markers">
+      <button type="button" class="wave-edit-btn wave-edit-icon-toggle" id="btnToggleBarsMobile" aria-pressed="true" aria-label="Toggle Measure Markers (Bars)" title="Measure Markers (Bars)">
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+          <polygon points="12,5 19,12 12,19 5,12" fill="currentColor"/>
+        </svg>
+      </button>
+      <button type="button" class="wave-edit-btn wave-edit-icon-toggle" id="btnToggleBeatsMobile" aria-pressed="false" aria-label="Toggle Beat Markers (Beats)" title="Beat Markers (Beats)">
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="4.5" fill="currentColor"/>
+        </svg>
+      </button>
+    </div>
+
+    <span class="wave-edit-sep" role="separator" aria-orientation="vertical"></span>
+
+    <div class="wave-edit-mobile-ops-slot">
+      <div id="mobileEdit5BtnGroup" class="wave-edit-mobile-op-grid" role="group" aria-label="Waveform edit actions">
+        <button type="button" class="wave-edit-btn wave-edit-mobile-op-btn wave-edit-op-btn" id="btnMobileEditClear" aria-disabled="true" aria-label="Clear selection to silence" title="Clear (Silence)">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 20H7L3 16c-.8-.8-.8-2 0-2.8L13.8 2.4c.8-.8 2-.8 2.8 0L21 6.8c.8.8.8 2 0 2.8L11 19.6"/>
+            <path d="M6.5 12.5l5 5"/>
+          </svg>
+        </button>
+
+        <button type="button" class="wave-edit-btn wave-edit-btn-delete-op wave-edit-mobile-op-btn wave-edit-op-btn" id="btnMobileEditDelete" aria-disabled="true" aria-label="Delete selection and pull left" title="Delete (Ripple Left)">
+          <svg width="19" height="15" viewBox="0 0 30 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="2" y1="8.6" x2="8.6" y2="15.4" stroke="#f87171" stroke-width="2.4"/>
+            <line x1="8.6" y1="8.6" x2="2" y2="15.4" stroke="#f87171" stroke-width="2.4"/>
+            <line x1="12.5" y1="4" x2="12.5" y2="20" stroke-dasharray="2.5 2.5"/>
+            <line x1="24.5" y1="12" x2="16" y2="12"/>
+            <polyline points="19.5 8.5 15.7 12 19.5 15.5"/>
+            <line x1="28" y1="4" x2="28" y2="20"/>
+          </svg>
+        </button>
+
+        <button type="button" class="wave-edit-btn wave-edit-mobile-op-btn wave-edit-op-btn" id="btnMobileEditLoop" aria-disabled="true" aria-label="Loop selection" title="Loop Selection">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="17 1 21 5 17 9"/>
+            <path d="M3 11V9a4 4 0 0 1 4-4h14"/>
+            <polyline points="7 23 3 19 7 15"/>
+            <path d="M21 13v2a4 4 0 0 1-4 4H3"/>
+          </svg>
+        </button>
+
+        <button type="button" class="wave-edit-btn wave-edit-mobile-op-btn wave-edit-op-btn" id="btnMobileEditGap" aria-disabled="true" aria-label="Insert blank gap" title="Insert Gap">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="4" y1="4" x2="4" y2="20"/>
+            <line x1="20" y1="4" x2="20" y2="20" stroke-dasharray="2.5 2.5"/>
+            <line x1="8" y1="12" x2="16.5" y2="12"/>
+            <polyline points="13 8.5 16.8 12 13 15.5"/>
+          </svg>
+        </button>
+
+        <button type="button" class="wave-edit-btn wave-edit-mobile-op-btn wave-edit-op-btn" id="btnMobileEditMove" aria-disabled="true" aria-label="Move selected tracks from From marker to To marker" title="Move (Shift From &rarr; To)">
+          <svg class="move-tri-svg" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <polygon points="6,4 20,12 6,20"/>
+          </svg>
+        </button>
+      </div>
+
+      <div id="mobileEditUndoKeepGroup" class="wave-edit-undo-keep-stack" hidden>
+        <span class="wave-edit-applied-label" id="mobileAppliedOpLabel">Clear applied</span>
+        <div class="wave-edit-undo-keep-row">
+          <button type="button" class="wave-edit-btn wave-edit-btn-undo" id="btnMobileEditUndo">&#8630; Undo</button>
+          <button type="button" class="wave-edit-btn wave-edit-btn-keep" id="btnMobileEditKeep">&#10003; Keep</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- Main Multitrack Timeline Workspace -->
   <main class="timeline-workspace" id="timelineApp">
     <!-- Horizontally and Vertically Scrollable Waveform Canvas Area -->
@@ -219,7 +398,20 @@
         <!-- Ruler & Draggable Markers Bar -->
         <div class="timeline-ruler-bar">
           <div class="ruler-corner">
-            <span class="ruler-corner-text">Tracks</span>
+            <span class="ruler-corner-text ruler-corner-play-only">Tracks</span>
+            <div class="ruler-corner-edit-desktop">
+              <div class="ruler-corner-edit-meta">
+                <span class="ruler-corner-edit-title">Tracks (<span id="editTracksCountLabel">0/0</span>)</span>
+                <span class="ruler-corner-edit-sub">Select for edit</span>
+              </div>
+              <div class="ruler-corner-edit-btns">
+                <button type="button" class="wave-edit-btn-mini" id="btnEditTracksAll" title="Select all tracks for editing">All</button>
+                <button type="button" class="wave-edit-btn-mini" id="btnEditTracksNone" title="Deselect all tracks">None</button>
+              </div>
+            </div>
+            <div class="ruler-corner-edit-mobile">
+              <button type="button" class="wave-edit-btn-mini ruler-corner-mobile-toggle" id="btnEditTracksMobileToggle" title="Select all or deselect all tracks">All</button>
+            </div>
           </div>
           <div class="ruler-track-canvas-wrap" id="rulerWrap">
             <canvas id="rulerCanvas"></canvas>
@@ -954,6 +1146,107 @@
     </div>
   </dialog>
 
+  <!-- Pencil Edit & Markers Launcher Dialog (v99) -->
+  <dialog id="editLauncherDialog" class="confirm-dialog wave-edit-dialog" closedby="any" aria-labelledby="editLauncherTitle">
+    <div class="confirm-dialog-card wave-edit-dialog-card">
+      <div class="wave-edit-dialog-header">
+        <h3 id="editLauncherTitle" class="wave-edit-dialog-title">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="#38bdf8" aria-hidden="true">
+            <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1.003 1.003 0 0 0 0-1.42l-2.34-2.34a1.003 1.003 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.84-1.82z"/>
+          </svg>
+          <span>Edit &amp; Markers</span>
+        </h3>
+        <button type="button" class="btn-close-modal" id="btnCloseEditLauncher" aria-label="Close Edit and Markers dialog">&times;</button>
+      </div>
+
+      <div class="wave-edit-dialog-field">
+        <label for="editLauncherMarkerName" class="wave-edit-dialog-label">
+          Add Marker at Playhead (<span id="launcherPlayheadTime">00:00.000</span>)
+        </label>
+        <div class="wave-edit-inline-row">
+          <input type="text" id="editLauncherMarkerName" class="export-text-input" placeholder="Marker 1" autocomplete="off">
+          <button type="button" class="wave-edit-btn" id="btnLauncherAddMarker">+ Marker</button>
+        </div>
+      </div>
+
+      <div class="wave-edit-or-divider" aria-hidden="true"><span>OR</span></div>
+
+      <button type="button" class="wave-edit-btn wave-edit-btn-done wave-edit-enter-btn" id="btnEnterWaveEditMode">
+        Enter Wave Editing Mode
+      </button>
+    </div>
+  </dialog>
+
+  <!-- Tempo, Tap Tempo & Time Signature Dialog (v99) -->
+  <dialog id="tempoMeterDialog" class="confirm-dialog wave-edit-dialog" closedby="any" aria-labelledby="tempoMeterDialogTitle">
+    <div class="confirm-dialog-card wave-edit-dialog-card">
+      <div class="wave-edit-dialog-header">
+        <h3 id="tempoMeterDialogTitle" class="wave-edit-dialog-title">Tempo &amp; Time Signature</h3>
+        <button type="button" class="btn-close-modal" id="btnCloseTempoMeter" aria-label="Close Tempo dialog">&times;</button>
+      </div>
+
+      <div class="wave-edit-tempo-row">
+        <div class="wave-edit-dialog-field" style="flex: 1; min-width: 0;">
+          <label for="editTempoBpmInput" class="wave-edit-dialog-label">Project Tempo (BPM)</label>
+          <input type="number" id="editTempoBpmInput" class="export-text-input wave-edit-mono-input" min="30" max="260" step="1" value="120">
+        </div>
+        <button type="button" class="wave-edit-tap-pad" id="btnEditTapTempoPad">
+          <span class="wave-edit-tap-title">TAP TEMPO</span>
+          <span class="wave-edit-tap-sub" id="editTapTempoSub">Tap 3+ times</span>
+        </button>
+      </div>
+
+      <div class="wave-edit-dialog-field">
+        <label for="editSigNumInput" class="wave-edit-dialog-label">Time Signature</label>
+        <div class="wave-edit-sig-row">
+          <input type="number" id="editSigNumInput" class="export-text-input wave-edit-mono-input wave-edit-sig-num" min="1" max="12" step="1" value="4" aria-label="Beats per measure">
+          <span class="wave-edit-sig-slash" aria-hidden="true">/</span>
+          <select id="editSigDenSelect" class="export-select wave-edit-mono-input wave-edit-sig-den" aria-label="Beat unit">
+            <option value="2">2</option>
+            <option value="4" selected>4</option>
+            <option value="8">8</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="confirm-dialog-actions">
+        <button type="button" class="btn btn-secondary" id="btnCancelTempoMeter">Cancel</button>
+        <button type="button" class="wave-edit-btn wave-edit-btn-done" id="btnApplyTempoMeter">Apply Grid</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Loop Count / Insert-Gap Multiplier Parameter Dialog (v99) -->
+  <dialog id="editParamDialog" class="confirm-dialog wave-edit-dialog" closedby="any" aria-labelledby="editParamDialogTitle">
+    <div class="confirm-dialog-card wave-edit-dialog-card">
+      <div class="wave-edit-dialog-header">
+        <h3 id="editParamDialogTitle" class="wave-edit-dialog-title">Loop Selection</h3>
+        <button type="button" class="btn-close-modal" id="btnCloseEditParam" aria-label="Close parameter dialog">&times;</button>
+      </div>
+
+      <div class="wave-edit-dialog-field">
+        <label id="editParamDialogLabel" for="editParamNInput" class="wave-edit-dialog-label">
+          Copies to add (0 = no-op, 1 = add 1 copy)
+        </label>
+        <div class="wave-edit-inline-row">
+          <input type="number" id="editParamNInput" class="export-text-input wave-edit-mono-input" min="0" max="32" step="1" value="1">
+          <div class="wave-edit-preset-row" role="group" aria-label="Quick count presets">
+            <button type="button" class="wave-edit-btn btn-edit-param-preset" data-preset="0">0</button>
+            <button type="button" class="wave-edit-btn btn-edit-param-preset" data-preset="1">1</button>
+            <button type="button" class="wave-edit-btn btn-edit-param-preset" data-preset="2">2</button>
+            <button type="button" class="wave-edit-btn btn-edit-param-preset" data-preset="3">3</button>
+          </div>
+        </div>
+        <p id="editParamPreviewText" class="wave-edit-param-preview"></p>
+      </div>
+
+      <div class="confirm-dialog-actions">
+        <button type="button" class="btn btn-secondary" id="btnCancelEditParam">Cancel</button>
+        <button type="button" class="wave-edit-btn wave-edit-btn-done" id="btnApplyEditParam">Apply</button>
+      </div>
+    </div>
+  </dialog>
+
   <!-- Disappearing Guide Track Guidance Popup -->
   <div id="guideTrackEmptyHintPopup" class="guide-track-hint-popup" role="status" aria-live="polite" hidden>
     <div class="guide-track-hint-title">⏱️ Generate a Metronome Track first</div>
@@ -967,14 +1260,14 @@
 
   <!-- Script Modules -->
   <script src="js/lame.min.js"></script>
-  <script src="js/flac-codec.js?v=98"></script>
-  <script src="js/project-bundle.js?v=98"></script>
-  <script src="js/profiler.js?v=98"></script>
-  <script src="js/mp3-decoder.js?v=98"></script>
-  <script src="js/state-manager.js?v=98"></script>
-  <script src="js/waveform-cache.js?v=98"></script>
-  <script src="js/audio-engine.js?v=98"></script>
-  <script src="js/timeline-ui.js?v=98"></script>
-  <script src="js/app.js?v=98"></script>
+  <script src="js/flac-codec.js?v=99"></script>
+  <script src="js/project-bundle.js?v=99"></script>
+  <script src="js/profiler.js?v=99"></script>
+  <script src="js/mp3-decoder.js?v=99"></script>
+  <script src="js/state-manager.js?v=99"></script>
+  <script src="js/waveform-cache.js?v=99"></script>
+  <script src="js/audio-engine.js?v=99"></script>
+  <script src="js/timeline-ui.js?v=99"></script>
+  <script src="js/app.js?v=99"></script>
 </body>
 </html>

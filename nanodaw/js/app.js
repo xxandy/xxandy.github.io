@@ -311,7 +311,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const btnLoop = document.getElementById('btnLoop');
   const btnPrevMarker = document.getElementById('btnPrevMarker');
   const btnNextMarker = document.getElementById('btnNextMarker');
-  const btnAddMarker = document.getElementById('btnAddMarker');
+  const btnEditMenu = document.getElementById('btnEditMenu');
   const masterVolSlider = document.getElementById('masterVolSlider');
   const masterVolVal = document.getElementById('masterVolVal');
 
@@ -390,16 +390,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     btnNextMarker.addEventListener('click', () => jumpToRelativeMarker(1));
   }
 
-  // Add Marker Button
-  if (btnAddMarker) {
-    btnAddMarker.addEventListener('click', () => {
-      const currentTime = audio.playheadPosition;
-      const mins = Math.floor(currentTime / 60);
-      const secs = (currentTime % 60).toFixed(1);
-      const markerName = prompt(`Add Marker at ${mins}:${secs.padStart(4, '0')}:`, `Section ${state.markers.length + 1}`);
-      if (markerName !== null) {
-        state.addMarker(markerName, currentTime);
-        showToast(`Marker "${markerName}" added`, 'success');
+  // Pencil Edit & Markers Launcher Button (wired in Wave Editing Mode controller below)
+  let openEditLauncherDialog = null;
+  if (btnEditMenu) {
+    btnEditMenu.addEventListener('click', () => {
+      if (typeof openEditLauncherDialog === 'function') {
+        openEditLauncherDialog({ focusMarkerInput: false });
       }
     });
   }
@@ -2374,7 +2370,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return buf;
   }
 
-  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=98';
+  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=99';
   let workletInitPromise = null;
   let workletInitCtx = null;
 
@@ -8615,12 +8611,864 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   };
 
+  // =========================================================================
+  // DETAILED WAVE EDITING MODE CONTROLLER (v99)
+  // =========================================================================
+  const waveEditModeBadge = document.getElementById('waveEditModeBadge');
+  const waveEditToolbar = document.getElementById('waveEditToolbar');
+  const waveEditMobileOpsBar = document.getElementById('waveEditMobileOpsBar');
+  const btnExitWaveEdit = document.getElementById('btnExitWaveEdit');
+  const editSelStartDisplay = document.getElementById('editSelStartDisplay');
+  const editSelDurDisplay = document.getElementById('editSelDurDisplay');
+  const editSelStartShort = document.getElementById('editSelStartShort');
+  const editSelDurShort = document.getElementById('editSelDurShort');
+  const btnClearEditPins = document.getElementById('btnClearEditPins');
+
+  const btnEditTempoMeter = document.getElementById('btnEditTempoMeter');
+  const editTempoMeterFull = document.getElementById('editTempoMeterFull');
+  const editTempoMeterShort = document.getElementById('editTempoMeterShort');
+
+  const btnToggleBarsDesktop = document.getElementById('btnToggleBarsDesktop');
+  const btnToggleBeatsDesktop = document.getElementById('btnToggleBeatsDesktop');
+  const btnToggleBarsMobile = document.getElementById('btnToggleBarsMobile');
+  const btnToggleBeatsMobile = document.getElementById('btnToggleBeatsMobile');
+
+  const desktopEdit5BtnGroup = document.getElementById('desktopEdit5BtnGroup');
+  const desktopEditUndoKeepGroup = document.getElementById('desktopEditUndoKeepGroup');
+  const desktopAppliedOpLabel = document.getElementById('desktopAppliedOpLabel');
+  const btnDesktopEditUndo = document.getElementById('btnDesktopEditUndo');
+  const btnDesktopEditKeep = document.getElementById('btnDesktopEditKeep');
+
+  const mobileEdit5BtnGroup = document.getElementById('mobileEdit5BtnGroup');
+  const mobileEditUndoKeepGroup = document.getElementById('mobileEditUndoKeepGroup');
+  const mobileAppliedOpLabel = document.getElementById('mobileAppliedOpLabel');
+  const btnMobileEditUndo = document.getElementById('btnMobileEditUndo');
+  const btnMobileEditKeep = document.getElementById('btnMobileEditKeep');
+
+  const btnEditClear = document.getElementById('btnEditClear');
+  const btnEditDelete = document.getElementById('btnEditDelete');
+  const btnEditLoop = document.getElementById('btnEditLoop');
+  const btnEditGap = document.getElementById('btnEditGap');
+  const btnEditMove = document.getElementById('btnEditMove');
+
+  const btnMobileEditClear = document.getElementById('btnMobileEditClear');
+  const btnMobileEditDelete = document.getElementById('btnMobileEditDelete');
+  const btnMobileEditLoop = document.getElementById('btnMobileEditLoop');
+  const btnMobileEditGap = document.getElementById('btnMobileEditGap');
+  const btnMobileEditMove = document.getElementById('btnMobileEditMove');
+
+  const editTracksCountLabel = document.getElementById('editTracksCountLabel');
+  const btnEditTracksAll = document.getElementById('btnEditTracksAll');
+  const btnEditTracksNone = document.getElementById('btnEditTracksNone');
+  const btnEditTracksMobileToggle = document.getElementById('btnEditTracksMobileToggle');
+
+  // Wave Edit Dialogs
+  const editLauncherDialog = document.getElementById('editLauncherDialog');
+  const btnCloseEditLauncher = document.getElementById('btnCloseEditLauncher');
+  const launcherPlayheadTime = document.getElementById('launcherPlayheadTime');
+  const editLauncherMarkerName = document.getElementById('editLauncherMarkerName');
+  const btnLauncherAddMarker = document.getElementById('btnLauncherAddMarker');
+  const btnEnterWaveEditMode = document.getElementById('btnEnterWaveEditMode');
+
+  const tempoMeterDialog = document.getElementById('tempoMeterDialog');
+  const btnCloseTempoMeter = document.getElementById('btnCloseTempoMeter');
+  const btnCancelTempoMeter = document.getElementById('btnCancelTempoMeter');
+  const btnApplyTempoMeter = document.getElementById('btnApplyTempoMeter');
+  const editTempoBpmInput = document.getElementById('editTempoBpmInput');
+  const btnEditTapTempoPad = document.getElementById('btnEditTapTempoPad');
+  const editTapTempoSub = document.getElementById('editTapTempoSub');
+  const editSigNumInput = document.getElementById('editSigNumInput');
+  const editSigDenSelect = document.getElementById('editSigDenSelect');
+
+  const editParamDialog = document.getElementById('editParamDialog');
+  const editParamDialogTitle = document.getElementById('editParamDialogTitle');
+  const editParamDialogLabel = document.getElementById('editParamDialogLabel');
+  const editParamNInput = document.getElementById('editParamNInput');
+  const editParamPreviewText = document.getElementById('editParamPreviewText');
+  const btnCloseEditParam = document.getElementById('btnCloseEditParam');
+  const btnCancelEditParam = document.getElementById('btnCancelEditParam');
+  const btnApplyEditParam = document.getElementById('btnApplyEditParam');
+
+  let isWaveEditActive = false;
+  let pendingWaveEditUndo = null;
+  let waveEditOpInFlight = false;
+  let activeEditParamMode = 'loop'; // 'loop' | 'gap'
+  let tapTempoTimestamps = [];
+
+  function getNormalizedProjectMeter() {
+    const bpm = state.getProjectTempo ? state.getProjectTempo() : 120;
+    const rawSig = state.getProjectTimeSignature ? state.getProjectTimeSignature() : [4, 4];
+    const num = Array.isArray(rawSig) ? (Number(rawSig[0]) || 4) : (Number(rawSig?.num) || 4);
+    const den = Array.isArray(rawSig) ? (Number(rawSig[1]) || 4) : (Number(rawSig?.den) || 4);
+    return { bpm, num, den };
+  }
+
+  function attachDialogBackdropFallback(dlg) {
+    if (!dlg || ('closedBy' in HTMLDialogElement.prototype)) return;
+    const isOutside = (ev) => {
+      const r = dlg.getBoundingClientRect();
+      return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+    };
+    let pressedOut = false;
+    dlg.addEventListener('pointerdown', (ev) => { pressedOut = isOutside(ev); });
+    dlg.addEventListener('pointerup', (ev) => {
+      if (pressedOut && isOutside(ev)) dlg.close();
+    });
+  }
+  attachDialogBackdropFallback(editLauncherDialog);
+  attachDialogBackdropFallback(tempoMeterDialog);
+  attachDialogBackdropFallback(editParamDialog);
+
+  // Roving-tabindex fallback for role="toolbar" when native focusgroup is unsupported
+  function getVisibleToolbarStops(toolbarEl) {
+    if (!toolbarEl || toolbarEl.hidden) return [];
+    const candidates = Array.from(toolbarEl.querySelectorAll('button'));
+    return candidates.filter((btn) => {
+      if (btn.disabled || btn.hidden) return false;
+      let cur = btn;
+      while (cur && cur !== toolbarEl) {
+        if (cur.hidden) return false;
+        const cs = window.getComputedStyle(cur);
+        if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+        cur = cur.parentElement;
+      }
+      return true;
+    });
+  }
+
+  function syncToolbarRovingStops(toolbarEl, preferredEl = null) {
+    if (!toolbarEl || ('focusGroup' in HTMLElement.prototype)) return;
+    const stops = getVisibleToolbarStops(toolbarEl);
+    if (stops.length === 0) return;
+    const activeTarget = (preferredEl && stops.includes(preferredEl))
+      ? preferredEl
+      : (stops.find((el) => el.tabIndex === 0) || stops[0]);
+    stops.forEach((el) => {
+      el.tabIndex = el === activeTarget ? 0 : -1;
+    });
+  }
+
+  function installToolbarRovingFallback(toolbarEl) {
+    if (!toolbarEl || ('focusGroup' in HTMLElement.prototype)) return;
+    toolbarEl.addEventListener('keydown', (ev) => {
+      if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(ev.key)) return;
+      const stops = getVisibleToolbarStops(toolbarEl);
+      if (stops.length === 0) return;
+      const curIdx = Math.max(0, stops.indexOf(document.activeElement));
+      let nextIdx = curIdx;
+      if (ev.key === 'ArrowRight') nextIdx = (curIdx + 1) % stops.length;
+      else if (ev.key === 'ArrowLeft') nextIdx = (curIdx - 1 + stops.length) % stops.length;
+      else if (ev.key === 'Home') nextIdx = 0;
+      else if (ev.key === 'End') nextIdx = stops.length - 1;
+      ev.preventDefault();
+      stops.forEach((el, idx) => { el.tabIndex = idx === nextIdx ? 0 : -1; });
+      stops[nextIdx].focus();
+    });
+  }
+  installToolbarRovingFallback(waveEditToolbar);
+  installToolbarRovingFallback(waveEditMobileOpsBar);
+
+  function formatCompactEditTime(sec) {
+    if (!Number.isFinite(sec) || sec < 0) return '--:--.-';
+    const mins = Math.floor(sec / 60);
+    const rem = sec - (mins * 60);
+    return `${String(mins).padStart(2, '0')}:${rem.toFixed(1).padStart(4, '0')}`;
+  }
+
+  function formatCompactEditDur(sec) {
+    if (!Number.isFinite(sec) || sec < 0) return '--.-s';
+    if (sec < 60) return `${sec.toFixed(1).padStart(4, '0')}s`;
+    return formatCompactEditTime(sec);
+  }
+
+  function syncWaveEditGridToggleButtons() {
+    const barsOn = Boolean(timeline.editShowBars);
+    const beatsOn = Boolean(timeline.editShowBeats);
+    [btnToggleBarsDesktop, btnToggleBarsMobile].forEach((b) => {
+      if (b) b.setAttribute('aria-pressed', barsOn ? 'true' : 'false');
+    });
+    [btnToggleBeatsDesktop, btnToggleBeatsMobile].forEach((b) => {
+      if (b) b.setAttribute('aria-pressed', beatsOn ? 'true' : 'false');
+    });
+  }
+
+  function syncWaveEditTempoBadge() {
+    const { bpm, num, den } = getNormalizedProjectMeter();
+    if (editTempoMeterFull) editTempoMeterFull.textContent = `${bpm} BPM \u00B7 ${num}/${den}`;
+    if (editTempoMeterShort) editTempoMeterShort.textContent = `${bpm}\u00B7${num}/${den}`;
+  }
+
+  function setMutuallyExclusiveUndoKeepUI(opLabelOrNull) {
+    const hasPendingUndo = Boolean(opLabelOrNull);
+    if (desktopEdit5BtnGroup) desktopEdit5BtnGroup.hidden = hasPendingUndo;
+    if (mobileEdit5BtnGroup) mobileEdit5BtnGroup.hidden = hasPendingUndo;
+
+    if (desktopEditUndoKeepGroup) desktopEditUndoKeepGroup.hidden = !hasPendingUndo;
+    if (mobileEditUndoKeepGroup) mobileEditUndoKeepGroup.hidden = !hasPendingUndo;
+
+    if (hasPendingUndo) {
+      const caption = `${opLabelOrNull} applied`;
+      if (desktopAppliedOpLabel) desktopAppliedOpLabel.textContent = caption;
+      if (mobileAppliedOpLabel) mobileAppliedOpLabel.textContent = caption;
+      syncToolbarRovingStops(waveEditToolbar, btnDesktopEditUndo);
+      syncToolbarRovingStops(waveEditMobileOpsBar, btnMobileEditUndo);
+    } else {
+      syncToolbarRovingStops(waveEditToolbar);
+      syncToolbarRovingStops(waveEditMobileOpsBar);
+    }
+  }
+
+  function updateWaveEditToolbarState(sel) {
+    const pins = sel ? sel.pins : (timeline.editPins || []);
+    const range = sel ? sel.range : timeline.getWaveEditRange();
+    const selectedTracks = sel ? sel.selectedTracks : timeline.editSelectedTracks;
+    const totalTracks = sel ? sel.totalTracks : (state.project?.tracks?.length || 0);
+    const selCount = selectedTracks ? selectedTracks.size : 0;
+    const locked = Boolean(sel ? sel.locked : timeline.editActionsLocked);
+
+    // 1. Start + Duration Readout
+    if (range) {
+      if (editSelStartDisplay) editSelStartDisplay.textContent = timeline.formatTimecode(range.t1);
+      if (editSelDurDisplay) editSelDurDisplay.textContent = timeline.formatTimecode(range.dur);
+      if (editSelStartShort) editSelStartShort.textContent = formatCompactEditTime(range.t1);
+      if (editSelDurShort) editSelDurShort.textContent = formatCompactEditDur(range.dur);
+      if (btnClearEditPins) btnClearEditPins.disabled = locked;
+    } else if (pins.length === 1) {
+      if (editSelStartDisplay) editSelStartDisplay.textContent = timeline.formatTimecode(pins[0].time);
+      if (editSelDurDisplay) editSelDurDisplay.textContent = 'Pick 2nd';
+      if (editSelStartShort) editSelStartShort.textContent = formatCompactEditTime(pins[0].time);
+      if (editSelDurShort) editSelDurShort.textContent = '2nd\u2026';
+      if (btnClearEditPins) btnClearEditPins.disabled = locked;
+    } else {
+      if (editSelStartDisplay) editSelStartDisplay.textContent = '--:--.---';
+      if (editSelDurDisplay) editSelDurDisplay.textContent = '--:--.---';
+      if (editSelStartShort) editSelStartShort.textContent = '--:--.-';
+      if (editSelDurShort) editSelDurShort.textContent = '--.-s';
+      if (btnClearEditPins) btnClearEditPins.disabled = true;
+    }
+
+    // 2. Synchronize Move button's blue triangle direction with the waveform selection's "From" triangle!
+    const pointLeft = Boolean(range && !range.fromIsLeft);
+    document.querySelectorAll('.move-tri-svg').forEach((svg) => {
+      svg.classList.toggle('is-left', pointLeft);
+    });
+
+    // 3. Ruler Corner Track Count & All / None buttons
+    if (editTracksCountLabel) {
+      editTracksCountLabel.textContent = `${selCount}/${totalTracks}`;
+    }
+    if (btnEditTracksAll) {
+      btnEditTracksAll.disabled = Boolean(locked || totalTracks === 0 || selCount === totalTracks);
+    }
+    if (btnEditTracksNone) {
+      btnEditTracksNone.disabled = Boolean(locked || selCount === 0);
+    }
+    if (btnEditTracksMobileToggle) {
+      const allSelected = totalTracks > 0 && selCount === totalTracks;
+      btnEditTracksMobileToggle.textContent = allSelected ? 'None' : 'All';
+      btnEditTracksMobileToggle.disabled = Boolean(locked || totalTracks === 0);
+    }
+
+    // 4. 5 Edit Action Buttons aria-disabled state
+    const canRunOps = Boolean(!locked && range && selCount > 0);
+    [
+      btnEditClear, btnEditDelete, btnEditLoop, btnEditGap, btnEditMove,
+      btnMobileEditClear, btnMobileEditDelete, btnMobileEditLoop, btnMobileEditGap, btnMobileEditMove
+    ].forEach((btn) => {
+      if (btn) btn.setAttribute('aria-disabled', canRunOps ? 'false' : 'true');
+    });
+  }
+
+  timeline.onWaveEditSelectionChange = (sel) => {
+    updateWaveEditToolbarState(sel);
+  };
+  timeline.onWaveEditLockedInteraction = () => {
+    if (pendingWaveEditUndo) {
+      showToast(`Choose "Undo" or "Keep" on "${pendingWaveEditUndo.opLabel} applied" first.`, 'info', 2200);
+    }
+  };
+
+  function enterWaveEditMode() {
+    if (isRecording || isRecordingStarting) {
+      showToast('Stop recording before entering Wave Editing Mode.', 'warning', 3000);
+      return;
+    }
+    if (audio.isPlaying) {
+      audio.stop();
+    }
+    if (toolsOverlay) {
+      toolsOverlay.classList.add('hidden');
+    }
+
+    isWaveEditActive = true;
+    pendingWaveEditUndo = null;
+    setMutuallyExclusiveUndoKeepUI(null);
+
+    document.body.classList.add('is-wave-edit-mode');
+    if (waveEditModeBadge) waveEditModeBadge.hidden = false;
+    if (waveEditToolbar) waveEditToolbar.hidden = false;
+    if (waveEditMobileOpsBar) waveEditMobileOpsBar.hidden = false;
+
+    syncWaveEditGridToggleButtons();
+    syncWaveEditTempoBadge();
+
+    // Initial track selection = ONLY the track that was selected in Play mode
+    timeline.setWaveEditMode(true, state.selectedTrackIndex);
+    syncToolbarRovingStops(waveEditToolbar, btnExitWaveEdit);
+    syncToolbarRovingStops(waveEditMobileOpsBar);
+  }
+
+  function exitWaveEditMode() {
+    if (!isWaveEditActive) return;
+    isWaveEditActive = false;
+    pendingWaveEditUndo = null;
+    setMutuallyExclusiveUndoKeepUI(null);
+
+    if (tempoMeterDialog && tempoMeterDialog.open) tempoMeterDialog.close();
+    if (editParamDialog && editParamDialog.open) editParamDialog.close();
+
+    document.body.classList.remove('is-wave-edit-mode');
+    if (waveEditModeBadge) waveEditModeBadge.hidden = true;
+    if (waveEditToolbar) waveEditToolbar.hidden = true;
+    if (waveEditMobileOpsBar) waveEditMobileOpsBar.hidden = true;
+
+    timeline.setWaveEditMode(false);
+
+    const totalDur = audio.getTotalDuration();
+    if (audio.playheadPosition > totalDur) {
+      audio.seek(Math.max(0, totalDur));
+    }
+    timeline.updatePlayheadPosition();
+  }
+
+  // Exit Wave Editing Mode cleanly if another project is loaded
+  state.subscribe((type) => {
+    if (type === 'project_loaded') {
+      syncWaveEditTempoBadge();
+      if (isWaveEditActive) {
+        exitWaveEditMode();
+      }
+    } else if (type === 'project_meter_changed') {
+      syncWaveEditTempoBadge();
+    }
+  });
+
+  // Pencil Edit & Markers Launcher Dialog Wiring
+  openEditLauncherDialog = ({ focusMarkerInput = false } = {}) => {
+    if (isRecording || isRecordingStarting) {
+      showToast('Stop recording before opening Edit & Markers.', 'warning', 2800);
+      return;
+    }
+    if (isWaveEditActive) return;
+    const curTime = audio.playheadPosition || 0;
+    if (launcherPlayheadTime) {
+      launcherPlayheadTime.textContent = timeline.formatTimecode(curTime);
+    }
+    if (editLauncherMarkerName) {
+      editLauncherMarkerName.value = `Section ${(state.markers ? state.markers.length : 0) + 1}`;
+    }
+    if (editLauncherDialog && typeof editLauncherDialog.showModal === 'function') {
+      editLauncherDialog.showModal();
+      requestAnimationFrame(() => {
+        if (focusMarkerInput && editLauncherMarkerName) {
+          editLauncherMarkerName.focus();
+          editLauncherMarkerName.select();
+        } else if (btnEnterWaveEditMode) {
+          btnEnterWaveEditMode.focus();
+        }
+      });
+    } else {
+      enterWaveEditMode();
+    }
+  };
+
+  function submitLauncherNewMarker() {
+    const curTime = audio.playheadPosition || 0;
+    const rawName = editLauncherMarkerName ? editLauncherMarkerName.value.trim() : '';
+    const finalName = rawName || `Section ${(state.markers ? state.markers.length : 0) + 1}`;
+    state.addMarker(finalName, curTime);
+    if (editLauncherDialog && editLauncherDialog.open) {
+      editLauncherDialog.close();
+    }
+    showToast(`Marker "${finalName}" added`, 'success', 2200);
+  }
+
+  if (btnCloseEditLauncher) {
+    btnCloseEditLauncher.addEventListener('click', () => editLauncherDialog?.close());
+  }
+  if (btnLauncherAddMarker) {
+    btnLauncherAddMarker.addEventListener('click', submitLauncherNewMarker);
+  }
+  if (editLauncherMarkerName) {
+    editLauncherMarkerName.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        submitLauncherNewMarker();
+      }
+    });
+  }
+  if (btnEnterWaveEditMode) {
+    btnEnterWaveEditMode.addEventListener('click', () => {
+      if (editLauncherDialog && editLauncherDialog.open) {
+        editLauncherDialog.close();
+      }
+      enterWaveEditMode();
+    });
+  }
+  if (btnExitWaveEdit) {
+    btnExitWaveEdit.addEventListener('click', exitWaveEditMode);
+  }
+  if (btnClearEditPins) {
+    btnClearEditPins.addEventListener('click', () => timeline.clearEditPins());
+  }
+
+  // Light-Blue Icon-Only Bars (◆) & Single-Dot Beats (•) Toggles
+  function handleToggleBars() {
+    const next = !timeline.editShowBars;
+    timeline.setEditGridVisibility({ showBars: next });
+    syncWaveEditGridToggleButtons();
+  }
+  function handleToggleBeats() {
+    const next = !timeline.editShowBeats;
+    timeline.setEditGridVisibility({ showBeats: next });
+    syncWaveEditGridToggleButtons();
+  }
+  [btnToggleBarsDesktop, btnToggleBarsMobile].forEach((b) => b?.addEventListener('click', handleToggleBars));
+  [btnToggleBeatsDesktop, btnToggleBeatsMobile].forEach((b) => b?.addEventListener('click', handleToggleBeats));
+
+  // Ruler Corner All / None Track Selection Buttons
+  if (btnEditTracksAll) {
+    btnEditTracksAll.addEventListener('click', () => timeline.selectAllEditTracks());
+  }
+  if (btnEditTracksNone) {
+    btnEditTracksNone.addEventListener('click', () => timeline.clearAllEditTracks());
+  }
+  if (btnEditTracksMobileToggle) {
+    btnEditTracksMobileToggle.addEventListener('click', () => {
+      const totalTracks = state.project?.tracks?.length || 0;
+      if (totalTracks > 0 && timeline.editSelectedTracks.size === totalTracks) {
+        timeline.clearAllEditTracks();
+      } else {
+        timeline.selectAllEditTracks();
+      }
+    });
+  }
+
+  // Tempo, Tap Tempo & Time Signature Dialog Wiring
+  function openTempoMeterModal() {
+    if (pendingWaveEditUndo) {
+      showToast(`Choose "Undo" or "Keep" on "${pendingWaveEditUndo.opLabel} applied" first.`, 'info', 2200);
+      return;
+    }
+    const { bpm, num, den } = getNormalizedProjectMeter();
+    if (editTempoBpmInput) editTempoBpmInput.value = String(bpm);
+    if (editSigNumInput) editSigNumInput.value = String(num);
+    if (editSigDenSelect) editSigDenSelect.value = String(den);
+    tapTempoTimestamps = [];
+    if (editTapTempoSub) editTapTempoSub.textContent = 'Tap 3+ times';
+    if (tempoMeterDialog && typeof tempoMeterDialog.showModal === 'function') {
+      tempoMeterDialog.showModal();
+    }
+  }
+
+  if (btnEditTempoMeter) {
+    btnEditTempoMeter.addEventListener('click', openTempoMeterModal);
+  }
+  if (btnCloseTempoMeter) {
+    btnCloseTempoMeter.addEventListener('click', () => tempoMeterDialog?.close());
+  }
+  if (btnCancelTempoMeter) {
+    btnCancelTempoMeter.addEventListener('click', () => tempoMeterDialog?.close());
+  }
+  if (btnEditTapTempoPad) {
+    btnEditTapTempoPad.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      const now = performance.now();
+      if (tapTempoTimestamps.length > 0 && (now - tapTempoTimestamps[tapTempoTimestamps.length - 1]) > 2500) {
+        tapTempoTimestamps = [];
+      }
+      tapTempoTimestamps.push(now);
+      if (tapTempoTimestamps.length > 7) {
+        tapTempoTimestamps.shift();
+      }
+      if (tapTempoTimestamps.length >= 2) {
+        let sumMs = 0;
+        for (let i = 1; i < tapTempoTimestamps.length; i++) {
+          sumMs += (tapTempoTimestamps[i] - tapTempoTimestamps[i - 1]);
+        }
+        const avgMs = sumMs / (tapTempoTimestamps.length - 1);
+        const tappedBpm = Math.max(30, Math.min(260, Math.round(60000 / Math.max(1, avgMs))));
+        if (editTempoBpmInput) editTempoBpmInput.value = String(tappedBpm);
+        if (editTapTempoSub) editTapTempoSub.textContent = `${tappedBpm} BPM (${tapTempoTimestamps.length} taps)`;
+      } else if (editTapTempoSub) {
+        editTapTempoSub.textContent = 'Keep tapping\u2026';
+      }
+    });
+  }
+  if (btnApplyTempoMeter) {
+    btnApplyTempoMeter.addEventListener('click', () => {
+      const nextBpm = Math.max(30, Math.min(260, Math.round(Number(editTempoBpmInput?.value) || 120)));
+      const nextNum = Math.max(1, Math.min(12, Math.round(Number(editSigNumInput?.value) || 4)));
+      const rawDen = Number(editSigDenSelect?.value) || 4;
+      const nextDen = [2, 4, 8].includes(rawDen) ? rawDen : 4;
+      state.setProjectTempoAndMeter(nextBpm, [nextNum, nextDen]);
+      syncWaveEditTempoBadge();
+      if (tempoMeterDialog && tempoMeterDialog.open) {
+        tempoMeterDialog.close();
+      }
+      showToast(`Grid updated: ${nextBpm} BPM \u00B7 ${nextNum}/${nextDen}`, 'info', 2200);
+    });
+  }
+
+  // 1-Level Undo Snapshot Capture & 2-Step Undo / Keep Execution
+  function getValidatedWaveEditContext() {
+    if (waveEditOpInFlight) return null;
+    if (pendingWaveEditUndo) {
+      showToast(`Choose "Undo" or "Keep" on "${pendingWaveEditUndo.opLabel} applied" first.`, 'info', 2200);
+      return null;
+    }
+    const range = timeline.getWaveEditRange();
+    if (!range) {
+      showToast('Pick 2 markers on the ruler first to define a selection.', 'info', 2500);
+      return null;
+    }
+    const targetIndices = Array.from(timeline.editSelectedTracks)
+      .filter((idx) => idx >= 0 && idx < audio.tracks.length)
+      .sort((a, b) => a - b);
+    if (targetIndices.length === 0) {
+      showToast('Select at least 1 track jewel on the left first.', 'info', 2500);
+      return null;
+    }
+    const allTracksSelected = audio.tracks.length > 0 && targetIndices.length === audio.tracks.length;
+    return { range, targetIndices, allTracksSelected };
+  }
+
+  function captureWaveEditUndoSnapshot(opLabel, targetIndices) {
+    return {
+      opLabel,
+      trackSnapshots: targetIndices.map((idx) => ({
+        trackIndex: idx,
+        snapshot: audio.captureTrackEditSnapshot(idx)
+      })),
+      markersSnapshot: (state.markers || []).map((m) => ({ ...m })),
+      pinsSnapshot: (timeline.editPins || []).map((p) => ({ ...p })),
+      unsavedHasChanges: Boolean(state.hasUnsavedChanges),
+      unsavedReasons: Array.from(state.unsavedEditReasons || [])
+    };
+  }
+
+  function activatePendingUndoConfirmation(snapshot) {
+    pendingWaveEditUndo = snapshot;
+    setMutuallyExclusiveUndoKeepUI(snapshot.opLabel);
+    timeline.setEditActionsLocked(true);
+    timeline.render();
+  }
+
+  function performWaveEditUndo() {
+    if (!pendingWaveEditUndo || waveEditOpInFlight) return;
+    const snap = pendingWaveEditUndo;
+    pendingWaveEditUndo = null;
+
+    snap.trackSnapshots.forEach((entry) => {
+      audio.restoreTrackEditSnapshot(entry.snapshot);
+      const trk = audio.tracks[entry.trackIndex];
+      if (trk && waveforms && typeof waveforms.invalidateTrack === 'function') {
+        waveforms.invalidateTrack(trk.id);
+      }
+    });
+
+    state.restoreMarkersSnapshot(snap.markersSnapshot);
+    state.restoreUnsavedSnapshot(snap.unsavedHasChanges, snap.unsavedReasons);
+
+    setMutuallyExclusiveUndoKeepUI(null);
+    timeline.setEditActionsLocked(false);
+    timeline.setEditPins(snap.pinsSnapshot);
+    timeline.render();
+    showToast(`Undid ${snap.opLabel}`, 'info', 2200);
+  }
+
+  function performWaveEditKeep() {
+    if (!pendingWaveEditUndo || waveEditOpInFlight) return;
+    const opLabel = pendingWaveEditUndo.opLabel;
+    pendingWaveEditUndo = null;
+    setMutuallyExclusiveUndoKeepUI(null);
+    timeline.setEditActionsLocked(false);
+    updateWaveEditToolbarState(null);
+    showToast(`Kept ${opLabel}`, 'success', 1800);
+  }
+
+  [btnDesktopEditUndo, btnMobileEditUndo].forEach((b) => b?.addEventListener('click', performWaveEditUndo));
+  [btnDesktopEditKeep, btnMobileEditKeep].forEach((b) => b?.addEventListener('click', performWaveEditKeep));
+
+  // Operation 1: Clear Selection (Silence in-place with 3ms anti-click cosine fades)
+  async function executeWaveEditClear() {
+    const ctx = getValidatedWaveEditContext();
+    if (!ctx) return;
+    const { range, targetIndices } = ctx;
+    const snap = captureWaveEditUndoSnapshot('Clear', targetIndices);
+
+    waveEditOpInFlight = true;
+    try {
+      const results = await Promise.all(targetIndices.map((idx) => audio.clearTrackRange(idx, range.t1, range.t2)));
+      let modifiedAny = false;
+      results.forEach((res, i) => {
+        if (res && res.changed) modifiedAny = true;
+        const trk = audio.tracks[targetIndices[i]];
+        if (trk && waveforms && typeof waveforms.invalidateTrack === 'function') {
+          waveforms.invalidateTrack(trk.id);
+        }
+      });
+      if (!modifiedAny) {
+        state.markUnsavedEdit('track_waveform_edited');
+      }
+      activatePendingUndoConfirmation(snap);
+    } catch (err) {
+      console.error('Clear operation failed:', err);
+      showToast(`Clear failed: ${err.message}`, 'error', 4000);
+    } finally {
+      waveEditOpInFlight = false;
+    }
+  }
+
+  // Operation 2: Delete Selection (Excise [t1, t2] and ripple right audio earlier)
+  async function executeWaveEditDelete() {
+    const ctx = getValidatedWaveEditContext();
+    if (!ctx) return;
+    const { range, targetIndices, allTracksSelected } = ctx;
+    const snap = captureWaveEditUndoSnapshot('Delete', targetIndices);
+
+    waveEditOpInFlight = true;
+    try {
+      const results = await Promise.all(targetIndices.map((idx) => audio.deleteTrackRange(idx, range.t1, range.t2)));
+      let modifiedAny = false;
+      results.forEach((res, i) => {
+        if (res && res.changed) modifiedAny = true;
+        const trk = audio.tracks[targetIndices[i]];
+        if (trk && waveforms && typeof waveforms.invalidateTrack === 'function') {
+          waveforms.invalidateTrack(trk.id);
+        }
+      });
+      if (!modifiedAny) {
+        state.markUnsavedEdit('track_waveform_edited');
+      }
+
+      // Manual markers to the right move ONLY when ALL tracks are selected
+      if (allTracksSelected) {
+        state.shiftMarkersForRippleEdit('delete', range.t1, range.t2, range.dur);
+      }
+
+      timeline.setEditPins([{
+        kind: range.fromPin.kind || 'measure',
+        id: 'splice_pin',
+        label: 'Splice',
+        time: range.t1
+      }]);
+      activatePendingUndoConfirmation(snap);
+    } catch (err) {
+      console.error('Delete operation failed:', err);
+      showToast(`Delete failed: ${err.message}`, 'error', 4000);
+    } finally {
+      waveEditOpInFlight = false;
+    }
+  }
+
+  // Operation 5: Move (Non-destructive signed start-offset shift from "From" marker to "To" marker)
+  function executeWaveEditMove() {
+    const ctx = getValidatedWaveEditContext();
+    if (!ctx) return;
+    const { range, targetIndices } = ctx;
+    const snap = captureWaveEditUndoSnapshot('Move', targetIndices);
+
+    targetIndices.forEach((idx) => {
+      audio.moveTrackOffset(idx, range.moveDelta);
+    });
+
+    activatePendingUndoConfirmation(snap);
+  }
+
+  // Operations 3 & 4: Loop Selection & Insert Gap Parameter Dialog
+  function updateEditParamPreview() {
+    const range = timeline.getWaveEditRange();
+    const dur = range ? range.dur : 0;
+    const rawVal = Number(editParamNInput ? editParamNInput.value : 0);
+    const n = activeEditParamMode === 'loop'
+      ? Math.max(0, Math.floor(Number.isFinite(rawVal) ? rawVal : 0))
+      : Math.max(0, Number.isFinite(rawVal) ? rawVal : 0);
+
+    if (!editParamPreviewText) return;
+    if (n <= 0) {
+      editParamPreviewText.textContent = '0 selected \u2192 no-op (audio & markers remain unchanged).';
+      return;
+    }
+    const addedSec = n * dur;
+    const allSel = audio.tracks.length > 0 && timeline.editSelectedTracks.size === audio.tracks.length;
+    const markerNote = allSel
+      ? ' Manual markers to the right will shift right.'
+      : ' Manual markers stay fixed (not all tracks selected).';
+    if (activeEditParamMode === 'loop') {
+      editParamPreviewText.textContent = `Inserts +${n} extra ${n === 1 ? 'copy' : 'copies'} (+${addedSec.toFixed(2)}s), pushing right audio later.${markerNote}`;
+    } else {
+      editParamPreviewText.textContent = `Inserts ${n}\u00D7 blank silence (+${addedSec.toFixed(2)}s) at ${timeline.formatTimecode(range ? range.t1 : 0)}, pushing audio right.${markerNote}`;
+    }
+  }
+
+  function openEditParamModal(mode) {
+    const ctx = getValidatedWaveEditContext();
+    if (!ctx) return;
+    activeEditParamMode = mode === 'gap' ? 'gap' : 'loop';
+
+    if (editParamDialogTitle) {
+      editParamDialogTitle.textContent = activeEditParamMode === 'loop' ? 'Loop Selection' : 'Insert Gap in Selection';
+    }
+    if (editParamDialogLabel) {
+      editParamDialogLabel.textContent = activeEditParamMode === 'loop'
+        ? 'Additional copies to insert (0 = no-op, 1 = add 1 copy)'
+        : 'Blank duration multiplier n (0 = no-op, 1 = add 1\u00D7 selection silence)';
+    }
+    if (editParamNInput) {
+      editParamNInput.step = activeEditParamMode === 'loop' ? '1' : '0.5';
+      editParamNInput.value = '1';
+    }
+    updateEditParamPreview();
+    if (editParamDialog && typeof editParamDialog.showModal === 'function') {
+      editParamDialog.showModal();
+      requestAnimationFrame(() => {
+        editParamNInput?.focus();
+        editParamNInput?.select();
+      });
+    }
+  }
+
+  async function applyEditParamModal() {
+    const ctx = getValidatedWaveEditContext();
+    if (!ctx) {
+      editParamDialog?.close();
+      return;
+    }
+    const { range, targetIndices, allTracksSelected } = ctx;
+    const rawVal = Number(editParamNInput ? editParamNInput.value : 0);
+
+    if (activeEditParamMode === 'loop') {
+      const copies = Math.floor(Number.isFinite(rawVal) ? rawVal : 0);
+      editParamDialog?.close();
+      if (copies <= 0) {
+        showToast('Loop count 0 \u2014 no changes applied.', 'info', 2000);
+        return;
+      }
+      const snap = captureWaveEditUndoSnapshot('Loop', targetIndices);
+      waveEditOpInFlight = true;
+      try {
+        await Promise.all(targetIndices.map((idx) => audio.loopTrackRange(idx, range.t1, range.t2, copies)));
+        targetIndices.forEach((idx) => {
+          const trk = audio.tracks[idx];
+          if (trk && waveforms && typeof waveforms.invalidateTrack === 'function') {
+            waveforms.invalidateTrack(trk.id);
+          }
+        });
+        if (allTracksSelected) {
+          state.shiftMarkersForRippleEdit('loop', range.t1, range.t2, copies * range.dur);
+        }
+        timeline.reanchorEditGridPins(false);
+        activatePendingUndoConfirmation(snap);
+      } catch (err) {
+        console.error('Loop operation failed:', err);
+        showToast(`Loop failed: ${err.message}`, 'error', 4000);
+      } finally {
+        waveEditOpInFlight = false;
+      }
+    } else {
+      const mult = Number.isFinite(rawVal) ? rawVal : 0;
+      editParamDialog?.close();
+      if (mult <= 0) {
+        showToast('Gap multiplier 0 \u2014 no changes applied.', 'info', 2000);
+        return;
+      }
+      const addedSec = mult * range.dur;
+      const snap = captureWaveEditUndoSnapshot('Insert Gap', targetIndices);
+      waveEditOpInFlight = true;
+      try {
+        await Promise.all(targetIndices.map((idx) => audio.insertGapInTrack(idx, range.t1, range.t2, mult)));
+        targetIndices.forEach((idx) => {
+          const trk = audio.tracks[idx];
+          if (trk && waveforms && typeof waveforms.invalidateTrack === 'function') {
+            waveforms.invalidateTrack(trk.id);
+          }
+        });
+        if (allTracksSelected) {
+          state.shiftMarkersForRippleEdit('gap', range.t1, range.t2, addedSec);
+        }
+        timeline.reanchorEditGridPins(false);
+        activatePendingUndoConfirmation(snap);
+      } catch (err) {
+        console.error('Insert Gap operation failed:', err);
+        showToast(`Insert Gap failed: ${err.message}`, 'error', 4000);
+      } finally {
+        waveEditOpInFlight = false;
+      }
+    }
+  }
+
+  [btnEditClear, btnMobileEditClear].forEach((b) => b?.addEventListener('click', executeWaveEditClear));
+  [btnEditDelete, btnMobileEditDelete].forEach((b) => b?.addEventListener('click', executeWaveEditDelete));
+  [btnEditLoop, btnMobileEditLoop].forEach((b) => b?.addEventListener('click', () => openEditParamModal('loop')));
+  [btnEditGap, btnMobileEditGap].forEach((b) => b?.addEventListener('click', () => openEditParamModal('gap')));
+  [btnEditMove, btnMobileEditMove].forEach((b) => b?.addEventListener('click', executeWaveEditMove));
+
+  if (editParamNInput) {
+    editParamNInput.addEventListener('input', updateEditParamPreview);
+    editParamNInput.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        applyEditParamModal();
+      }
+    });
+  }
+  document.querySelectorAll('.btn-edit-param-preset').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      if (editParamNInput) {
+        editParamNInput.value = pill.dataset.preset || '1';
+        updateEditParamPreview();
+      }
+    });
+  });
+  if (btnCloseEditParam) btnCloseEditParam.addEventListener('click', () => editParamDialog?.close());
+  if (btnCancelEditParam) btnCancelEditParam.addEventListener('click', () => editParamDialog?.close());
+  if (btnApplyEditParam) btnApplyEditParam.addEventListener('click', applyEditParamModal);
+
   // --- Keyboard Shortcuts ---
   window.addEventListener('keydown', (e) => {
     // Allow native modal <dialog> controls (Esc, Enter, Space) to work without interference
     if (document.querySelector('dialog[open]')) return;
     // Ignore when typing inside an input
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+
+    if (isWaveEditActive) {
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ' && !e.shiftKey) {
+        if (pendingWaveEditUndo) {
+          e.preventDefault();
+          performWaveEditUndo();
+        }
+        return;
+      }
+      if (e.code === 'Escape') {
+        if (!pendingWaveEditUndo && timeline.editPins && timeline.editPins.length > 0) {
+          e.preventDefault();
+          timeline.clearEditPins();
+        }
+        return;
+      }
+      if (e.code === 'Equal' || e.code === 'NumpadAdd') {
+        e.preventDefault();
+        btnZoomIn?.click();
+      } else if (e.code === 'Minus' || e.code === 'NumpadSubtract') {
+        e.preventDefault();
+        btnZoomOut?.click();
+      } else if (e.code === 'Digit0' || e.code === 'KeyF') {
+        e.preventDefault();
+        btnZoomFit?.click();
+      }
+      return;
+    }
 
     switch (e.code) {
       case 'Space':
@@ -8672,7 +9520,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       case 'KeyM':
         if (e.shiftKey) {
           e.preventDefault();
-          if (btnAddMarker) btnAddMarker.click();
+          openEditLauncherDialog({ focusMarkerInput: true });
         }
         break;
       case 'Equal':
