@@ -2602,8 +2602,14 @@ class TimelineUI {
       }
     }
     const headerWidth = this.getTrackHeaderWidth();
-    const tracksH = this.tracksContainer ? this.tracksContainer.offsetHeight : 0;
-    const tracksTop = this.tracksContainer ? this.tracksContainer.offsetTop : 0;
+    const contentRect = this.timelineContent ? this.timelineContent.getBoundingClientRect() : null;
+    const containerRect = this.tracksContainer ? this.tracksContainer.getBoundingClientRect() : null;
+    const tracksH = containerRect
+      ? Math.round(containerRect.height)
+      : (this.tracksContainer ? this.tracksContainer.offsetHeight : 0);
+    const tracksTop = (contentRect && containerRect)
+      ? Math.round(containerRect.top - contentRect.top)
+      : (this.tracksContainer ? this.tracksContainer.offsetTop : 0);
     const dpr = window.devicePixelRatio || 1;
     const targetW = Math.max(1, Math.min(32768, Math.round(canvasCssWidth * dpr)));
     const targetH = Math.max(1, Math.min(32768, Math.round(Math.max(1, tracksH) * dpr)));
@@ -2738,16 +2744,21 @@ class TimelineUI {
       const x2 = range.t2 * zoom;
       if (x2 >= canvasCssStartX - 20 && x1 <= canvasCssStartX + canvasCssWidth + 20) {
         const compact = this.isMobile();
+        const containerRect = this.tracksContainer.getBoundingClientRect();
         const rows = this.tracksContainer.querySelectorAll('.track-row');
         rows.forEach((row) => {
           const idx = parseInt(row.dataset.index, 10);
-          const rowTop = row.offsetTop;
-          const rowH = row.offsetHeight;
+          // Measure row position relative to tracksContainer (NOT row.offsetTop, which is relative to
+          // timelineContent and would double-count the ruler height since editTracksOverlay starts at tracksTop!)
+          const rowRect = row.getBoundingClientRect();
+          const rowTop = rowRect.top - containerRect.top;
+          const rowH = rowRect.height || this.getTrackHeight();
           const isSel = this.editSelectedTracks.has(idx);
 
           if (isSel) {
-            const boxTop = rowTop + 2;
-            const boxH = Math.max(4, rowH - 4);
+            // Match exact vertical bounds of WaveformCache track card (y = 4 .. height - 4)
+            const boxTop = rowTop + 4;
+            const boxH = Math.max(4, rowH - 8);
             const visLeft = Math.max(canvasCssStartX - 4, x1);
             const visRight = Math.min(canvasCssStartX + canvasCssWidth + 4, x2);
             if (visRight > visLeft) {
