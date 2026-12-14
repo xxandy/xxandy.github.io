@@ -3701,7 +3701,7 @@ body.is-wave-edit-mode .transport-bar {
 
 /* Desktop Fixed-Width Operations Slot & 2-Step Mutually Exclusive Undo/Keep */
 .wave-edit-desktop-ops-slot {
-  width: 404px;
+  width: 412px;
   min-height: 34px;
   display: flex;
   align-items: center;
