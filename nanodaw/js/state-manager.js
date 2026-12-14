@@ -16,6 +16,7 @@ class StateManager {
     this.isNoneProject = false;
     this.isLocalBundle = false;
     this.isProjectNamed = false;
+    this.suppressUrlSync = false;
     this.listeners = new Set();
     this.debounceTimer = null;
   }
@@ -206,6 +207,7 @@ class StateManager {
       : window.location.hash;
     this.parseUrlHash(hashSource);
 
+    this.suppressUrlSync = Boolean(options && options.suppressUrlUpdate);
     this.notify('project_loaded', { project: this.project });
   }
 
@@ -315,8 +317,13 @@ class StateManager {
         : '';
       url.search = `?project=:none:${bpmSuffix}`;
     } else if (this.projectUrl) {
-      url.search = '';
-      url.searchParams.set('project', this.projectUrl);
+      if (/^file:\/\//i.test(this.projectUrl)) {
+        const rest = this.projectUrl.replace(/^file:\/\//i, '');
+        url.search = `?project=file://${encodeURIComponent(rest)}`;
+      } else {
+        url.search = '';
+        url.searchParams.set('project', this.projectUrl);
+      }
     }
 
     const hashParams = new URLSearchParams();
@@ -368,9 +375,10 @@ class StateManager {
    * Synchronize current state to browser address bar smoothly
    */
   scheduleUrlUpdate() {
+    if (this.suppressUrlSync) return;
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
     this.debounceTimer = setTimeout(() => {
-      if (!this.project) return;
+      if (!this.project || this.suppressUrlSync) return;
       const shareUrl = this.buildShareableUrl(true);
       window.history.replaceState(null, '', shareUrl);
     }, 150);

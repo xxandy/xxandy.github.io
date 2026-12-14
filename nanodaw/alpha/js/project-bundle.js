@@ -1,5 +1,5 @@
 /**
- * ProjectBundle - Zero-dependency PKZIP (.nanodaw) Packager, Unpacker & Local IndexedDB Cache for NANOdaw
+ * ProjectBundle - Zero-dependency PKZIP (.nanodaw) Packager & Unpacker for NANOdaw
  * - Writer uses PKZIP STORE (method 0) + UTF-8 filenames + table-driven CRC-32 (<15ms, 0 re-compression overhead).
  * - Reader parses Central Directory, supports both STORE (method 0) and DEFLATE (method 8 via native DecompressionStream),
  *   synthesizes a project descriptor on-the-fly when opening audio-only .nanodaw/.zip archives without project.json,
@@ -555,109 +555,9 @@
     };
   }
 
-  // --- LocalProjectCache: Lightweight MRU IndexedDB store so local ?project=<path> URLs can reload without a picker ---
-  const IDB_NAME = 'nanodaw_local_projects_v1';
-  const IDB_STORE = 'bundles';
-  const IDB_MAX_ITEMS = 6;
-
-  function openLocalCacheDb() {
-    return new Promise((resolve, reject) => {
-      if (typeof indexedDB === 'undefined' || !indexedDB) {
-        resolve(null);
-        return;
-      }
-      try {
-        const req = indexedDB.open(IDB_NAME, 1);
-        req.onupgradeneeded = () => {
-          const db = req.result;
-          if (!db.objectStoreNames.contains(IDB_STORE)) {
-            db.createObjectStore(IDB_STORE, { keyPath: 'key' });
-          }
-        };
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => resolve(null);
-      } catch (_) {
-        resolve(null);
-      }
-    });
-  }
-
-  async function cacheLocalProjectBytes(localPathKey, bytes, meta = {}) {
-    const key = String(localPathKey || '').trim();
-    if (!key || !bytes) return false;
-    const db = await openLocalCacheDb();
-    if (!db) return false;
-
-    const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-    const basename = key.replace(/^.*[\\/]/, '');
-    const record = {
-      key,
-      basename,
-      bytes: u8,
-      updatedAt: Date.now(),
-      meta
-    };
-
-    return new Promise((resolve) => {
-      try {
-        const tx = db.transaction(IDB_STORE, 'readwrite');
-        const store = tx.objectStore(IDB_STORE);
-        store.put(record);
-
-        const allReq = store.getAll();
-        allReq.onsuccess = () => {
-          const items = Array.isArray(allReq.result) ? allReq.result : [];
-          if (items.length > IDB_MAX_ITEMS) {
-            items.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-            for (let i = IDB_MAX_ITEMS; i < items.length; i++) {
-              if (items[i] && items[i].key) store.delete(items[i].key);
-            }
-          }
-        };
-        tx.oncomplete = () => { try { db.close(); } catch (_) {} resolve(true); };
-        tx.onerror = () => { try { db.close(); } catch (_) {} resolve(false); };
-      } catch (_) {
-        try { db.close(); } catch (_) {}
-        resolve(false);
-      }
-    });
-  }
-
-  async function getCachedLocalProjectBytes(localPathKey) {
-    const key = String(localPathKey || '').trim();
-    if (!key) return null;
-    const db = await openLocalCacheDb();
-    if (!db) return null;
-
-    return new Promise((resolve) => {
-      try {
-        const tx = db.transaction(IDB_STORE, 'readonly');
-        const store = tx.objectStore(IDB_STORE);
-        const exactReq = store.get(key);
-        exactReq.onsuccess = () => {
-          if (exactReq.result && exactReq.result.bytes) {
-            try { db.close(); } catch (_) {}
-            resolve(exactReq.result);
-            return;
-          }
-          // Fallback: match by basename if path representation differed
-          const targetBase = key.replace(/^.*[\\/]/, '').toLowerCase();
-          const allReq = store.getAll();
-          allReq.onsuccess = () => {
-            try { db.close(); } catch (_) {}
-            const items = Array.isArray(allReq.result) ? allReq.result : [];
-            items.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-            const found = items.find(it => it && String(it.basename || '').toLowerCase() === targetBase);
-            resolve(found || null);
-          };
-          allReq.onerror = () => { try { db.close(); } catch (_) {} resolve(null); };
-        };
-        exactReq.onerror = () => { try { db.close(); } catch (_) {} resolve(null); };
-      } catch (_) {
-        try { db.close(); } catch (_) {}
-        resolve(null);
-      }
-    });
+  // Reclaim any legacy v96 IndexedDB local project cache so zero disk cache is retained
+  if (typeof indexedDB !== 'undefined' && indexedDB && typeof indexedDB.deleteDatabase === 'function') {
+    try { indexedDB.deleteDatabase('nanodaw_local_projects_v1'); } catch (_) {}
   }
 
   const ProjectBundle = {
@@ -668,9 +568,7 @@
     generateShortId,
     buildProjectZip,
     extractZipFiles,
-    unpackProjectZip,
-    cacheLocalProjectBytes,
-    getCachedLocalProjectBytes
+    unpackProjectZip
   };
 
   root.ProjectBundle = ProjectBundle;

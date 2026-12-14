@@ -3011,6 +3011,17 @@ dialog::backdrop {
   transition: border-color 0.15s ease, background 0.15s ease;
 }
 
+.local-bundle-dropzone > input[type="file"] {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+}
+
 .local-bundle-dropzone:hover,
 .local-bundle-dropzone.drag-over {
   border-color: #38bdf8;

@@ -91,6 +91,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   let pendingUrlHashOverride = null;
   let pendingStartupLocalPrompt = null;
+  let pendingLocalPromptActive = false;
   let openFileDialogFn = null;
 
   function looksLikeLocalDiskPath(str) {
@@ -100,6 +101,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (/^file:\/\//i.test(s)) return true;
     if (/^\/(?:Users|home|storage|sdcard|var|private|mnt)\//i.test(s)) return true;
     return false;
+  }
+
+  function normalizeLocalProjectRef(rawPathOrName) {
+    const s = String(rawPathOrName || '').trim() || 'project.nanodaw';
+    if (looksLikeLocalDiskPath(s)) return s;
+    return `file://${s}`;
+  }
+
+  function formatLocalProjectDisplayName(rawTarget) {
+    return String(rawTarget || '').trim().replace(/^file:\/\/\/?/i, '');
   }
 
   function applyLoadedProjectAudioPrefs(projectData) {
@@ -142,7 +153,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     timeline.updateInspectorPane();
   }
 
-  async function initEmptyNoneProject(tempo = 90, isExplicitNew = false) {
+  async function initEmptyNoneProject(tempo = 90, isExplicitNew = false, extraOpts = {}) {
     const emptyProj = {
       title: 'New Project (Empty)',
       tempo,
@@ -153,16 +164,37 @@ document.addEventListener('DOMContentLoaded', async () => {
       markers: []
     };
     syncHeaderProjectTitle('New Project (Empty)');
-    state.initProject(emptyProj, ':none:', isExplicitNew, { isNoneProject: true, isProjectNamed: false });
+    state.initProject(emptyProj, ':none:', isExplicitNew, {
+      isNoneProject: true,
+      isProjectNamed: false,
+      suppressUrlUpdate: Boolean(extraOpts && extraOpts.suppressUrlUpdate)
+    });
     await audio.loadProjectTracks(emptyProj, window.location.href);
     finalizeLoadedTimelineState();
     setLoading(false);
   }
 
-  // --- Load Project (Supports .nanodaw archives [with or without project.json], .json files, and IndexedDB-cached local paths!) ---
+  async function promptLocalProjectPickerOnStartup(rawTarget) {
+    const savedHash = window.location.hash;
+    await initEmptyNoneProject(90, false, { suppressUrlUpdate: true });
+    pendingUrlHashOverride = savedHash || null;
+    pendingLocalPromptActive = true;
+    const displayPath = formatLocalProjectDisplayName(rawTarget);
+    const baseName = displayPath.replace(/^.*[\\/]/, '') || displayPath;
+    const promptMsg = `Local project "${displayPath}" is specified in the URL. Pick it below to load from disk (your URL playhead, zoom, and mix settings will be applied).`;
+    const promptOpts = { targetFilename: baseName, autoTriggerPicker: true };
+    if (openFileDialogFn) {
+      openFileDialogFn('open', promptMsg, promptOpts);
+    } else {
+      pendingStartupLocalPrompt = { tab: 'open', message: promptMsg, options: promptOpts };
+    }
+  }
+
+  // --- Load Project (Supports web .nanodaw archives [with or without project.json], web .json files, and local file-picker prompts!) ---
   async function loadProjectFromUrl(urlOrPath, options = {}) {
     const rawTarget = String(urlOrPath || '').trim();
     if (!rawTarget || rawTarget === ':none:') {
+      state.suppressUrlSync = false;
       await initEmptyNoneProject(90, false);
       return;
     }
@@ -170,62 +202,20 @@ document.addEventListener('DOMContentLoaded', async () => {
     const preserveCurrentHash = Boolean(options.preserveCurrentHash);
     if (!preserveCurrentHash) {
       // User explicitly chose a new remote URL or Demo from File -> Open: clear old project's URL hash first
+      state.suppressUrlSync = false;
       window.history.replaceState(null, '', window.location.pathname);
     }
 
     try {
-      // 1. Check IndexedDB local project cache first (enables 0-click reload of local ?project=<path>#... URLs!)
       const isExplicitRemoteHttp = /^https?:\/\//i.test(rawTarget);
-      if (!isExplicitRemoteHttp && window.ProjectBundle && typeof window.ProjectBundle.getCachedLocalProjectBytes === 'function') {
-        const cached = await window.ProjectBundle.getCachedLocalProjectBytes(rawTarget);
-        if (cached && cached.bytes && cached.bytes.byteLength > 0) {
-          setLoading(true, `Restoring local project "${cached.basename || rawTarget}"...`, 35);
-          const rawU8 = cached.bytes instanceof Uint8Array ? cached.bytes : new Uint8Array(cached.bytes);
-          const isBundle = window.ProjectBundle.isZipBytes(rawU8);
-          if (isBundle) {
-            const unpacked = await window.ProjectBundle.unpackProjectZip(rawU8, { archiveName: cached.basename || rawTarget });
-            const projectData = unpacked.projectData;
-            syncHeaderProjectTitle(projectData.title || cached.basename || 'Local Project');
-            state.initProject(projectData, rawTarget, false, {
-              isLocalBundle: true,
-              isProjectNamed: !state.isPlaceholderProjectTitle(projectData.title)
-            });
-            isNewProjectSession = false;
-            applyLoadedProjectAudioPrefs(projectData);
-            await audio.loadProjectTracks(projectData, window.location.href, unpacked.trackAssetsByIndex);
-          } else {
-            const text = new TextDecoder('utf-8').decode(rawU8);
-            const projectData = JSON.parse(text);
-            syncHeaderProjectTitle(projectData.title || cached.basename || 'Local Project');
-            state.initProject(projectData, rawTarget, false, {
-              isLocalBundle: true,
-              isProjectNamed: !state.isPlaceholderProjectTitle(projectData.title)
-            });
-            isNewProjectSession = false;
-            applyLoadedProjectAudioPrefs(projectData);
-            await audio.loadProjectTracks(projectData, window.location.href);
-          }
-          setLoading(false);
-          finalizeLoadedTimelineState();
-          return;
-        }
-      }
 
-      // 2. If it's a raw OS local disk path (e.g. C:\...\song.nanodaw) not yet in IndexedDB, browsers block silent disk reads -> prompt Open tab
-      if (looksLikeLocalDiskPath(rawTarget)) {
-        const savedHash = window.location.hash;
-        await initEmptyNoneProject(90, false);
-        pendingUrlHashOverride = savedHash || null;
-        const promptMsg = `Browsers require selecting local file "${rawTarget}" once before opening. Pick it below — your URL mix/playhead overrides will be applied.`;
-        if (openFileDialogFn) {
-          openFileDialogFn('open', promptMsg);
-        } else {
-          pendingStartupLocalPrompt = { tab: 'open', message: promptMsg };
-        }
+      // 1. If the query parameter specifies a local file (file://..., C:\..., /Users/...), open the file picker immediately at startup
+      if (!isExplicitRemoteHttp && looksLikeLocalDiskPath(rawTarget)) {
+        await promptLocalProjectPickerOnStartup(rawTarget);
         return;
       }
 
-      // 3. Fetch over HTTP/HTTPS (supports remote .nanodaw archives, audio-only .nanodaw/.zip archives, and .json definitions)
+      // 2. Fetch web project over HTTP/HTTPS (supports remote .nanodaw archives, audio-only .nanodaw/.zip archives, and .json definitions)
       const cleanPath = rawTarget.split('?')[0].split('#')[0].toLowerCase();
       const looksLikeArchive = cleanPath.endsWith('.nanodaw') || cleanPath.endsWith('.zip');
       setLoading(true, looksLikeArchive ? 'Downloading .nanodaw archive...' : 'Fetching project...', 10);
@@ -233,17 +223,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       const fullUrl = new URL(rawTarget, window.location.href).href;
       const res = await fetch(fullUrl, { cache: 'no-cache' });
       if (!res.ok) {
-        // If a bare local filename (?project=my-song.nanodaw) was opened on a browser without IndexedDB cache, guide user to File -> Open
+        // Fallback if a bare local filename (?project=my-song.nanodaw) was typed without file:// and isn't hosted online
         if (res.status === 404 && !isExplicitRemoteHttp && /\.(?:nanodaw|zip|json)$/i.test(cleanPath) && cleanPath !== 'demo.json') {
-          const savedHash = window.location.hash;
-          await initEmptyNoneProject(90, false);
-          pendingUrlHashOverride = savedHash || null;
-          const promptMsg = `Local project "${rawTarget}" is not cached in this browser yet. Select it below to open with your URL settings.`;
-          if (openFileDialogFn) {
-            openFileDialogFn('open', promptMsg);
-          } else {
-            pendingStartupLocalPrompt = { tab: 'open', message: promptMsg };
-          }
+          await promptLocalProjectPickerOnStartup(rawTarget);
           return;
         }
         throw new Error(`Failed to load project: HTTP ${res.status}`);
@@ -857,7 +839,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             return;
           }
         }
+        pendingLocalPromptActive = false;
         pendingUrlHashOverride = null;
+        state.suppressUrlSync = false;
         closeFileDialogIfOpen();
         loadProjectFromUrl(url, { preserveCurrentHash: false });
       }
@@ -878,7 +862,9 @@ document.addEventListener('DOMContentLoaded', async () => {
           return;
         }
       }
+      pendingLocalPromptActive = false;
       pendingUrlHashOverride = null;
+      state.suppressUrlSync = false;
       closeFileDialogIfOpen();
       loadProjectFromUrl('demo.json', { preserveCurrentHash: false });
     });
@@ -893,21 +879,19 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     }
 
-    // Best path available from browser File / FileSystem runtime (full path in desktop shells, relative path, or filename)
-    const localFilePath = String(file.path || file.webkitRelativePath || file.name || 'project.nanodaw').trim();
+    // Best path available from browser File / FileSystem runtime (full path in desktop shells, or file://<filename> when OS path is hidden)
+    const rawFilePath = String(file.path || file.webkitRelativePath || file.name || 'project.nanodaw').trim();
+    const localFilePath = normalizeLocalProjectRef(rawFilePath);
     const hashOverrideToApply = pendingUrlHashOverride !== null ? pendingUrlHashOverride : '';
+    pendingLocalPromptActive = false;
     pendingUrlHashOverride = null;
+    state.suppressUrlSync = false;
 
     try {
       setLoading(true, `Opening "${file.name}"...`, 20);
       const rawBuf = await file.arrayBuffer();
       const rawU8 = new Uint8Array(rawBuf);
       const isBundle = Boolean(window.ProjectBundle && typeof window.ProjectBundle.isZipBytes === 'function' && window.ProjectBundle.isZipBytes(rawU8));
-
-      // Cache bytes in IndexedDB so reloading ?project=<localFilePath>#... works without re-opening the file picker!
-      if (window.ProjectBundle && typeof window.ProjectBundle.cacheLocalProjectBytes === 'function') {
-        window.ProjectBundle.cacheLocalProjectBytes(localFilePath, rawU8, { size: rawU8.byteLength }).catch(() => {});
-      }
 
       if (isBundle) {
         setLoading(true, 'Unpacking local .nanodaw archive...', 50);
@@ -2251,7 +2235,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return buf;
   }
 
-  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=96';
+  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=97';
   let workletInitPromise = null;
   let workletInitCtx = null;
 
@@ -8205,7 +8189,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  function openFileDialog(initialTab = 'open', reopenPromptMessage = '') {
+  function openFileDialog(initialTab = 'open', reopenPromptMessage = '', promptOptions = {}) {
     if (!fileDialog) return;
     populateAudioExportTargets();
     exportNameFieldTouched = false;
@@ -8222,6 +8206,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (pref.format === 'mp3' && bundleModeMp3) bundleModeMp3.checked = true;
       else if (pref.format === 'flac' && pref.bitDepth === 24 && bundleModeFlac24) bundleModeFlac24.checked = true;
       else if (bundleModeFlac16) bundleModeFlac16.checked = true;
+    }
+
+    const dropzoneTitleEl = localBundleDropzone ? localBundleDropzone.querySelector('.local-bundle-title') : null;
+    if (dropzoneTitleEl) {
+      dropzoneTitleEl.textContent = (promptOptions && promptOptions.targetFilename)
+        ? `Pick "${promptOptions.targetFilename}"`
+        : 'Open Local Project (.nanodaw)';
     }
 
     if (localReopenHintBanner) {
@@ -8241,14 +8232,36 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     if (initialTab === 'save' && !hasUserTitle && exportProjectNameInput) {
       exportProjectNameInput.focus();
+    } else if (initialTab === 'open' && promptOptions && promptOptions.autoTriggerPicker && jsonFileInput) {
+      try { jsonFileInput.focus(); } catch (_) {}
+      try { jsonFileInput.click(); } catch (_) {}
     }
   }
   openFileDialogFn = openFileDialog;
 
+  if (fileDialog) {
+    fileDialog.addEventListener('close', () => {
+      const dropzoneTitleEl = localBundleDropzone ? localBundleDropzone.querySelector('.local-bundle-title') : null;
+      if (dropzoneTitleEl) {
+        dropzoneTitleEl.textContent = 'Open Local Project (.nanodaw)';
+      }
+      if (localReopenHintBanner) {
+        localReopenHintBanner.hidden = true;
+        localReopenHintBanner.textContent = '';
+      }
+      if (pendingLocalPromptActive) {
+        pendingLocalPromptActive = false;
+        pendingUrlHashOverride = null;
+        state.suppressUrlSync = false;
+        state.scheduleUrlUpdate();
+      }
+    });
+  }
+
   if (pendingStartupLocalPrompt) {
     const promptSnap = pendingStartupLocalPrompt;
     pendingStartupLocalPrompt = null;
-    openFileDialog(promptSnap.tab || 'open', promptSnap.message || '');
+    openFileDialog(promptSnap.tab || 'open', promptSnap.message || '', promptSnap.options || {});
   }
 
   if (btnFile && fileDialog) {
@@ -8338,12 +8351,10 @@ document.addEventListener('DOMContentLoaded', async () => {
           blob = res.blob;
           filename = res.filename;
 
-          // Cache saved .nanodaw archive in IndexedDB and update ?project=<filename> if session was previously :none: or local
-          if (window.ProjectBundle && typeof window.ProjectBundle.cacheLocalProjectBytes === 'function') {
-            window.ProjectBundle.cacheLocalProjectBytes(filename, res.zipBytes, { size: res.zipBytes.byteLength }).catch(() => {});
-          }
+          // Update ?project=<localFile> if session was previously :none: or local (no disk caching in IndexedDB)
           if (state.isNoneProject || state.isLocalBundle) {
-            state.setProjectSource(filename, { isLocalBundle: true, isNoneProject: false });
+            state.suppressUrlSync = false;
+            state.setProjectSource(normalizeLocalProjectRef(filename), { isLocalBundle: true, isNoneProject: false });
             isNewProjectSession = false;
           }
 
