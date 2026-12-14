@@ -1295,7 +1295,10 @@ body {
 
 .tools-overlay-card {
   width: 100%;
-  max-width: 320px;
+  max-width: 336px;
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--bg-surface-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
@@ -4261,6 +4264,28 @@ body.is-wave-edit-mode .track-sidebar-cell {
   font-size: 12px;
   line-height: 1.45;
   color: #7dd3fc;
+}
+
+/* Inline TIMING Section inside Master Controls (#toolsOverlay) */
+.tools-timing-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tools-timing-input {
+  font-size: max(1rem, 1em);
+}
+
+.tools-tap-pad {
+  min-width: 112px;
+}
+
+@media (pointer: coarse) {
+  .tools-timing-input,
+  .tools-tap-pad {
+    min-block-size: 48px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

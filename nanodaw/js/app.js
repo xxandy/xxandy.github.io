@@ -438,16 +438,29 @@ document.addEventListener('DOMContentLoaded', async () => {
     profileEventCountEl.textContent = diagCount > 0 ? `${evCount} ev + ${diagCount} rec` : `${evCount}`;
   }
 
+  let syncOverlayTimingUI = null;
+
   if (btnToggleTools && toolsOverlay) {
     btnToggleTools.addEventListener('click', () => {
       toolsOverlay.classList.remove('hidden');
       refreshProfileBadgeCount();
+      if (typeof syncOverlayTimingUI === 'function') {
+        syncOverlayTimingUI(true);
+      }
     });
   }
 
   if (btnCloseToolsOverlay && toolsOverlay) {
     btnCloseToolsOverlay.addEventListener('click', () => {
       toolsOverlay.classList.add('hidden');
+    });
+  }
+
+  if (toolsOverlay) {
+    toolsOverlay.addEventListener('click', (e) => {
+      if (e.target === toolsOverlay) {
+        toolsOverlay.classList.add('hidden');
+      }
     });
   }
 
@@ -2370,7 +2383,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return buf;
   }
 
-  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=102';
+  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=103';
   let workletInitPromise = null;
   let workletInitCtx = null;
 
@@ -8941,15 +8954,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     timeline.updatePlayheadPosition();
   }
 
-  // Exit Wave Editing Mode cleanly if another project is loaded
+  // Exit Wave Editing Mode cleanly if another project is loaded & keep Master Controls TIMING in sync
   state.subscribe((type) => {
     if (type === 'project_loaded') {
       syncWaveEditTempoBadge();
+      if (typeof syncOverlayTimingUI === 'function') syncOverlayTimingUI(true);
       if (isWaveEditActive) {
         exitWaveEditMode();
       }
     } else if (type === 'project_meter_changed') {
       syncWaveEditTempoBadge();
+      if (typeof syncOverlayTimingUI === 'function') syncOverlayTimingUI(false);
     }
   });
 
@@ -9117,6 +9132,126 @@ document.addEventListener('DOMContentLoaded', async () => {
         tempoMeterDialog.close();
       }
       showToast(`Grid updated: ${nextBpm} BPM \u00B7 ${nextNum}/${nextDen}`, 'info', 2200);
+    });
+  }
+
+  // Inline TIMING Section inside Master Controls (#toolsOverlay)
+  const overlayTempoBpmInput = document.getElementById('overlayTempoBpmInput');
+  const btnOverlayTapTempoPad = document.getElementById('btnOverlayTapTempoPad');
+  const overlayTapTempoSub = document.getElementById('overlayTapTempoSub');
+  const overlaySigNumInput = document.getElementById('overlaySigNumInput');
+  const overlaySigDenSelect = document.getElementById('overlaySigDenSelect');
+  let overlayTapTempoTimestamps = [];
+
+  syncOverlayTimingUI = (resetTap = false) => {
+    const { bpm, num, den } = getNormalizedProjectMeter();
+    if (overlayTempoBpmInput && document.activeElement !== overlayTempoBpmInput) {
+      overlayTempoBpmInput.value = String(bpm);
+      overlayTempoBpmInput.removeAttribute('aria-invalid');
+    }
+    if (overlaySigNumInput && document.activeElement !== overlaySigNumInput) {
+      overlaySigNumInput.value = String(num);
+      overlaySigNumInput.removeAttribute('aria-invalid');
+    }
+    if (overlaySigDenSelect && document.activeElement !== overlaySigDenSelect) {
+      overlaySigDenSelect.value = String(den);
+    }
+    if (resetTap) {
+      overlayTapTempoTimestamps = [];
+      if (overlayTapTempoSub) overlayTapTempoSub.textContent = 'Tap 3+ times';
+    }
+  };
+  syncOverlayTimingUI(true);
+
+  function commitOverlayTimingSettings({ showFeedbackToast = true } = {}) {
+    if (pendingWaveEditUndo) {
+      syncOverlayTimingUI(false);
+      showToast(`Choose "Undo" or "Keep" on "${pendingWaveEditUndo.opLabel} applied" first.`, 'info', 2200);
+      return;
+    }
+    const cur = getNormalizedProjectMeter();
+    const rawBpm = Number(overlayTempoBpmInput?.value);
+    const rawNum = Number(overlaySigNumInput?.value);
+    const rawDen = Number(overlaySigDenSelect?.value) || cur.den;
+
+    const nextBpm = Number.isFinite(rawBpm) && rawBpm > 0
+      ? Math.max(30, Math.min(260, Math.round(rawBpm)))
+      : cur.bpm;
+    const nextNum = Number.isFinite(rawNum) && rawNum > 0
+      ? Math.max(1, Math.min(12, Math.round(rawNum)))
+      : cur.num;
+    const nextDen = [2, 4, 8].includes(rawDen) ? rawDen : 4;
+
+    if (overlayTempoBpmInput) {
+      overlayTempoBpmInput.value = String(nextBpm);
+      overlayTempoBpmInput.removeAttribute('aria-invalid');
+    }
+    if (overlaySigNumInput) {
+      overlaySigNumInput.value = String(nextNum);
+      overlaySigNumInput.removeAttribute('aria-invalid');
+    }
+    if (overlaySigDenSelect) {
+      overlaySigDenSelect.value = String(nextDen);
+    }
+
+    const res = state.setProjectTempoAndMeter(nextBpm, [nextNum, nextDen]);
+    syncWaveEditTempoBadge();
+    if (showFeedbackToast && res && res.changed) {
+      showToast(`Timing: ${nextBpm} BPM \u00B7 ${nextNum}/${nextDen}`, 'info', 1800);
+    }
+  }
+
+  [overlayTempoBpmInput, overlaySigNumInput].forEach((inp) => {
+    if (!inp) return;
+    inp.addEventListener('input', () => {
+      inp.removeAttribute('aria-invalid');
+    });
+    inp.addEventListener('change', () => {
+      commitOverlayTimingSettings({ showFeedbackToast: true });
+    });
+    inp.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' && !ev.isComposing) {
+        ev.preventDefault();
+        commitOverlayTimingSettings({ showFeedbackToast: true });
+        inp.blur();
+      }
+    });
+  });
+
+  if (overlaySigDenSelect) {
+    overlaySigDenSelect.addEventListener('change', () => {
+      commitOverlayTimingSettings({ showFeedbackToast: true });
+    });
+  }
+
+  if (btnOverlayTapTempoPad) {
+    btnOverlayTapTempoPad.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      if (pendingWaveEditUndo) {
+        showToast(`Choose "Undo" or "Keep" on "${pendingWaveEditUndo.opLabel} applied" first.`, 'info', 2200);
+        return;
+      }
+      const now = performance.now();
+      if (overlayTapTempoTimestamps.length > 0 && (now - overlayTapTempoTimestamps[overlayTapTempoTimestamps.length - 1]) > 2500) {
+        overlayTapTempoTimestamps = [];
+      }
+      overlayTapTempoTimestamps.push(now);
+      if (overlayTapTempoTimestamps.length > 7) {
+        overlayTapTempoTimestamps.shift();
+      }
+      if (overlayTapTempoTimestamps.length >= 2) {
+        let sumMs = 0;
+        for (let i = 1; i < overlayTapTempoTimestamps.length; i++) {
+          sumMs += (overlayTapTempoTimestamps[i] - overlayTapTempoTimestamps[i - 1]);
+        }
+        const avgMs = sumMs / (overlayTapTempoTimestamps.length - 1);
+        const tappedBpm = Math.max(30, Math.min(260, Math.round(60000 / Math.max(1, avgMs))));
+        if (overlayTempoBpmInput) overlayTempoBpmInput.value = String(tappedBpm);
+        if (overlayTapTempoSub) overlayTapTempoSub.textContent = `${tappedBpm} BPM (${overlayTapTempoTimestamps.length} taps)`;
+        commitOverlayTimingSettings({ showFeedbackToast: false });
+      } else if (overlayTapTempoSub) {
+        overlayTapTempoSub.textContent = 'Keep tapping\u2026';
+      }
     });
   }
 

@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=102">
+  <link rel="stylesheet" href="styles.css?v=103">
 </head>
 <body>
   <!-- Top App Navigation -->
@@ -25,7 +25,7 @@
           <img src="nanodaw_logo.svg" alt="NANOdaw" class="app-logo-img">
         </div>
         <span class="app-title">NANOdaw</span>
-        <span class="version-badge" id="appVersionBadge">v102</span>
+        <span class="version-badge" id="appVersionBadge">v103</span>
       </div>
       <button type="button" class="project-title-badge" id="projectTitle" title="Rename Project">Loading...</button>
       <span class="wave-edit-mode-pill" id="waveEditModeBadge" hidden>WAVE EDIT MODE</span>
@@ -225,8 +225,8 @@
           </button>
 
           <button type="button" class="wave-edit-btn wave-edit-op-btn" id="btnEditMove" aria-disabled="true" title="Move selected tracks from 1st marker (From) to 2nd marker (To)">
-            <svg class="move-tri-svg" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M 4.15 9.2 H 8.25 V 4.5 L 20.75 12 L 8.25 19.5 V 14.8 H 4.15 A 0.9 0.9 0 0 1 3.25 13.9 V 10.1 A 0.9 0.9 0 0 1 4.15 9.2 Z"/>
+            <svg class="move-tri-svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M 3.65 9.3 H 9.75 V 5 L 21.25 12 L 9.75 19 V 14.7 H 3.65 A 0.9 0.9 0 0 1 2.75 13.8 V 10.2 A 0.9 0.9 0 0 1 3.65 9.3 Z"/>
             </svg>
             <span>Move</span>
           </button>
@@ -375,7 +375,7 @@
 
         <button type="button" class="wave-edit-btn wave-edit-mobile-op-btn wave-edit-op-btn" id="btnMobileEditMove" aria-disabled="true" aria-label="Move selected tracks from From marker to To marker" title="Move (Shift From &rarr; To)">
           <svg class="move-tri-svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M 4.15 9.2 H 8.25 V 4.5 L 20.75 12 L 8.25 19.5 V 14.8 H 4.15 A 0.9 0.9 0 0 1 3.25 13.9 V 10.1 A 0.9 0.9 0 0 1 4.15 9.2 Z"/>
+            <path d="M 3.65 9.3 H 9.75 V 5 L 21.25 12 L 9.75 19 V 14.7 H 3.65 A 0.9 0.9 0 0 1 2.75 13.8 V 10.2 A 0.9 0.9 0 0 1 3.65 9.3 Z"/>
           </svg>
         </button>
       </div>
@@ -483,7 +483,64 @@
           </button>
         </div>
 
-        <div class="divider-text" style="margin: 12px 0 8px 0;">DIAGNOSTICS & PROFILING</div>
+        <div class="divider-text" style="margin: 10px 0 6px 0;">TIMING</div>
+
+        <!-- Inline Project Tempo, Tap Tempo & Time Signature inside Master Controls -->
+        <div class="tools-timing-section" role="group" aria-label="Project timing settings">
+          <div class="wave-edit-tempo-row">
+            <div class="wave-edit-dialog-field" style="flex: 1; min-width: 0;">
+              <label for="overlayTempoBpmInput" class="wave-edit-dialog-label">Tempo (BPM)</label>
+              <input
+                type="number"
+                id="overlayTempoBpmInput"
+                name="overlayTempoBpm"
+                class="export-text-input wave-edit-mono-input tools-timing-input"
+                min="30"
+                max="260"
+                step="1"
+                value="120"
+                inputmode="numeric"
+                enterkeyhint="done"
+              >
+            </div>
+            <button type="button" class="wave-edit-tap-pad tools-tap-pad" id="btnOverlayTapTempoPad">
+              <span class="wave-edit-tap-title">TAP TEMPO</span>
+              <span class="wave-edit-tap-sub" id="overlayTapTempoSub">Tap 3+ times</span>
+            </button>
+          </div>
+
+          <div class="wave-edit-dialog-field">
+            <label for="overlaySigNumInput" class="wave-edit-dialog-label">Time Signature</label>
+            <div class="wave-edit-sig-row">
+              <input
+                type="number"
+                id="overlaySigNumInput"
+                name="overlaySigNum"
+                class="export-text-input wave-edit-mono-input wave-edit-sig-num tools-timing-input"
+                min="1"
+                max="12"
+                step="1"
+                value="4"
+                inputmode="numeric"
+                enterkeyhint="done"
+                aria-label="Beats per measure"
+              >
+              <span class="wave-edit-sig-slash" aria-hidden="true">/</span>
+              <select
+                id="overlaySigDenSelect"
+                name="overlaySigDen"
+                class="export-select wave-edit-mono-input wave-edit-sig-den tools-timing-input"
+                aria-label="Beat unit"
+              >
+                <option value="2">2</option>
+                <option value="4" selected>4</option>
+                <option value="8">8</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="divider-text" style="margin: 10px 0 6px 0;">DIAGNOSTICS & PROFILING</div>
 
         <!-- Tracing Mode Runtime Toggle -->
         <div class="tools-row">
@@ -1188,7 +1245,7 @@
       <div class="wave-edit-tempo-row">
         <div class="wave-edit-dialog-field" style="flex: 1; min-width: 0;">
           <label for="editTempoBpmInput" class="wave-edit-dialog-label">Project Tempo (BPM)</label>
-          <input type="number" id="editTempoBpmInput" class="export-text-input wave-edit-mono-input" min="30" max="260" step="1" value="120">
+          <input type="number" id="editTempoBpmInput" name="editTempoBpm" class="export-text-input wave-edit-mono-input tools-timing-input" min="30" max="260" step="1" value="120" inputmode="numeric" enterkeyhint="done">
         </div>
         <button type="button" class="wave-edit-tap-pad" id="btnEditTapTempoPad">
           <span class="wave-edit-tap-title">TAP TEMPO</span>
@@ -1199,9 +1256,9 @@
       <div class="wave-edit-dialog-field">
         <label for="editSigNumInput" class="wave-edit-dialog-label">Time Signature</label>
         <div class="wave-edit-sig-row">
-          <input type="number" id="editSigNumInput" class="export-text-input wave-edit-mono-input wave-edit-sig-num" min="1" max="12" step="1" value="4" aria-label="Beats per measure">
+          <input type="number" id="editSigNumInput" name="editSigNum" class="export-text-input wave-edit-mono-input wave-edit-sig-num tools-timing-input" min="1" max="12" step="1" value="4" inputmode="numeric" enterkeyhint="done" aria-label="Beats per measure">
           <span class="wave-edit-sig-slash" aria-hidden="true">/</span>
-          <select id="editSigDenSelect" class="export-select wave-edit-mono-input wave-edit-sig-den" aria-label="Beat unit">
+          <select id="editSigDenSelect" name="editSigDen" class="export-select wave-edit-mono-input wave-edit-sig-den tools-timing-input" aria-label="Beat unit">
             <option value="2">2</option>
             <option value="4" selected>4</option>
             <option value="8">8</option>
@@ -1260,14 +1317,14 @@
 
   <!-- Script Modules -->
   <script src="js/lame.min.js"></script>
-  <script src="js/flac-codec.js?v=102"></script>
-  <script src="js/project-bundle.js?v=102"></script>
-  <script src="js/profiler.js?v=102"></script>
-  <script src="js/mp3-decoder.js?v=102"></script>
-  <script src="js/state-manager.js?v=102"></script>
-  <script src="js/waveform-cache.js?v=102"></script>
-  <script src="js/audio-engine.js?v=102"></script>
-  <script src="js/timeline-ui.js?v=102"></script>
-  <script src="js/app.js?v=102"></script>
+  <script src="js/flac-codec.js?v=103"></script>
+  <script src="js/project-bundle.js?v=103"></script>
+  <script src="js/profiler.js?v=103"></script>
+  <script src="js/mp3-decoder.js?v=103"></script>
+  <script src="js/state-manager.js?v=103"></script>
+  <script src="js/waveform-cache.js?v=103"></script>
+  <script src="js/audio-engine.js?v=103"></script>
+  <script src="js/timeline-ui.js?v=103"></script>
+  <script src="js/app.js?v=103"></script>
 </body>
 </html>
