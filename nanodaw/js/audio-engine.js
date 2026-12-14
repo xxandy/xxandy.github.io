@@ -904,6 +904,9 @@ class AudioEngine {
     if (!track) return;
     track.waveformDirty = true;
     track.sourceBytes = null;
+    if (this.state && typeof this.state.markUnsavedEdit === 'function') {
+      this.state.markUnsavedEdit('waveform_edited');
+    }
   }
 
   /**
@@ -2999,6 +3002,11 @@ class AudioEngine {
     const zipBytes = PB.buildProjectZip(allEntries);
     const filename = `${projectSlug}.nanodaw`;
     const blob = new Blob([zipBytes], { type: 'application/octet-stream' });
+
+    // Saving the entire project resets the unsaved-local-changes flag
+    if (this.state && typeof this.state.clearUnsavedChanges === 'function') {
+      this.state.clearUnsavedChanges();
+    }
 
     return {
       blob,

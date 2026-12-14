@@ -154,6 +154,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   async function initEmptyNoneProject(tempo = 90, isExplicitNew = false, extraOpts = {}) {
+    if (audio && audio.isPlaying) {
+      audio.stop();
+    }
+    if (waveforms && typeof waveforms.clear === 'function') {
+      waveforms.clear();
+    }
     const emptyProj = {
       title: 'New Project (Empty)',
       tempo,
@@ -234,6 +240,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       const rawBuf = await res.arrayBuffer();
       const rawU8 = new Uint8Array(rawBuf);
       const isBundle = Boolean(window.ProjectBundle && typeof window.ProjectBundle.isZipBytes === 'function' && window.ProjectBundle.isZipBytes(rawU8));
+      if (waveforms && typeof waveforms.clear === 'function') {
+        waveforms.clear();
+      }
 
       if (isBundle) {
         setLoading(true, 'Unpacking .nanodaw archive...', 45);
@@ -282,18 +291,18 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (isNewProjectSession) {
     const tempo = parseInt(urlParams.get('bpm') || '90', 10) || 90;
     await initEmptyNoneProject(tempo, isExplicitNewQuery);
-
-    // Alert reminder when navigating away from an unsaved :none: project with tracks
-    window.addEventListener('beforeunload', (e) => {
-      if (state.isNoneProject && audio.tracks && audio.tracks.length > 0) {
-        e.preventDefault();
-        e.returnValue = '';
-      }
-    });
   } else {
     const projectParam = rawStartupProject || 'demo.json';
     await loadProjectFromUrl(projectParam, { preserveCurrentHash: true });
   }
+
+  // Warn before closing/reloading tab whenever unsaved track or marker edits exist
+  window.addEventListener('beforeunload', (e) => {
+    if (state.hasUnsavedChanges) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
 
   // --- Transport Controls ---
   const transportPlayRecSlot = document.getElementById('transportPlayRecSlot');
@@ -813,13 +822,86 @@ document.addEventListener('DOMContentLoaded', async () => {
     btnCloseShareModal.addEventListener('click', () => shareModal.classList.add('hidden'));
   }
 
-  // --- File Dialog -> Open Tab Controls ---
+  // --- File Dialog -> Open Tab Controls & Unsaved Edits Confirmation ---
   const btnLoadRemoteProject = document.getElementById('btnLoadRemoteProject');
   const projectUrlInput = document.getElementById('projectUrlInput');
   const btnLoadDemo = document.getElementById('btnLoadDemo');
+  const btnStartOver = document.getElementById('btnStartOver');
   const jsonFileInput = document.getElementById('jsonFileInput');
   const localBundleDropzone = document.getElementById('localBundleDropzone');
   const localReopenHintBanner = document.getElementById('localReopenHintBanner');
+
+  const unsavedChangesConfirmDialog = document.getElementById('unsavedChangesConfirmDialog');
+  const unsavedChangesConfirmDesc = document.getElementById('unsavedChangesConfirmDesc');
+  const btnConfirmDiscardChanges = document.getElementById('btnConfirmDiscardChanges');
+  let pendingUnsavedConfirmAction = null;
+  let bypassUnsavedCheckForNextPickerClick = false;
+  let allowNextPickedFileWithoutReconfirm = false;
+
+  if (unsavedChangesConfirmDialog && !('closedBy' in HTMLDialogElement.prototype)) {
+    const isOutsideConfirm = (e) => {
+      const r = unsavedChangesConfirmDialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    let pressedOutsideConfirm = false;
+    unsavedChangesConfirmDialog.addEventListener('pointerdown', (e) => {
+      pressedOutsideConfirm = isOutsideConfirm(e);
+    });
+    unsavedChangesConfirmDialog.addEventListener('pointerup', (e) => {
+      if (pressedOutsideConfirm && isOutsideConfirm(e)) {
+        unsavedChangesConfirmDialog.close();
+      }
+    });
+  }
+
+  if (btnConfirmDiscardChanges && unsavedChangesConfirmDialog) {
+    btnConfirmDiscardChanges.addEventListener('click', (e) => {
+      e.preventDefault();
+      const action = pendingUnsavedConfirmAction;
+      pendingUnsavedConfirmAction = null;
+      unsavedChangesConfirmDialog.returnValue = '';
+      unsavedChangesConfirmDialog.close();
+      if (typeof action === 'function') {
+        action();
+      }
+    });
+  }
+
+  if (unsavedChangesConfirmDialog) {
+    unsavedChangesConfirmDialog.addEventListener('close', () => {
+      const choice = unsavedChangesConfirmDialog.returnValue;
+      unsavedChangesConfirmDialog.returnValue = '';
+      const action = pendingUnsavedConfirmAction;
+      pendingUnsavedConfirmAction = null;
+      if (choice === 'discard' && typeof action === 'function') {
+        action();
+      }
+    });
+  }
+
+  function confirmDiscardUnsavedChanges(options, onConfirm) {
+    if (!state.hasUnsavedChanges) {
+      onConfirm();
+      return;
+    }
+    const actionLabel = (options && options.actionLabel) || 'Discard & Continue';
+    const targetPhrase = (options && options.targetPhrase) || 'open another project';
+    const descText = `You have unsaved edits to waveforms/tracks or markers that will be lost if you ${targetPhrase}. Save your project (.nanodaw) first to keep them.`;
+
+    if (unsavedChangesConfirmDialog && typeof unsavedChangesConfirmDialog.showModal === 'function') {
+      if (unsavedChangesConfirmDesc) {
+        unsavedChangesConfirmDesc.textContent = descText;
+      }
+      if (btnConfirmDiscardChanges) {
+        btnConfirmDiscardChanges.textContent = actionLabel;
+      }
+      pendingUnsavedConfirmAction = onConfirm;
+      unsavedChangesConfirmDialog.returnValue = '';
+      unsavedChangesConfirmDialog.showModal();
+    } else if (confirm(`${descText}\n\nDiscard unsaved edits and continue?`)) {
+      onConfirm();
+    }
+  }
 
   function closeFileDialogIfOpen() {
     const dlg = document.getElementById('fileDialog');
@@ -830,20 +912,41 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
+  async function performStartOver() {
+    pendingLocalPromptActive = false;
+    pendingUrlHashOverride = null;
+    state.suppressUrlSync = false;
+    isNewProjectSession = true;
+    closeFileDialogIfOpen();
+    window.history.replaceState(null, '', window.location.pathname);
+    applyLoadedProjectAudioPrefs({ masterVolume: 1.0, isLooping: false });
+    await initEmptyNoneProject(90, true);
+    showToast('Started over with a new empty project', 'info', 2500);
+  }
+
+  if (btnStartOver) {
+    btnStartOver.addEventListener('click', () => {
+      confirmDiscardUnsavedChanges(
+        { actionLabel: 'Discard & Start Over', targetPhrase: 'start over with a new empty project' },
+        () => { performStartOver(); }
+      );
+    });
+  }
+
   if (btnLoadRemoteProject && projectUrlInput) {
     const submitRemoteUrl = () => {
       const url = projectUrlInput.value.trim();
       if (url) {
-        if (state.isNoneProject && audio.tracks && audio.tracks.length > 0) {
-          if (!confirm('Reminder: If you have unsaved work in this project, save a Project Archive (.nanodaw) before leaving. Continue?')) {
-            return;
+        confirmDiscardUnsavedChanges(
+          { actionLabel: 'Discard & Load URL', targetPhrase: 'load a remote project' },
+          () => {
+            pendingLocalPromptActive = false;
+            pendingUrlHashOverride = null;
+            state.suppressUrlSync = false;
+            closeFileDialogIfOpen();
+            loadProjectFromUrl(url, { preserveCurrentHash: false });
           }
-        }
-        pendingLocalPromptActive = false;
-        pendingUrlHashOverride = null;
-        state.suppressUrlSync = false;
-        closeFileDialogIfOpen();
-        loadProjectFromUrl(url, { preserveCurrentHash: false });
+        );
       }
     };
     btnLoadRemoteProject.addEventListener('click', submitRemoteUrl);
@@ -857,27 +960,32 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   if (btnLoadDemo) {
     btnLoadDemo.addEventListener('click', () => {
-      if (state.isNoneProject && audio.tracks && audio.tracks.length > 0) {
-        if (!confirm('Reminder: If you have unsaved work in this project, save a Project Archive (.nanodaw) before leaving. Continue?')) {
-          return;
+      confirmDiscardUnsavedChanges(
+        { actionLabel: 'Discard & Load Demo', targetPhrase: 'load the built-in demo project' },
+        () => {
+          pendingLocalPromptActive = false;
+          pendingUrlHashOverride = null;
+          state.suppressUrlSync = false;
+          closeFileDialogIfOpen();
+          loadProjectFromUrl('demo.json', { preserveCurrentHash: false });
         }
-      }
-      pendingLocalPromptActive = false;
-      pendingUrlHashOverride = null;
-      state.suppressUrlSync = false;
-      closeFileDialogIfOpen();
-      loadProjectFromUrl('demo.json', { preserveCurrentHash: false });
+      );
     });
   }
 
   async function handleLocalProjectFile(file) {
     if (!file) return;
-    if (state.isNoneProject && audio.tracks && audio.tracks.length > 0 && !pendingUrlHashOverride) {
-      if (!confirm('Reminder: If you have unsaved work in this project, save a Project Archive (.nanodaw) before leaving. Continue?')) {
-        if (jsonFileInput) jsonFileInput.value = '';
-        return;
-      }
+    if (state.hasUnsavedChanges && !allowNextPickedFileWithoutReconfirm) {
+      confirmDiscardUnsavedChanges(
+        { actionLabel: 'Discard & Open File', targetPhrase: `open "${file.name}"` },
+        () => {
+          allowNextPickedFileWithoutReconfirm = true;
+          handleLocalProjectFile(file);
+        }
+      );
+      return;
     }
+    allowNextPickedFileWithoutReconfirm = false;
 
     // Best path available from browser File / FileSystem runtime (full path in desktop shells, or file://<filename> when OS path is hidden)
     const rawFilePath = String(file.path || file.webkitRelativePath || file.name || 'project.nanodaw').trim();
@@ -892,6 +1000,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       const rawBuf = await file.arrayBuffer();
       const rawU8 = new Uint8Array(rawBuf);
       const isBundle = Boolean(window.ProjectBundle && typeof window.ProjectBundle.isZipBytes === 'function' && window.ProjectBundle.isZipBytes(rawU8));
+      if (waveforms && typeof waveforms.clear === 'function') {
+        waveforms.clear();
+      }
 
       if (isBundle) {
         setLoading(true, 'Unpacking local .nanodaw archive...', 50);
@@ -951,6 +1062,26 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   if (jsonFileInput) {
+    jsonFileInput.addEventListener('click', (e) => {
+      if (bypassUnsavedCheckForNextPickerClick) {
+        bypassUnsavedCheckForNextPickerClick = false;
+        return;
+      }
+      if (state.hasUnsavedChanges) {
+        e.preventDefault();
+        confirmDiscardUnsavedChanges(
+          { actionLabel: 'Discard & Open File', targetPhrase: 'open a local project file' },
+          () => {
+            bypassUnsavedCheckForNextPickerClick = true;
+            allowNextPickedFileWithoutReconfirm = true;
+            jsonFileInput.click();
+          }
+        );
+      }
+    });
+    jsonFileInput.addEventListener('cancel', () => {
+      allowNextPickedFileWithoutReconfirm = false;
+    });
     jsonFileInput.addEventListener('change', (e) => {
       const file = e.target.files && e.target.files[0];
       if (file) handleLocalProjectFile(file);
@@ -974,7 +1105,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
     localBundleDropzone.addEventListener('drop', (e) => {
       const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-      if (file) handleLocalProjectFile(file);
+      if (file) {
+        confirmDiscardUnsavedChanges(
+          { actionLabel: 'Discard & Open File', targetPhrase: `open "${file.name}"` },
+          () => {
+            allowNextPickedFileWithoutReconfirm = true;
+            handleLocalProjectFile(file);
+          }
+        );
+      }
     });
   }
 
@@ -2235,7 +2374,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return buf;
   }
 
-  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=97';
+  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=98';
   let workletInitPromise = null;
   let workletInitCtx = null;
 
@@ -8351,7 +8490,8 @@ document.addEventListener('DOMContentLoaded', async () => {
           blob = res.blob;
           filename = res.filename;
 
-          // Update ?project=<localFile> if session was previously :none: or local (no disk caching in IndexedDB)
+          // Saving the entire project archive resets unsaved-local-changes flag & updates ?project=<localFile>
+          state.clearUnsavedChanges();
           if (state.isNoneProject || state.isLocalBundle) {
             state.suppressUrlSync = false;
             state.setProjectSource(normalizeLocalProjectRef(filename), { isLocalBundle: true, isNoneProject: false });

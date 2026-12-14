@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=97">
+  <link rel="stylesheet" href="styles.css?v=98">
 </head>
 <body>
   <!-- Top App Navigation -->
@@ -25,7 +25,7 @@
           <img src="nanodaw_logo.svg" alt="NANOdaw" class="app-logo-img">
         </div>
         <span class="app-title">NANOdaw</span>
-        <span class="version-badge" id="appVersionBadge">v97</span>
+        <span class="version-badge" id="appVersionBadge">v98</span>
       </div>
       <button type="button" class="project-title-badge" id="projectTitle" title="Rename Project">Loading...</button>
     </div>
@@ -383,9 +383,23 @@
 
           <div class="divider-text">OR</div>
 
-          <button type="button" class="btn btn-secondary" id="btnLoadDemo" style="width: 100%; justify-content: center; min-block-size: 44px; padding: 10px;">
-            Load Built-in Demo Project ("Midnight Groove")
-          </button>
+          <div class="file-open-quick-actions">
+            <button type="button" class="btn btn-secondary file-quick-btn" id="btnStartOver" title="Start Over — New empty project (?new)">
+              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+                <line x1="12" y1="18" x2="12" y2="12"></line>
+                <line x1="9" y1="15" x2="15" y2="15"></line>
+              </svg>
+              <span>Start Over</span>
+            </button>
+            <button type="button" class="btn btn-secondary file-quick-btn" id="btnLoadDemo" title="Load Built-in Demo Project (&quot;Midnight Groove&quot;)">
+              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/>
+              </svg>
+              <span>Built-in Demo ("Midnight Groove")</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -919,6 +933,27 @@
     </div>
   </dialog>
 
+  <!-- Unsaved Local Edits Confirmation Dialog -->
+  <dialog id="unsavedChangesConfirmDialog" class="confirm-dialog" closedby="any" aria-labelledby="unsavedChangesConfirmTitle">
+    <div class="confirm-dialog-card">
+      <h1 id="unsavedChangesConfirmTitle" class="confirm-dialog-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+          <line x1="12" y1="9" x2="12" y2="13"></line>
+          <line x1="12" y1="17" x2="12.01" y2="17"></line>
+        </svg>
+        <span>Discard Unsaved Edits?</span>
+      </h1>
+      <p id="unsavedChangesConfirmDesc" class="confirm-dialog-desc">
+        Your unsaved edits to tracks or markers will be lost if you continue without saving the project first.
+      </p>
+      <form method="dialog" class="confirm-dialog-actions">
+        <button type="submit" value="cancel" class="btn btn-secondary" id="btnCancelUnsavedChanges" autofocus>Cancel</button>
+        <button type="submit" value="discard" class="btn btn-danger-confirm" id="btnConfirmDiscardChanges">Discard &amp; Continue</button>
+      </form>
+    </div>
+  </dialog>
+
   <!-- Disappearing Guide Track Guidance Popup -->
   <div id="guideTrackEmptyHintPopup" class="guide-track-hint-popup" role="status" aria-live="polite" hidden>
     <div class="guide-track-hint-title">⏱️ Generate a Metronome Track first</div>
@@ -932,14 +967,14 @@
 
   <!-- Script Modules -->
   <script src="js/lame.min.js"></script>
-  <script src="js/flac-codec.js?v=97"></script>
-  <script src="js/project-bundle.js?v=97"></script>
-  <script src="js/profiler.js?v=97"></script>
-  <script src="js/mp3-decoder.js?v=97"></script>
-  <script src="js/state-manager.js?v=97"></script>
-  <script src="js/waveform-cache.js?v=97"></script>
-  <script src="js/audio-engine.js?v=97"></script>
-  <script src="js/timeline-ui.js?v=97"></script>
-  <script src="js/app.js?v=97"></script>
+  <script src="js/flac-codec.js?v=98"></script>
+  <script src="js/project-bundle.js?v=98"></script>
+  <script src="js/profiler.js?v=98"></script>
+  <script src="js/mp3-decoder.js?v=98"></script>
+  <script src="js/state-manager.js?v=98"></script>
+  <script src="js/waveform-cache.js?v=98"></script>
+  <script src="js/audio-engine.js?v=98"></script>
+  <script src="js/timeline-ui.js?v=98"></script>
+  <script src="js/app.js?v=98"></script>
 </body>
 </html>

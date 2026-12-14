@@ -3159,6 +3159,27 @@ dialog::backdrop {
   display: none !important;
 }
 
+.file-open-quick-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 10px;
+}
+
+.file-quick-btn {
+  width: 100%;
+  justify-content: center;
+  min-block-size: 44px;
+  padding: 10px 12px;
+  gap: 7px;
+  text-align: center;
+}
+
+@media (pointer: coarse) {
+  .file-quick-btn {
+    min-block-size: 48px;
+  }
+}
+
 .export-dialog-heading {
   margin: 0;
   font-size: 16px;

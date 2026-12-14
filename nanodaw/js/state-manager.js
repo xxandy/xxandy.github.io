@@ -1,8 +1,24 @@
 /**
  * StateManager - Handles project state, URL serialization/deserialization,
- * and synchronizing editable parameters (mute, volume, solo, markers, playhead)
- * with the browser URL without saving anywhere else.
+ * unsaved project edit tracking, and synchronizing editable parameters
+ * (mute, volume, solo, markers, playhead) with the browser URL.
  */
+
+/**
+ * Extensible registry of state change events that count as unsaved local edits
+ * ("lost local changes" requiring confirmation before opening a project or starting over).
+ * View/playback parameters (playhead, zoom, track selection, volume, mute, solo) are excluded.
+ * Add new waveform/clip/arrangement edit event names here as features expand.
+ */
+const UNSAVED_EDIT_EVENTS = new Set([
+  'track_added',      // Recording a take or generating a metronome track
+  'track_deleted',    // Deleting a track
+  'marker_added',     // Adding a timeline marker
+  'marker_updated',   // Renaming or repositioning a timeline marker
+  'marker_deleted',   // Deleting a timeline marker
+  'waveform_edited'   // Destructive or non-destructive waveform edits
+]);
+
 class StateManager {
   constructor() {
     this.project = null;
@@ -16,9 +32,23 @@ class StateManager {
     this.isNoneProject = false;
     this.isLocalBundle = false;
     this.isProjectNamed = false;
+    this.hasUnsavedChanges = false;
+    this.unsavedEditReasons = new Set();
     this.suppressUrlSync = false;
     this.listeners = new Set();
     this.debounceTimer = null;
+  }
+
+  markUnsavedEdit(reason = 'manual_edit') {
+    this.hasUnsavedChanges = true;
+    if (reason) {
+      this.unsavedEditReasons.add(String(reason));
+    }
+  }
+
+  clearUnsavedChanges() {
+    this.hasUnsavedChanges = false;
+    this.unsavedEditReasons.clear();
   }
 
   _makeShortId(len = 6) {
@@ -134,6 +164,9 @@ class StateManager {
           break;
       }
     }
+    if (UNSAVED_EDIT_EVENTS.has(changeType)) {
+      this.markUnsavedEdit(changeType);
+    }
     this.listeners.forEach(cb => cb(changeType, payload));
     this.scheduleUrlUpdate();
   }
@@ -207,6 +240,7 @@ class StateManager {
       : window.location.hash;
     this.parseUrlHash(hashSource);
 
+    this.clearUnsavedChanges();
     this.suppressUrlSync = Boolean(options && options.suppressUrlUpdate);
     this.notify('project_loaded', { project: this.project });
   }
@@ -435,15 +469,26 @@ class StateManager {
     const marker = this.markers.find(m => m.id === id);
     if (!marker) return;
 
+    let changed = false;
     if (typeof updates.name === 'string') {
-      marker.name = updates.name.trim() || marker.name;
+      const nextName = updates.name.trim() || marker.name;
+      if (nextName !== marker.name) {
+        marker.name = nextName;
+        changed = true;
+      }
     }
     if (typeof updates.time === 'number') {
-      marker.time = Math.max(0, updates.time);
+      const nextTime = Math.max(0, updates.time);
+      if (Math.abs(nextTime - marker.time) > 1e-6) {
+        marker.time = nextTime;
+        changed = true;
+      }
     }
-    if (updates.color) {
+    if (updates.color && updates.color !== marker.color) {
       marker.color = updates.color;
+      changed = true;
     }
+    if (!changed) return;
 
     this.markers.sort((a, b) => a.time - b.time);
     this.notify('marker_updated', { marker, markers: this.markers });
@@ -525,3 +570,5 @@ class StateManager {
     return removed;
   }
 }
+
+StateManager.UNSAVED_EDIT_EVENTS = UNSAVED_EDIT_EVENTS;
