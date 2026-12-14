@@ -2370,7 +2370,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return buf;
   }
 
-  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=100';
+  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=101';
   let workletInitPromise = null;
   let workletInitCtx = null;
 
