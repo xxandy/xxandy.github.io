@@ -62,6 +62,36 @@
     });
   }
 
+  function logCloudDiag(stage, detail = {}, level = 'info') {
+    if (root && root.zoomProfiler) {
+      const steps = root.PROFILER_STEP || {};
+      const ops = root.PROFILER_OP || {};
+      const opts = {
+        level,
+        opType: ops.PROJECT || 7,
+        stepId: steps.CLOUD_IO || steps.FILE_LOAD
+      };
+      if (root.zoomProfiler.activeFileOp && typeof root.zoomProfiler.stageFileOp === 'function') {
+        root.zoomProfiler.stageFileOp(stage, detail, opts);
+      } else if (typeof root.zoomProfiler.logDiag === 'function') {
+        root.zoomProfiler.logDiag(stage, detail, opts);
+      }
+    }
+  }
+
+  function beginCloudFileOp(kind, meta = {}) {
+    if (root && root.zoomProfiler && typeof root.zoomProfiler.beginFileOp === 'function') {
+      return root.zoomProfiler.beginFileOp(kind, meta);
+    }
+    return null;
+  }
+
+  function endCloudFileOp(status = 'completed', summary = {}) {
+    if (root && root.zoomProfiler && typeof root.zoomProfiler.endFileOp === 'function') {
+      root.zoomProfiler.endFileOp(status, summary);
+    }
+  }
+
   async function apiFetchJson(path, options = {}) {
     const method = (options.method || 'GET').toUpperCase();
     const headers = Object.assign({}, options.headers || {});
@@ -71,13 +101,34 @@
     if (options.jsonBody !== undefined) {
       headers['Content-Type'] = 'application/json';
     }
-    const res = await fetch(path, {
-      method,
-      headers,
-      credentials: 'same-origin',
-      body: options.jsonBody !== undefined ? JSON.stringify(options.jsonBody) : options.body
+    const timeoutMs = typeof options.timeoutMs === 'number' ? options.timeoutMs : 25000;
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl && timeoutMs > 0
+      ? setTimeout(() => {
+          logCloudDiag('CLOUD_API_TIMEOUT', { path, method, timeoutMs }, 'warn');
+          ctrl.abort();
+        }, timeoutMs)
+      : null;
+
+    let res;
+    try {
+      res = await fetch(path, {
+        method,
+        headers,
+        credentials: 'same-origin',
+        signal: ctrl ? ctrl.signal : undefined,
+        body: options.jsonBody !== undefined ? JSON.stringify(options.jsonBody) : options.body
+      });
+    } catch (err) {
+      if (timer) clearTimeout(timer);
+      if (err && err.name === 'AbortError') {
+        throw new Error(`Cloud request timed out after ${Math.round(timeoutMs / 1000)}s (${path})`);
+      }
+      throw err;
+    }
+    const text = await res.text().finally(() => {
+      if (timer) clearTimeout(timer);
     });
-    const text = await res.text();
     let data = null;
     try {
       data = text ? JSON.parse(text) : {};
@@ -960,9 +1011,15 @@
         if (btnStartCloudSave) btnStartCloudSave.disabled = true;
         if (cloudSaveProgress) cloudSaveProgress.hidden = false;
 
+        const spec = getSelectedCloudAudioSpec();
+        beginCloudFileOp('cloud_save', {
+          projectName: cleanName,
+          audioMode: spec.mode,
+          trackCount: (audio.tracks || []).length
+        });
+
         try {
           state.setProjectTitle(cleanName);
-          const spec = getSelectedCloudAudioSpec();
           if (cloudSaveProgressText) cloudSaveProgressText.textContent = 'Packaging .nanodaw archive...';
 
           const bundleRes = await audio.exportProjectBundle({
@@ -981,6 +1038,14 @@
           const sha256Hex = await computeSha256Hex(arrayBuf);
           const trackCount = (audio.tracks || []).length;
 
+          logCloudDiag('CLOUD_SAVE_BUNDLE_READY', {
+            projectName: cleanName,
+            byteSize: blob.size,
+            trackCount,
+            passthroughCount: bundleRes.stats ? bundleRes.stats.passthroughCount : 0,
+            encodedCount: bundleRes.stats ? bundleRes.stats.encodedCount : 0
+          });
+
           if (cloudSaveProgressText) {
             cloudSaveProgressText.textContent = `Reserving NANOdaw Cloud slot (${formatBytes(blob.size)})...`;
           }
@@ -998,6 +1063,11 @@
           });
 
           if (!initRes.ok) {
+            endCloudFileOp('error', {
+              stage: 'init',
+              status: initRes.status,
+              error: initRes.data?.error || 'Cloud save initialization failed'
+            });
             if (initRes.status === 403 && cloudSaveQuotaAlert && cloudSaveQuotaAlertText) {
               cloudSaveQuotaAlertText.textContent = initRes.data?.error || 'Cloud storage quota exceeded.';
               cloudSaveQuotaAlert.hidden = false;
@@ -1008,53 +1078,94 @@
           }
 
           const { sessionId, mode, partSize } = initRes.data;
+          logCloudDiag('CLOUD_SAVE_INIT_OK', {
+            sessionId,
+            uploadMode: mode,
+            byteSize: blob.size
+          });
           let completedParts = [];
+
+          const fetchPutWithTimeout = async (url, headers, body, timeoutMs = 45000) => {
+            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+            try {
+              return await fetch(url, {
+                method: 'PUT',
+                headers,
+                credentials: 'same-origin',
+                signal: ctrl ? ctrl.signal : undefined,
+                body
+              });
+            } catch (err) {
+              if (err && err.name === 'AbortError') {
+                throw new Error(`Upload timed out after ${Math.round(timeoutMs / 1000)}s`);
+              }
+              throw err;
+            } finally {
+              if (timer) clearTimeout(timer);
+            }
+          };
 
           if (mode === 'multipart') {
             const chunkLen = partSize || (10 * 1024 * 1024);
             const totalParts = Math.ceil(blob.size / chunkLen);
             for (let p = 1; p <= totalParts; p++) {
+              const partT0 = performance.now();
               const start = (p - 1) * chunkLen;
               const end = Math.min(blob.size, p * chunkLen);
               const slice = blob.slice(start, end);
               if (cloudSaveProgressText) {
                 cloudSaveProgressText.textContent = `Uploading chunk ${p}/${totalParts} (${formatBytes(end)} / ${formatBytes(blob.size)})...`;
               }
-              let partRes = await fetch(`/api/cloud/save/${sessionId}/part/${p}`, {
-                method: 'PUT',
-                headers: { 'X-Nanodaw-CSRF': '1', 'Content-Type': 'application/octet-stream' },
-                credentials: 'same-origin',
-                body: slice
-              });
+              let retried = false;
+              let partRes = await fetchPutWithTimeout(
+                `/api/cloud/save/${sessionId}/part/${p}`,
+                { 'X-Nanodaw-CSRF': '1', 'Content-Type': 'application/octet-stream' },
+                slice,
+                45000
+              );
               if (!partRes.ok) {
                 // Single automatic retry for mobile Wi-Fi resilience
-                partRes = await fetch(`/api/cloud/save/${sessionId}/part/${p}`, {
-                  method: 'PUT',
-                  headers: { 'X-Nanodaw-CSRF': '1', 'Content-Type': 'application/octet-stream' },
-                  credentials: 'same-origin',
-                  body: slice
-                });
+                retried = true;
+                partRes = await fetchPutWithTimeout(
+                  `/api/cloud/save/${sessionId}/part/${p}`,
+                  { 'X-Nanodaw-CSRF': '1', 'Content-Type': 'application/octet-stream' },
+                  slice,
+                  45000
+                );
               }
               const partJson = await partRes.json();
               if (!partRes.ok || !partJson.ok) {
                 throw new Error(partJson.error || `Failed uploading part ${p}/${totalParts}`);
               }
               completedParts.push({ partNumber: p, etag: partJson.etag });
+              logCloudDiag('CLOUD_SAVE_PART_UPLOADED', {
+                partNumber: p,
+                totalParts,
+                partBytes: end - start,
+                retried,
+                elapsedMs: Number((performance.now() - partT0).toFixed(1))
+              });
             }
           } else {
+            const putT0 = performance.now();
             if (cloudSaveProgressText) {
               cloudSaveProgressText.textContent = `Uploading ${formatBytes(blob.size)} to NANOdaw Cloud...`;
             }
-            const putRes = await fetch(`/api/cloud/save/${sessionId}`, {
-              method: 'PUT',
-              headers: { 'X-Nanodaw-CSRF': '1', 'Content-Type': 'application/zip' },
-              credentials: 'same-origin',
-              body: blob
-            });
+            const putRes = await fetchPutWithTimeout(
+              `/api/cloud/save/${sessionId}`,
+              { 'X-Nanodaw-CSRF': '1', 'Content-Type': 'application/zip' },
+              blob,
+              45000
+            );
             const putJson = await putRes.json();
             if (!putRes.ok || !putJson.ok) {
               throw new Error(putJson.error || 'Failed uploading archive to cloud.');
             }
+            logCloudDiag('CLOUD_SAVE_PUT_DONE', {
+              byteSize: blob.size,
+              elapsedMs: Number((performance.now() - putT0).toFixed(1))
+            });
           }
 
           if (cloudSaveProgressText) cloudSaveProgressText.textContent = 'Finalizing cloud version...';
@@ -1071,6 +1182,13 @@
           const savedId = commitRes.data.projectId;
           const backupFile = commitRes.data.preservedBackupFilename;
           if (commitRes.data.user) currentUser = commitRes.data.user;
+
+          endCloudFileOp('completed', {
+            projectId: savedId,
+            projectName: savedName,
+            byteSize: blob.size,
+            preservedBackupFilename: backupFile || null
+          });
 
           state.clearUnsavedChanges();
           state.suppressUrlSync = false;
@@ -1092,6 +1210,10 @@
           showToast(toastMsg, 'success', 4200);
         } catch (err) {
           console.error('[Cloud Save] Error:', err);
+          endCloudFileOp('error', {
+            projectName: cleanName,
+            error: err && err.message ? err.message : String(err)
+          });
           showToast(`Cloud save failed: ${err.message}`, 'error', 5000);
         } finally {
           cloudSaveInFlight = false;
@@ -1105,13 +1227,40 @@
     // 5. CLOUD OPEN, ALL-PROJECTS DIALOG, & DUAL DELETE MODES
     // =========================================================================
     async function downloadAndLoadCloudStream(fetchUrl, options = {}) {
+      const dlT0 = performance.now();
+      beginCloudFileOp('cloud_open', {
+        fetchUrl,
+        projectName: options.projectName || null,
+        projectId: options.projectId || null,
+        isShare: Boolean(options.sharedToken)
+      });
+
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const connectTimer = ctrl
+        ? setTimeout(() => {
+            logCloudDiag('CLOUD_LOAD_CONNECT_TIMEOUT', { fetchUrl, timeoutMs: 25000 }, 'error');
+            ctrl.abort();
+          }, 25000)
+        : null;
+
       try {
         closeFileDialog();
         if (cloudProjectsDialog && cloudProjectsDialog.open) cloudProjectsDialog.close();
-        setLoading(true, 'Downloading from NANOdaw Cloud...', 18);
+        setLoading(true, 'Connecting to NANOdaw Cloud...', 14);
 
-        const res = await fetch(fetchUrl, { credentials: 'same-origin', cache: 'no-store' });
+        let res;
+        try {
+          res = await fetch(fetchUrl, {
+            credentials: 'same-origin',
+            cache: 'no-store',
+            signal: ctrl ? ctrl.signal : undefined
+          });
+        } finally {
+          if (connectTimer) clearTimeout(connectTimer);
+        }
+
         if (res.status === 401 && options.cloudNameForLoginPrompt) {
+          endCloudFileOp('auth_required', { status: 401, projectName: options.cloudNameForLoginPrompt });
           setLoading(false);
           openAccountSignInFlow(
             { target: 'cloud-url', cloudProjectName: options.cloudNameForLoginPrompt },
@@ -1133,11 +1282,102 @@
         const headerProjName = rawHeaderName ? decodeURIComponent(rawHeaderName) : (options.projectName || 'Cloud Project');
         const backupNumStr = res.headers.get('X-Nanodaw-Is-Backup') || '0';
         const isBackup = backupNumStr !== '0';
+        const totalBytes = Math.max(0, parseInt(res.headers.get('Content-Length') || '0', 10) || 0);
 
-        const buf = await res.arrayBuffer();
-        const u8 = new Uint8Array(buf);
+        logCloudDiag('CLOUD_LOAD_HEADERS', {
+          status: res.status,
+          projectId: headerProjId,
+          projectName: headerProjName,
+          isBackup,
+          contentLength: totalBytes || null
+        });
+
+        let u8;
+        if (res.body && typeof res.body.getReader === 'function') {
+          const reader = res.body.getReader();
+          const chunks = [];
+          let receivedBytes = 0;
+          let lastUiMs = 0;
+          let nextPctMilestone = 25;
+          let nextByteMilestone = 10 * 1024 * 1024;
+          const STALL_MS = 25000;
+
+          while (true) {
+            let stallTimer = null;
+            const readOutcome = await Promise.race([
+              reader.read(),
+              new Promise((_, reject) => {
+                stallTimer = setTimeout(() => {
+                  reject(new Error(`Cloud download stalled after ${formatBytes(receivedBytes)} (25s inactivity timeout)`));
+                }, STALL_MS);
+              })
+            ]).finally(() => {
+              if (stallTimer) clearTimeout(stallTimer);
+            }).catch((readErr) => {
+              try { reader.cancel(); } catch (_) {}
+              if (ctrl) { try { ctrl.abort(); } catch (_) {} }
+              logCloudDiag('CLOUD_LOAD_STREAM_STALL', {
+                receivedBytes,
+                totalBytes: totalBytes || null,
+                error: readErr && readErr.message ? readErr.message : String(readErr)
+              }, 'error');
+              throw readErr;
+            });
+
+            if (readOutcome.done) break;
+            const chunk = readOutcome.value;
+            if (chunk && chunk.byteLength > 0) {
+              chunks.push(chunk);
+              receivedBytes += chunk.byteLength;
+
+              const nowMs = performance.now();
+              if (nowMs - lastUiMs >= 110) {
+                lastUiMs = nowMs;
+                if (totalBytes > 0) {
+                  const pct = Math.min(44, Math.round(16 + (receivedBytes / totalBytes) * 28));
+                  setLoading(true, `Downloading "${headerProjName}" (${formatBytes(receivedBytes)} / ${formatBytes(totalBytes)})...`, pct);
+                } else {
+                  setLoading(true, `Downloading "${headerProjName}" (${formatBytes(receivedBytes)})...`, 28);
+                }
+              }
+
+              if (totalBytes > 0) {
+                const streamPct = Math.floor((receivedBytes / totalBytes) * 100);
+                if (streamPct >= nextPctMilestone && nextPctMilestone <= 75) {
+                  logCloudDiag('CLOUD_LOAD_PROGRESS', {
+                    pct: streamPct,
+                    receivedBytes,
+                    totalBytes
+                  });
+                  while (nextPctMilestone <= streamPct) nextPctMilestone += 25;
+                }
+              } else if (receivedBytes >= nextByteMilestone) {
+                logCloudDiag('CLOUD_LOAD_PROGRESS', { receivedBytes });
+                nextByteMilestone += 10 * 1024 * 1024;
+              }
+            }
+          }
+
+          u8 = new Uint8Array(receivedBytes);
+          let off = 0;
+          for (let i = 0; i < chunks.length; i++) {
+            u8.set(chunks[i], off);
+            off += chunks[i].byteLength;
+          }
+        } else {
+          setLoading(true, `Downloading "${headerProjName}"...`, 24);
+          const buf = await res.arrayBuffer();
+          u8 = new Uint8Array(buf);
+        }
+
+        logCloudDiag('CLOUD_LOAD_DOWNLOADED', {
+          projectName: headerProjName,
+          bytes: u8.byteLength,
+          downloadMs: Number((performance.now() - dlT0).toFixed(1))
+        });
 
         await loadArchiveBytesIntoTimeline(u8, {
+          _managedByParentFileOp: true,
           archiveName: `${headerProjName}.nanodaw`,
           preserveCurrentHash: Boolean(options.preserveCurrentHash),
           overrideTitle: headerProjName,
@@ -1151,6 +1391,13 @@
           }
         });
 
+        endCloudFileOp('completed', {
+          projectId: headerProjId,
+          projectName: headerProjName,
+          bytes: u8.byteLength,
+          isBackup
+        });
+
         if (isBackup) {
           // Mark as modified so re-saving to Cloud promotes this historical .vN backup cleanly if desired
           state.markUnsavedEdit('restored_cloud_backup');
@@ -1158,9 +1405,17 @@
         }
         return true;
       } catch (err) {
+        if (connectTimer) clearTimeout(connectTimer);
+        const cleanErrMsg = (err && err.name === 'AbortError')
+          ? 'Connection to NANOdaw Cloud timed out after 25s'
+          : (err && err.message ? err.message : String(err));
         console.error('[Cloud Open] Error:', err);
+        endCloudFileOp('error', {
+          fetchUrl,
+          error: cleanErrMsg
+        });
         setLoading(false);
-        showToast(`Cloud open failed: ${err.message}`, 'error', 5000);
+        showToast(`Cloud open failed: ${cleanErrMsg}`, 'error', 5000);
         return false;
       }
     }
@@ -1219,18 +1474,37 @@
 
     async function reloadAndRenderAllCloudProjects() {
       if (!cloudAllProjectsList || !currentUser) return;
+      const t0 = performance.now();
       const includeBackups = Boolean(chkIncludeCloudBackups && chkIncludeCloudBackups.checked);
       cloudAllProjectsList.innerHTML = '<div class="cloud-recent-empty">Loading cloud projects...</div>';
+      logCloudDiag('CLOUD_PROJECTS_LIST_START', { includeBackups });
 
-      const { ok, data } = await apiFetchJson(`/api/cloud/projects?includeBackups=${includeBackups ? '1' : '0'}`);
-      if (!ok || !data) {
-        cloudAllProjectsList.innerHTML = '<div class="cloud-recent-empty">Failed to load cloud projects.</div>';
-        return;
+      try {
+        const { ok, data } = await apiFetchJson(`/api/cloud/projects?includeBackups=${includeBackups ? '1' : '0'}`);
+        if (!ok || !data) {
+          logCloudDiag('CLOUD_PROJECTS_LIST_ERROR', {
+            includeBackups,
+            error: (data && data.error) || 'Failed to load cloud projects'
+          }, 'warn');
+          cloudAllProjectsList.innerHTML = '<div class="cloud-recent-empty">Failed to load cloud projects.</div>';
+          return;
+        }
+        cachedProjects = data.projects || [];
+        cachedRecentProjects = data.recent || cachedProjects.slice(0, 3);
+        logCloudDiag('CLOUD_PROJECTS_LIST_DONE', {
+          includeBackups,
+          projectCount: cachedProjects.length,
+          elapsedMs: Number((performance.now() - t0).toFixed(1))
+        });
+        renderRecentCloudShortcuts();
+        renderFilteredAllProjectsList();
+      } catch (err) {
+        logCloudDiag('CLOUD_PROJECTS_LIST_ERROR', {
+          includeBackups,
+          error: err && err.message ? err.message : String(err)
+        }, 'error');
+        cloudAllProjectsList.innerHTML = `<div class="cloud-recent-empty">${err && err.message ? err.message : 'Failed to load cloud projects.'}</div>`;
       }
-      cachedProjects = data.projects || [];
-      cachedRecentProjects = data.recent || cachedProjects.slice(0, 3);
-      renderRecentCloudShortcuts();
-      renderFilteredAllProjectsList();
     }
 
     function renderFilteredAllProjectsList() {

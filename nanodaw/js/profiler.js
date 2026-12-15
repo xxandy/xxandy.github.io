@@ -50,10 +50,15 @@
     MASTER_VOLUME: 33,
     TRACK_SELECT: 34,
 
-    // Project & Chunks
+    // Project, File I/O, Codecs & Cloud
     PROJECT_LOAD: 40,
     CHUNK_DECODE_START: 41,
     CHUNK_DECODE_END: 42,
+    FILE_LOAD: 43,
+    FILE_SAVE: 44,
+    AUDIO_ENCODE: 45,
+    AUDIO_DECODE: 46,
+    CLOUD_IO: 47,
 
     // Markers
     MARKER_ADD: 50,
@@ -133,6 +138,11 @@
     40: 'PROJECT_LOAD',
     41: 'CHUNK_DECODE_START',
     42: 'CHUNK_DECODE_END',
+    43: 'FILE_LOAD',
+    44: 'FILE_SAVE',
+    45: 'AUDIO_ENCODE',
+    46: 'AUDIO_DECODE',
+    47: 'CLOUD_IO',
 
     50: 'MARKER_ADD',
     51: 'MARKER_UPDATE',
@@ -230,6 +240,8 @@
       this.maxDiagLogs = 600;
       this.diagSeq = 0;
       this.recordingSession = null;
+      this.activeFileOp = null;
+      this.recentFileOps = [];
       this._lastPersistMs = 0;
 
       // Pre-allocated zero-GC TypedArray streaming buffer telemetry (~36 KB fixed static RAM)
@@ -624,6 +636,7 @@
         const payload = {
           savedAt: new Date().toISOString(),
           session: this.recordingSession,
+          activeFileOp: this.activeFileOp,
           totalDiagSeq: this.diagSeq,
           entries: recentEntries
         };
@@ -686,6 +699,91 @@
       this.logDiag(`REC_SESSION_${String(status).toUpperCase()}`, detail, {
         stepId: status === 'error' ? STEP.REC_ERROR : STEP.REC_STOP_COMPLETE,
         phase: PHASE.END,
+        forcePersist: true
+      });
+    }
+
+    /**
+     * Begin a sparing interactive-level File / Cloud / Codec diagnostic operation.
+     * Persists active stage so downloading logs mid-hang immediately exposes the exact stuck step.
+     */
+    beginFileOp(kind, meta = {}) {
+      const nowPerf = performance.now();
+      const opId = `fio_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      // If an earlier file op never reached endFileOp, archive it as interrupted
+      if (this.activeFileOp && this.activeFileOp.status === 'in_progress') {
+        this.recentFileOps.push({
+          ...this.activeFileOp,
+          status: 'superseded',
+          elapsedMs: Number((nowPerf - this.activeFileOp.startedPerfMs).toFixed(2))
+        });
+        if (this.recentFileOps.length > 30) this.recentFileOps.shift();
+      }
+      this.activeFileOp = {
+        opId,
+        kind,
+        status: 'in_progress',
+        startedAt: new Date().toISOString(),
+        startedPerfMs: Number(nowPerf.toFixed(2)),
+        updatedAt: new Date().toISOString(),
+        currentStage: 'BEGIN',
+        meta
+      };
+      const stepId = String(kind || '').includes('save') ? STEP.FILE_SAVE : (String(kind || '').includes('cloud') ? STEP.CLOUD_IO : STEP.FILE_LOAD);
+      this.logDiag(`FILE_OP_BEGIN:${kind}`, { opId, ...meta }, {
+        opType: OP.PROJECT,
+        stepId,
+        phase: PHASE.START,
+        forcePersist: true
+      });
+      return opId;
+    }
+
+    stageFileOp(stage, detail = {}, options = {}) {
+      if (this.activeFileOp) {
+        this.activeFileOp.currentStage = stage;
+        this.activeFileOp.updatedAt = new Date().toISOString();
+        this.activeFileOp.lastDetail = detail;
+      }
+      return this.logDiag(stage, {
+        opId: this.activeFileOp ? this.activeFileOp.opId : null,
+        ...detail
+      }, {
+        opType: OP.PROJECT,
+        ...options
+      });
+    }
+
+    endFileOp(status = 'completed', summary = {}) {
+      const nowPerf = performance.now();
+      let elapsedMs = 0;
+      let kind = 'unknown';
+      let opId = null;
+      if (this.activeFileOp) {
+        elapsedMs = Number((nowPerf - this.activeFileOp.startedPerfMs).toFixed(2));
+        kind = this.activeFileOp.kind;
+        opId = this.activeFileOp.opId;
+        this.recentFileOps.push({
+          ...this.activeFileOp,
+          status,
+          endedAt: new Date().toISOString(),
+          elapsedMs,
+          summary
+        });
+        if (this.recentFileOps.length > 30) this.recentFileOps.shift();
+        this.activeFileOp = null;
+      }
+      const stepId = String(kind).includes('save') ? STEP.FILE_SAVE : (String(kind).includes('cloud') ? STEP.CLOUD_IO : STEP.FILE_LOAD);
+      this.logDiag(`FILE_OP_${String(status).toUpperCase()}:${kind}`, {
+        opId,
+        elapsedMs,
+        ...summary
+      }, {
+        level: status === 'error' ? 'error' : 'info',
+        opType: OP.PROJECT,
+        stepId,
+        phase: PHASE.END,
+        duration: elapsedMs,
         forcePersist: true
       });
     }
@@ -927,6 +1025,8 @@
       this.diagLogs = [];
       this.diagSeq = 0;
       this.recordingSession = null;
+      this.activeFileOp = null;
+      this.recentFileOps = [];
       this._outWrite = 0;
       this._outStats = this._makeEmptyOutStats();
       this._prevOutPerfMs = 0;
@@ -1071,6 +1171,13 @@
           totalOps: this.currentOpId,
           ...extraMeta
         },
+        fileIoDiagnostics: {
+          activeFileOp: this.activeFileOp ? {
+            ...this.activeFileOp,
+            elapsedMsAtExport: Number((performance.now() - this.activeFileOp.startedPerfMs).toFixed(2))
+          } : null,
+          recentFileOps: this.recentFileOps
+        },
         recordingDiagnostics: {
           activeSession: this.recordingSession,
           diagCount: this.diagLogs.length,
@@ -1096,7 +1203,8 @@
         data.recordingDiagnostics.persistedLastSession
       );
       const hasStream = Boolean(this._outWrite > 0 || this._chunkWrite > 0 || this._ltWrite > 0 || this._lastWorkletStreamTelemetry);
-      if (!data || (data.events.length === 0 && !hasDiag && !hasStream)) {
+      const hasFileOps = Boolean(this.activeFileOp || this.recentFileOps.length > 0);
+      if (!data || (data.events.length === 0 && !hasDiag && !hasStream && !hasFileOps)) {
         return { success: false, message: 'No activity recorded yet.' };
       }
 

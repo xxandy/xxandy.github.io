@@ -837,6 +837,23 @@ class AudioEngine {
     }
   }
 
+  _logIoDiag(stage, detail = {}, level = 'info', stepKey = 'FILE_LOAD') {
+    if (typeof window !== 'undefined' && window.zoomProfiler) {
+      const steps = window.PROFILER_STEP || {};
+      const ops = window.PROFILER_OP || {};
+      const opts = {
+        level,
+        opType: ops.PROJECT || 7,
+        stepId: steps[stepKey] || steps.FILE_LOAD
+      };
+      if (window.zoomProfiler.activeFileOp && typeof window.zoomProfiler.stageFileOp === 'function') {
+        window.zoomProfiler.stageFileOp(stage, detail, opts);
+      } else if (typeof window.zoomProfiler.logDiag === 'function') {
+        window.zoomProfiler.logDiag(stage, detail, opts);
+      }
+    }
+  }
+
   /**
    * Decode an ArrayBuffer without requiring an active output AudioContext.
    * Preserves native sampleRate for pre-gesture OfflineAudioContext decodes and automatically falls back
@@ -853,6 +870,11 @@ class AudioEngine {
 
     const tryFlacWasmFallback = (origErr) => {
       if (isFlac && !options.detachInput && typeof window !== 'undefined' && window.FlacCodec && typeof window.FlacCodec.decodeFlacToAudioBuffer === 'function') {
+        this._logIoDiag('DECODE_AUDIO_FLAC_WASM_FALLBACK', {
+          byteLength: u8.byteLength,
+          detectedSr,
+          reason: origErr && origErr.message ? origErr.message : String(origErr || 'native_decode_failed')
+        }, 'info', 'AUDIO_DECODE');
         return window.FlacCodec.decodeFlacToAudioBuffer(u8, this.audioCtx);
       }
       return Promise.reject(origErr || new Error('decodeAudioData failed'));
@@ -872,10 +894,25 @@ class AudioEngine {
       // Avoid duplicating large video ArrayBuffers in RAM when caller specifies detachInput: true
       const bufferForDecode = (options && options.detachInput && !isFlac) ? arrayBuffer : arrayBuffer.slice(0);
       let isSettled = false;
+      const timeoutMs = (options && options.timeoutMs) || 12000;
+      const watchdog = setTimeout(() => {
+        if (!isSettled) {
+          this._logIoDiag('DECODE_AUDIO_WATCHDOG_TIMEOUT', {
+            timeoutMs,
+            byteLength: u8.byteLength,
+            isFlac,
+            detectedSr,
+            ctxType: decodeCtx === this.audioCtx ? 'AudioContext' : 'OfflineAudioContext',
+            ctxState: decodeCtx.state || 'unknown'
+          }, 'warn', 'AUDIO_DECODE');
+          onError(new Error(`Browser audio decoder timed out after ${Math.round(timeoutMs / 1000)}s`));
+        }
+      }, timeoutMs);
 
       const onSuccess = (decoded) => {
         if (!isSettled) {
           isSettled = true;
+          clearTimeout(watchdog);
           resolve(decoded);
         }
       };
@@ -883,6 +920,7 @@ class AudioEngine {
       const onError = (err) => {
         if (!isSettled) {
           isSettled = true;
+          clearTimeout(watchdog);
           tryFlacWasmFallback(err).then(resolve, reject);
         }
       };
@@ -971,6 +1009,13 @@ class AudioEngine {
     const rawTracks = project.tracks || [];
     const defaultDuration = (this.state && this.state.getProjectDuration) ? this.state.getProjectDuration() : 266.0;
     const CHUNK_DURATION = 20.0;
+
+    this._logIoDiag('TRACKS_LOAD_INIT', {
+      title: project.title || 'Untitled',
+      trackCount: rawTracks.length,
+      preloadedCount: (preloadedAssetsByIndex && typeof preloadedAssetsByIndex.size === 'number') ? preloadedAssetsByIndex.size : 0,
+      targetPlayhead: Number(targetPlayhead.toFixed(3))
+    }, 'info', 'FILE_LOAD');
 
     // 1. Immediately instantiate all track structures & 20s chunk blocks
     for (let index = 0; index < rawTracks.length; index++) {
@@ -1096,6 +1141,7 @@ class AudioEngine {
    * Background loader: decodes initial chunk across all tracks in parallel, then streams rest
    */
   async startBackgroundChunkStreaming(initialPlayhead = 0) {
+    const streamT0 = performance.now();
     const CHUNK_DURATION = 20.0;
     const targetChunkIdx = Math.floor(initialPlayhead / CHUNK_DURATION);
 
@@ -1105,6 +1151,14 @@ class AudioEngine {
       return this.decodeTrackChunk(t.index, k);
     });
     await Promise.all(initialPromises);
+
+    if (this.tracks.length > 0) {
+      this._logIoDiag('TRACKS_INITIAL_CHUNKS_READY', {
+        trackCount: this.tracks.length,
+        initialChunkIdx: targetChunkIdx,
+        elapsedMs: Number((performance.now() - streamT0).toFixed(1))
+      }, 'info', 'AUDIO_DECODE');
+    }
 
     this.emit('initial_playback_ready', { time: initialPlayhead });
 
@@ -1131,6 +1185,13 @@ class AudioEngine {
           break;
         }
       }
+    }
+
+    if (this.tracks.length > 0) {
+      this._logIoDiag('TRACKS_ALL_CHUNKS_DECODED', {
+        trackCount: this.tracks.length,
+        totalElapsedMs: Number((performance.now() - streamT0).toFixed(1))
+      }, 'info', 'AUDIO_DECODE');
     }
 
     this.emit('all_chunks_completed');
@@ -1301,6 +1362,16 @@ class AudioEngine {
           trackIndex: track.index,
           extraData: chunkIndex
         });
+      }
+      const isInitialMilestone = !track._loggedInitialDecode;
+      if (isInitialMilestone) {
+        track._loggedInitialDecode = true;
+        this._logIoDiag('TRACK_INITIAL_DECODE_START', {
+          trackIndex: track.index,
+          chunkIndex,
+          name: track.name,
+          format: track.sourceFormat || (track.isVideoSource ? 'video' : 'stream')
+        }, 'info', 'AUDIO_DECODE');
       }
       try {
         const bytes = (!track.fullAudioBuffer && track.loader) ? await track.loader.ensureBuffer() : (track.loader ? track.loader.fullBuffer : null);
@@ -1505,6 +1576,17 @@ class AudioEngine {
           });
         }
 
+        if (isInitialMilestone) {
+          this._logIoDiag('TRACK_INITIAL_DECODE_DONE', {
+            trackIndex: track.index,
+            chunkIndex,
+            name: track.name,
+            format: track.sourceFormat || (track.isVideoSource ? 'video-pcm' : 'stream'),
+            durationSec: Number((track.duration || 0).toFixed(2)),
+            elapsedMs: Number((performance.now() - _chunkDecodeStart).toFixed(1))
+          }, 'info', 'AUDIO_DECODE');
+        }
+
         // If currently playing, seamlessly schedule this newly ready chunk if within 2-chunk lookahead!
         if (this.isPlaying) {
           const relTime = Math.max(0, this.getRenderPlayheadPosition() - track.offset);
@@ -1517,6 +1599,12 @@ class AudioEngine {
         return chunk;
       } catch (err) {
         console.warn(`Failed decoding track ${trackIndex} chunk ${chunkIndex}:`, err);
+        this._logIoDiag('TRACK_CHUNK_DECODE_ERROR', {
+          trackIndex,
+          chunkIndex,
+          name: track.name,
+          error: err && err.message ? err.message : String(err)
+        }, 'error', 'AUDIO_DECODE');
         chunk.status = 'error';
         chunk.decodePromise = null;
         this.emit('chunk_error', { trackIndex, chunkIndex, error: err.message });
@@ -2524,60 +2612,106 @@ class AudioEngine {
    */
   async extractAudioFromMediaFile(file) {
     if (!file) throw new Error('No media file provided.');
+    const t0 = performance.now();
     const filename = String(file.name || 'Imported Track');
     const isVideo = this._isVideoPathOrMime(filename, file.type || '');
-    const ab = await file.arrayBuffer();
+    this._logIoDiag('MEDIA_EXTRACT_START', {
+      filename,
+      byteSize: file.size || 0,
+      mime: file.type || '',
+      isVideo
+    }, 'info', 'AUDIO_DECODE');
 
-    if (isVideo) {
+    try {
+      const ab = await file.arrayBuffer();
+
+      if (isVideo) {
+        let audioBuffer;
+        let usedVideoElementFallback = false;
+        try {
+          audioBuffer = await this.decodeAudio(ab, { detachInput: true });
+        } catch (err) {
+          usedVideoElementFallback = true;
+          audioBuffer = await this._fallbackExtractAudioViaVideoElement(file, err);
+        }
+        if (!audioBuffer || audioBuffer.length === 0) {
+          throw new Error(`"${filename}" contains no audible audio samples.`);
+        }
+        this._logIoDiag('MEDIA_EXTRACT_DONE', {
+          filename,
+          isVideo: true,
+          usedVideoElementFallback,
+          sampleRate: audioBuffer.sampleRate,
+          channels: audioBuffer.numberOfChannels,
+          durationSec: Number(audioBuffer.duration.toFixed(2)),
+          elapsedMs: Number((performance.now() - t0).toFixed(1))
+        }, 'info', 'AUDIO_DECODE');
+        return {
+          audioBuffer,
+          isVideo: true,
+          sourceBytes: null,
+          sourceFormat: null,
+          sourceBitDepth: null
+        };
+      }
+
+      // Standalone audio file
+      const u8 = new Uint8Array(ab);
+      let detected = null;
+      if (typeof window !== 'undefined' && window.FlacCodec && typeof window.FlacCodec.detectAudioFormatInfo === 'function') {
+        detected = window.FlacCodec.detectAudioFormatInfo(u8);
+      }
+      const fmt = (detected && detected.format) || this._inferAudioFormatFromPath(filename);
+      const keepCompressed = (fmt === 'mp3' || fmt === 'flac');
+
       let audioBuffer;
-      try {
-        audioBuffer = await this.decodeAudio(ab, { detachInput: true });
-      } catch (err) {
-        audioBuffer = await this._fallbackExtractAudioViaVideoElement(file, err);
+      if (keepCompressed) {
+        // decodeAudio slices internally when detachInput is false, keeping u8 intact for Smart-Hybrid pass-through
+        audioBuffer = await this.decodeAudio(ab, { detachInput: false });
+        this._logIoDiag('MEDIA_EXTRACT_DONE', {
+          filename,
+          isVideo: false,
+          keptCompressedFormat: fmt,
+          sampleRate: audioBuffer.sampleRate,
+          channels: audioBuffer.numberOfChannels,
+          durationSec: Number(audioBuffer.duration.toFixed(2)),
+          elapsedMs: Number((performance.now() - t0).toFixed(1))
+        }, 'info', 'AUDIO_DECODE');
+        return {
+          audioBuffer,
+          isVideo: false,
+          sourceBytes: u8,
+          sourceFormat: fmt,
+          sourceBitDepth: (detected && detected.bitDepth) || null
+        };
       }
-      if (!audioBuffer || audioBuffer.length === 0) {
-        throw new Error(`"${filename}" contains no audible audio samples.`);
-      }
+
+      // WAV, M4A, AAC, OGG, OPUS, AIFF: store only decoded PCM samples in the project
+      audioBuffer = await this.decodeAudio(ab, { detachInput: true });
+      this._logIoDiag('MEDIA_EXTRACT_DONE', {
+        filename,
+        isVideo: false,
+        keptCompressedFormat: null,
+        sampleRate: audioBuffer.sampleRate,
+        channels: audioBuffer.numberOfChannels,
+        durationSec: Number(audioBuffer.duration.toFixed(2)),
+        elapsedMs: Number((performance.now() - t0).toFixed(1))
+      }, 'info', 'AUDIO_DECODE');
       return {
         audioBuffer,
-        isVideo: true,
+        isVideo: false,
         sourceBytes: null,
         sourceFormat: null,
         sourceBitDepth: null
       };
+    } catch (err) {
+      this._logIoDiag('MEDIA_EXTRACT_ERROR', {
+        filename,
+        isVideo,
+        error: err && err.message ? err.message : String(err)
+      }, 'error', 'AUDIO_DECODE');
+      throw err;
     }
-
-    // Standalone audio file
-    const u8 = new Uint8Array(ab);
-    let detected = null;
-    if (typeof window !== 'undefined' && window.FlacCodec && typeof window.FlacCodec.detectAudioFormatInfo === 'function') {
-      detected = window.FlacCodec.detectAudioFormatInfo(u8);
-    }
-    const fmt = (detected && detected.format) || this._inferAudioFormatFromPath(filename);
-    const keepCompressed = (fmt === 'mp3' || fmt === 'flac');
-
-    let audioBuffer;
-    if (keepCompressed) {
-      // decodeAudio slices internally when detachInput is false, keeping u8 intact for Smart-Hybrid pass-through
-      audioBuffer = await this.decodeAudio(ab, { detachInput: false });
-      return {
-        audioBuffer,
-        isVideo: false,
-        sourceBytes: u8,
-        sourceFormat: fmt,
-        sourceBitDepth: (detected && detected.bitDepth) || null
-      };
-    }
-
-    // WAV, M4A, AAC, OGG, OPUS, AIFF: store only decoded PCM samples in the project
-    audioBuffer = await this.decodeAudio(ab, { detachInput: true });
-    return {
-      audioBuffer,
-      isVideo: false,
-      sourceBytes: null,
-      sourceFormat: null,
-      sourceBitDepth: null
-    };
   }
 
   /**
@@ -2929,12 +3063,19 @@ class AudioEngine {
    * Export Full Mix applying volume, mute, and solo settings (supports FLAC 16/24-bit, WAV 16/24-bit, MP3 192k)
    */
   async exportFullMix(format = 'flac', bitDepth = 16) {
+    const t0 = performance.now();
     const slugFn = (typeof window !== 'undefined' && window.ProjectBundle && window.ProjectBundle.slugifyName)
       ? window.ProjectBundle.slugifyName
       : (s) => String(s || 'nanodaw-mix').replace(/[\s/\\:]+/g, '_');
     const projectSlug = slugFn(this.state?.project?.title || 'nanodaw-mix', 'nanodaw-mix');
     const tracks = this.tracks;
     if (!tracks || tracks.length === 0) throw new Error('No tracks available to export');
+
+    this._logIoDiag('MIX_EXPORT_START', {
+      format,
+      bitDepth,
+      trackCount: tracks.length
+    }, 'info', 'AUDIO_ENCODE');
 
     const trackBuffers = [];
     let maxEndSec = 0;
@@ -2988,6 +3129,14 @@ class AudioEngine {
     const rendered = await offlineCtx.startRendering();
     const { blob, ext, depthSuffix } = await this._encodeBufferByFormat(rendered, format, bitDepth);
     const filename = `${projectSlug}_full-mix${depthSuffix}.${ext}`;
+    this._logIoDiag('MIX_EXPORT_DONE', {
+      filename,
+      format: ext,
+      bitDepth,
+      outBytes: blob.size,
+      durationSec: Number(rendered.duration.toFixed(2)),
+      elapsedMs: Number((performance.now() - t0).toFixed(1))
+    }, 'info', 'AUDIO_ENCODE');
     return { blob, filename };
   }
 
@@ -2995,8 +3144,16 @@ class AudioEngine {
    * Export individual track stem preceded with sample-accurate silence and amplitude ramp (FLAC 16/24, WAV 16/24, MP3)
    */
   async exportTrack(trackIndex, format = 'flac', bitDepth = 16) {
+    const t0 = performance.now();
     const track = this.tracks[trackIndex];
     if (!track) throw new Error(`Track ${trackIndex} not found`);
+
+    this._logIoDiag('STEM_EXPORT_START', {
+      trackIndex,
+      trackName: track.name,
+      format,
+      bitDepth
+    }, 'info', 'AUDIO_ENCODE');
 
     const slugFn = (typeof window !== 'undefined' && window.ProjectBundle && window.ProjectBundle.slugifyName)
       ? window.ProjectBundle.slugifyName
@@ -3039,6 +3196,15 @@ class AudioEngine {
 
     const { blob, ext, depthSuffix } = await this._encodeBufferByFormat(outBuffer, format, bitDepth);
     const filename = `${projectSlug}_${trackSlug}_offset_${rawOffsetSec.toFixed(2)}s${depthSuffix}.${ext}`;
+    this._logIoDiag('STEM_EXPORT_DONE', {
+      trackIndex,
+      trackName: track.name,
+      filename,
+      format: ext,
+      bitDepth,
+      outBytes: blob.size,
+      elapsedMs: Number((performance.now() - t0).toFixed(1))
+    }, 'info', 'AUDIO_ENCODE');
     return { blob, filename };
   }
 
@@ -3071,6 +3237,14 @@ class AudioEngine {
     const zipEntries = [];
     let passthroughCount = 0;
     let encodedCount = 0;
+    const bundleT0 = performance.now();
+
+    this._logIoDiag('BUNDLE_EXPORT_START', {
+      projectTitle,
+      trackCount: tracks.length,
+      targetFormat,
+      targetBitDepth
+    }, 'info', 'FILE_SAVE');
 
     for (let i = 0; i < tracks.length; i++) {
       const track = tracks[i];
@@ -3192,6 +3366,21 @@ class AudioEngine {
       const trkSlug = PB.slugifyName(track.name || `track-${numStr}`, `track-${numStr}`);
       const bundleRelPath = `tracks/t${numStr}_${track.trackId}_${trkSlug}.${outExt}`;
 
+      this._logIoDiag(
+        (hasCleanSource && (track.sourceFormat === 'mp3' || (targetFormat === 'flac' && track.sourceFormat === 'flac' && track.sourceBitDepth === targetBitDepth)))
+          ? 'BUNDLE_TRACK_PASSTHROUGH'
+          : 'BUNDLE_TRACK_ENCODED',
+        {
+          trackIndex: i,
+          name: track.name,
+          format: outExt,
+          bitDepth: outBitDepth,
+          bytes: outBytes ? outBytes.byteLength : 0
+        },
+        'info',
+        'AUDIO_ENCODE'
+      );
+
       zipEntries.push({
         name: bundleRelPath,
         data: outBytes
@@ -3264,6 +3453,15 @@ class AudioEngine {
     const zipBytes = PB.buildProjectZip(allEntries);
     const filename = `${projectSlug}.nanodaw`;
     const blob = new Blob([zipBytes], { type: 'application/octet-stream' });
+
+    this._logIoDiag('BUNDLE_EXPORT_DONE', {
+      filename,
+      trackCount: manifestTracks.length,
+      passthroughCount,
+      encodedCount,
+      totalBytes: zipBytes.byteLength,
+      elapsedMs: Number((performance.now() - bundleT0).toFixed(1))
+    }, 'info', 'FILE_SAVE');
 
     // Saving the entire project resets the unsaved-local-changes flag
     if (this.state && typeof this.state.clearUnsavedChanges === 'function') {

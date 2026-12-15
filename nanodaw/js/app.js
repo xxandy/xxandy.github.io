@@ -200,42 +200,105 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
+  function logAppFileDiag(stage, detail = {}, level = 'info', stepKey = 'FILE_LOAD') {
+    if (!window.zoomProfiler) return;
+    const steps = window.PROFILER_STEP || {};
+    const ops = window.PROFILER_OP || {};
+    const opts = {
+      level,
+      opType: ops.PROJECT || 7,
+      stepId: steps[stepKey] || steps.FILE_LOAD
+    };
+    if (window.zoomProfiler.activeFileOp && typeof window.zoomProfiler.stageFileOp === 'function') {
+      window.zoomProfiler.stageFileOp(stage, detail, opts);
+    } else if (typeof window.zoomProfiler.logDiag === 'function') {
+      window.zoomProfiler.logDiag(stage, detail, opts);
+    }
+  }
+
+  function beginAppFileOp(kind, meta = {}) {
+    if (window.zoomProfiler && typeof window.zoomProfiler.beginFileOp === 'function') {
+      return window.zoomProfiler.beginFileOp(kind, meta);
+    }
+    return null;
+  }
+
+  function endAppFileOp(status = 'completed', summary = {}) {
+    if (window.zoomProfiler && typeof window.zoomProfiler.endFileOp === 'function') {
+      window.zoomProfiler.endFileOp(status, summary);
+    }
+  }
+
   async function loadArchiveBytesIntoTimeline(rawU8, opts = {}) {
-    if (audio && audio.isPlaying) {
-      audio.stop();
+    const ownsFileOp = !opts._managedByParentFileOp;
+    if (ownsFileOp) {
+      beginAppFileOp('archive_open', {
+        archiveName: opts.archiveName || 'project.nanodaw',
+        bytes: rawU8 ? rawU8.byteLength : 0
+      });
     }
-    if (!opts.preserveCurrentHash) {
-      state.suppressUrlSync = false;
-      window.history.replaceState(null, '', window.location.pathname);
-    }
-    if (waveforms && typeof waveforms.clear === 'function') {
-      waveforms.clear();
-    }
-    setLoading(true, 'Unpacking .nanodaw archive...', 45);
-    const unpacked = await window.ProjectBundle.unpackProjectZip(rawU8, {
-      archiveName: opts.archiveName || 'project.nanodaw'
-    });
-    const projectData = unpacked.projectData;
-    if (opts.overrideTitle) {
-      projectData.title = opts.overrideTitle;
-    }
-    const finalTitle = projectData.title || 'Untitled Project';
-    syncHeaderProjectTitle(finalTitle);
+    try {
+      if (audio && audio.isPlaying) {
+        audio.stop();
+      }
+      if (!opts.preserveCurrentHash) {
+        state.suppressUrlSync = false;
+        window.history.replaceState(null, '', window.location.pathname);
+      }
+      if (waveforms && typeof waveforms.clear === 'function') {
+        waveforms.clear();
+      }
+      setLoading(true, 'Unpacking .nanodaw archive...', 45);
+      const unpackT0 = performance.now();
+      logAppFileDiag('ARCHIVE_UNPACK_START', {
+        archiveName: opts.archiveName || 'project.nanodaw',
+        bytes: rawU8 ? rawU8.byteLength : 0
+      });
+      const unpacked = await window.ProjectBundle.unpackProjectZip(rawU8, {
+        archiveName: opts.archiveName || 'project.nanodaw'
+      });
+      const projectData = unpacked.projectData;
+      if (opts.overrideTitle) {
+        projectData.title = opts.overrideTitle;
+      }
+      const finalTitle = projectData.title || 'Untitled Project';
+      logAppFileDiag('ARCHIVE_UNPACK_DONE', {
+        title: finalTitle,
+        trackCount: Array.isArray(projectData.tracks) ? projectData.tracks.length : 0,
+        generatedDescriptor: Boolean(unpacked.generatedDescriptor),
+        unpackMs: Number((performance.now() - unpackT0).toFixed(1))
+      });
+      syncHeaderProjectTitle(finalTitle);
 
-    const srcUrl = opts.sourceUrl || window.location.href;
-    const srcOpts = Object.assign({
-      isLocalBundle: false,
-      isProjectNamed: !state.isPlaceholderProjectTitle(finalTitle)
-    }, opts.sourceOptions || {});
+      const srcUrl = opts.sourceUrl || window.location.href;
+      const srcOpts = Object.assign({
+        isLocalBundle: false,
+        isProjectNamed: !state.isPlaceholderProjectTitle(finalTitle)
+      }, opts.sourceOptions || {});
 
-    state.initProject(projectData, srcUrl, false, srcOpts);
-    isNewProjectSession = false;
+      state.initProject(projectData, srcUrl, false, srcOpts);
+      isNewProjectSession = false;
 
-    applyLoadedProjectAudioPrefs(projectData);
-    const baseUrl = new URL('.', window.location.href).href;
-    await audio.loadProjectTracks(projectData, baseUrl, unpacked.trackAssetsByIndex);
-    setLoading(false);
-    finalizeLoadedTimelineState();
+      applyLoadedProjectAudioPrefs(projectData);
+      const baseUrl = new URL('.', window.location.href).href;
+      await audio.loadProjectTracks(projectData, baseUrl, unpacked.trackAssetsByIndex);
+      setLoading(false);
+      finalizeLoadedTimelineState();
+      if (ownsFileOp) {
+        endAppFileOp('completed', {
+          title: finalTitle,
+          trackCount: audio.tracks ? audio.tracks.length : 0
+        });
+      }
+    } catch (err) {
+      if (ownsFileOp) {
+        endAppFileOp('error', {
+          archiveName: opts.archiveName || 'project.nanodaw',
+          error: err && err.message ? err.message : String(err)
+        });
+      }
+      throw err;
+    }
   }
 
   // --- Load Project (Supports web .nanodaw archives [with or without project.json], cloud:<name>, web .json files, and local file-picker prompts!) ---
@@ -275,13 +338,19 @@ document.addEventListener('DOMContentLoaded', async () => {
       // 2. Fetch web project over HTTP/HTTPS (supports remote .nanodaw archives, audio-only .nanodaw/.zip archives, and .json definitions)
       const cleanPath = rawTarget.split('?')[0].split('#')[0].toLowerCase();
       const looksLikeArchive = cleanPath.endsWith('.nanodaw') || cleanPath.endsWith('.zip');
+      beginAppFileOp('url_open', {
+        target: rawTarget,
+        looksLikeArchive
+      });
       setLoading(true, looksLikeArchive ? 'Downloading .nanodaw archive...' : 'Fetching project...', 10);
 
       const fullUrl = new URL(rawTarget, window.location.href).href;
+      const fetchT0 = performance.now();
       const res = await fetch(fullUrl, { cache: 'no-cache' });
       if (!res.ok) {
         // Fallback if a bare local filename (?project=my-song.nanodaw) was typed without file:// and isn't hosted online
         if (res.status === 404 && !isExplicitRemoteHttp && /\.(?:nanodaw|zip|json)$/i.test(cleanPath) && cleanPath !== 'demo.json') {
+          endAppFileOp('local_picker_redirect', { target: rawTarget, status: 404 });
           await promptLocalProjectPickerOnStartup(rawTarget);
           return;
         }
@@ -291,14 +360,27 @@ document.addEventListener('DOMContentLoaded', async () => {
       const rawBuf = await res.arrayBuffer();
       const rawU8 = new Uint8Array(rawBuf);
       const isBundle = Boolean(window.ProjectBundle && typeof window.ProjectBundle.isZipBytes === 'function' && window.ProjectBundle.isZipBytes(rawU8));
+      logAppFileDiag('URL_FETCH_DONE', {
+        status: res.status,
+        bytes: rawU8.byteLength,
+        isBundle,
+        fetchMs: Number((performance.now() - fetchT0).toFixed(1))
+      });
       if (waveforms && typeof waveforms.clear === 'function') {
         waveforms.clear();
       }
 
       if (isBundle) {
         setLoading(true, 'Unpacking .nanodaw archive...', 45);
+        const unpackT0 = performance.now();
         const unpacked = await window.ProjectBundle.unpackProjectZip(rawU8, { archiveName: rawTarget });
         const projectData = unpacked.projectData;
+        logAppFileDiag('ARCHIVE_UNPACK_DONE', {
+          title: projectData.title || 'Untitled Project',
+          trackCount: Array.isArray(projectData.tracks) ? projectData.tracks.length : 0,
+          generatedDescriptor: Boolean(unpacked.generatedDescriptor),
+          unpackMs: Number((performance.now() - unpackT0).toFixed(1))
+        });
         syncHeaderProjectTitle(projectData.title || 'Untitled Project');
 
         state.initProject(projectData, fullUrl, false, {
@@ -313,6 +395,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       } else {
         const text = new TextDecoder('utf-8').decode(rawU8);
         const projectData = JSON.parse(text);
+        logAppFileDiag('PROJECT_JSON_PARSED', {
+          title: projectData.title || 'Untitled Project',
+          trackCount: Array.isArray(projectData.tracks) ? projectData.tracks.length : 0
+        });
         syncHeaderProjectTitle(projectData.title || 'Untitled Project');
 
         state.initProject(projectData, fullUrl, false);
@@ -323,11 +409,20 @@ document.addEventListener('DOMContentLoaded', async () => {
         await audio.loadProjectTracks(projectData, baseUrl);
       }
 
+      endAppFileOp('completed', {
+        target: rawTarget,
+        isBundle,
+        trackCount: audio.tracks ? audio.tracks.length : 0
+      });
       setLoading(false);
       finalizeLoadedTimelineState();
 
     } catch (err) {
       console.error('Error loading project:', err);
+      endAppFileOp('error', {
+        target: rawTarget,
+        error: err && err.message ? err.message : String(err)
+      });
       setLoading(false);
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         await initEmptyNoneProject(90, false, { suppressUrlUpdate: true });
@@ -700,17 +795,38 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
     const ctxRef = audio.audioCtx;
-    const res = window.zoomProfiler.downloadProfile({
+    const fileDlgEl = document.getElementById('fileDialog');
+    const cloudProjDlgEl = document.getElementById('cloudProjectsDialog');
+    const loadingVisible = Boolean(loadingOverlay && !loadingOverlay.classList.contains('hidden'));
+    const uiSnapshot = {
       triggerSource,
       projectTitle: state.project ? state.project.title : 'untitled',
+      projectSource: state.projectUrl || ':none:',
       trackCount: audio.tracks ? audio.tracks.length : 0,
       currentZoom: timeline.pixelsPerSecond,
+      navigatorOnLine: typeof navigator !== 'undefined' ? navigator.onLine : true,
+      loadingOverlayVisible: loadingVisible,
+      loadingText: loadingVisible && loadingText ? loadingText.textContent : null,
+      fileDialogOpen: Boolean(fileDlgEl && fileDlgEl.open),
+      cloudProjectsDialogOpen: Boolean(cloudProjDlgEl && cloudProjDlgEl.open),
+      cloudSaveBusy: Boolean(cloudController && cloudController.isCloudSaveBusy()),
+      activeFileOpStage: window.zoomProfiler.activeFileOp ? window.zoomProfiler.activeFileOp.currentStage : null,
       audioCtxState: ctxRef ? ctxRef.state : 'none',
       audioCtxSampleRate: ctxRef ? ctxRef.sampleRate : null,
       audioCtxCurrentTime: ctxRef ? Number((ctxRef.currentTime || 0).toFixed(4)) : null
-    });
+    };
+    if (typeof window.zoomProfiler.logDiag === 'function') {
+      window.zoomProfiler.logDiag('DIAG_LOG_EXPORT_REQUESTED', {
+        triggerSource,
+        loadingOverlayVisible: uiSnapshot.loadingOverlayVisible,
+        loadingText: uiSnapshot.loadingText,
+        activeFileOpStage: uiSnapshot.activeFileOpStage,
+        navigatorOnLine: uiSnapshot.navigatorOnLine
+      });
+    }
+    const res = window.zoomProfiler.downloadProfile(uiSnapshot);
     if (res && res.success) {
-      const diagSuffix = res.totalDiag ? `, ${res.totalDiag} rec logs` : '';
+      const diagSuffix = res.totalDiag ? `, ${res.totalDiag} diag logs` : '';
       showToast(`Log saved: ${res.totalEvents} events${diagSuffix}`, 'success', 3500);
       refreshProfileBadgeCount();
     } else {
@@ -724,6 +840,18 @@ document.addEventListener('DOMContentLoaded', async () => {
       triggerProfileDownload('tools_overlay');
     });
   }
+
+  // Discreet overlaid Download-Logs buttons on modal loading / saving / cloud dialogs
+  document.addEventListener('click', (e) => {
+    const logBtn = e.target && typeof e.target.closest === 'function'
+      ? e.target.closest('[data-download-diag-log]')
+      : null;
+    if (!logBtn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const src = logBtn.getAttribute('data-download-diag-log') || 'modal_overlay';
+    triggerProfileDownload(src);
+  });
 
   // Zoom Controls
   const btnZoomIn = document.getElementById('btnZoomIn');
@@ -928,7 +1056,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   // --- File Dialog -> Open Tab Controls & Unsaved Edits Confirmation ---
   const btnLoadRemoteProject = document.getElementById('btnLoadRemoteProject');
   const projectUrlInput = document.getElementById('projectUrlInput');
-  const btnLoadDemo = document.getElementById('btnLoadDemo');
   const btnStartOver = document.getElementById('btnStartOver');
   const jsonFileInput = document.getElementById('jsonFileInput');
   const appendMediaFileInput = document.getElementById('appendMediaFileInput');
@@ -1064,21 +1191,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  if (btnLoadDemo) {
-    btnLoadDemo.addEventListener('click', () => {
-      confirmDiscardUnsavedChanges(
-        { actionLabel: 'Discard & Load Demo', targetPhrase: 'load the built-in demo project' },
-        () => {
-          pendingLocalPromptActive = false;
-          pendingUrlHashOverride = null;
-          state.suppressUrlSync = false;
-          closeFileDialogIfOpen();
-          loadProjectFromUrl('demo.json', { preserveCurrentHash: false });
-        }
-      );
-    });
-  }
-
   function isProjectDescriptorOrArchiveFile(file) {
     if (!file) return false;
     const lowerName = String(file.name || '').toLowerCase().trim();
@@ -1124,6 +1236,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     const decodedTracks = [];
     const failedFiles = [];
 
+    beginAppFileOp(appendToCurrent ? 'media_append' : 'media_import', {
+      fileCount: fileArr.length,
+      append: appendToCurrent,
+      files: fileArr.slice(0, 12).map((f) => ({ name: f.name, bytes: f.size || 0 }))
+    });
+
     try {
       for (let i = 0; i < fileArr.length; i++) {
         const f = fileArr[i];
@@ -1156,8 +1274,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       if (decodedTracks.length === 0) {
-        setLoading(false);
         const firstReason = failedFiles[0] ? failedFiles[0].error : 'Unsupported media format.';
+        endAppFileOp('error', {
+          importedCount: 0,
+          failedCount: failedFiles.length,
+          error: firstReason
+        });
+        setLoading(false);
         showToast(`Could not import media: ${firstReason}`, 'error', 5200);
         return;
       }
@@ -1199,6 +1322,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       state.markUnsavedEdit('media_imported');
       finalizeLoadedTimelineState();
+      endAppFileOp('completed', {
+        importedCount: decodedTracks.length,
+        videoExtractedCount,
+        failedCount: failedFiles.length
+      });
       setLoading(false);
 
       const n = decodedTracks.length;
@@ -1215,6 +1343,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       );
     } catch (err) {
       console.error('Failed to import media files:', err);
+      endAppFileOp('error', {
+        error: err && err.message ? err.message : String(err)
+      });
       setLoading(false);
       showToast(`Import failed: ${err.message}`, 'error', 5000);
     } finally {
@@ -1289,16 +1420,28 @@ document.addEventListener('DOMContentLoaded', async () => {
     state.suppressUrlSync = false;
 
     try {
+      beginAppFileOp('local_file_open', {
+        fileName: file.name,
+        byteSize: file.size || 0
+      });
       setLoading(true, `Opening "${file.name}"...`, 20);
+      const readT0 = performance.now();
       const rawBuf = await file.arrayBuffer();
       const rawU8 = new Uint8Array(rawBuf);
       const isBundle = Boolean(window.ProjectBundle && typeof window.ProjectBundle.isZipBytes === 'function' && window.ProjectBundle.isZipBytes(rawU8));
+      logAppFileDiag('LOCAL_FILE_READ_DONE', {
+        fileName: file.name,
+        bytes: rawU8.byteLength,
+        isBundle,
+        readMs: Number((performance.now() - readT0).toFixed(1))
+      });
       if (waveforms && typeof waveforms.clear === 'function') {
         waveforms.clear();
       }
 
       if (isBundle) {
         setLoading(true, 'Unpacking local .nanodaw archive...', 50);
+        const unpackT0 = performance.now();
         const unpacked = await window.ProjectBundle.unpackProjectZip(rawU8, { archiveName: file.name });
         const projectData = unpacked.projectData;
         const fallbackTitle = (window.ProjectBundle.stripArchiveExtension
@@ -1307,6 +1450,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (state.isPlaceholderProjectTitle(projectData.title) && fallbackTitle) {
           projectData.title = fallbackTitle;
         }
+        logAppFileDiag('ARCHIVE_UNPACK_DONE', {
+          title: projectData.title || fallbackTitle || 'Local Project',
+          trackCount: Array.isArray(projectData.tracks) ? projectData.tracks.length : 0,
+          generatedDescriptor: Boolean(unpacked.generatedDescriptor),
+          unpackMs: Number((performance.now() - unpackT0).toFixed(1))
+        });
 
         closeFileDialogIfOpen();
         window.history.replaceState(null, '', window.location.pathname);
@@ -1322,6 +1471,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         applyLoadedProjectAudioPrefs(projectData);
         await audio.loadProjectTracks(projectData, window.location.href, unpacked.trackAssetsByIndex);
         finalizeLoadedTimelineState();
+        endAppFileOp('completed', {
+          fileName: file.name,
+          isBundle: true,
+          trackCount: audio.tracks ? audio.tracks.length : 0
+        });
         setLoading(false);
 
         const autoGenSuffix = unpacked.generatedDescriptor ? ' (descriptor auto-generated from audio)' : '';
@@ -1329,6 +1483,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       } else {
         const text = new TextDecoder('utf-8').decode(rawU8);
         const projectData = JSON.parse(text);
+        logAppFileDiag('PROJECT_JSON_PARSED', {
+          fileName: file.name,
+          title: projectData.title || file.name,
+          trackCount: Array.isArray(projectData.tracks) ? projectData.tracks.length : 0
+        });
         closeFileDialogIfOpen();
 
         window.history.replaceState(null, '', window.location.pathname);
@@ -1343,10 +1502,19 @@ document.addEventListener('DOMContentLoaded', async () => {
         applyLoadedProjectAudioPrefs(projectData);
         await audio.loadProjectTracks(projectData, window.location.href);
         finalizeLoadedTimelineState();
+        endAppFileOp('completed', {
+          fileName: file.name,
+          isBundle: false,
+          trackCount: audio.tracks ? audio.tracks.length : 0
+        });
         setLoading(false);
       }
     } catch (err) {
       console.error('Failed to open local project file:', err);
+      endAppFileOp('error', {
+        fileName: file.name,
+        error: err && err.message ? err.message : String(err)
+      });
       setLoading(false);
       showToast(`Failed to open project: ${err.message}`, 'error', 5000);
     } finally {
@@ -8795,6 +8963,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         audioExportProgress.hidden = false;
       }
 
+      beginAppFileOp(kind === 'bundle' ? 'local_bundle_save' : 'local_audio_export', {
+        projectTitle: nameCheck.name,
+        kind,
+        trackCount: audio.tracks ? audio.tracks.length : 0
+      });
+
       try {
         let blob;
         let filename;
@@ -8859,6 +9033,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         document.body.removeChild(a);
         setTimeout(() => URL.revokeObjectURL(dlUrl), 30000);
 
+        endAppFileOp('completed', {
+          filename,
+          byteSize: blob ? blob.size : 0
+        });
         exportInFlight = false;
         if (fileDialog && fileDialog.open) {
           fileDialog.close();
@@ -8866,6 +9044,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         showToast(toastMsg, 'success', 3800);
       } catch (err) {
         console.error('Save failed:', err);
+        endAppFileOp('error', {
+          error: err && err.message ? err.message : String(err)
+        });
         showToast(`Save failed: ${err.message}`, 'error', 5000);
       } finally {
         exportInFlight = false;

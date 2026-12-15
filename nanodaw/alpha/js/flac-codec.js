@@ -8,6 +8,19 @@
 
   let libFlacPromise = null;
 
+  function logFlacDiag(stage, detail = {}, level = 'info') {
+    if (root && root.zoomProfiler && typeof root.zoomProfiler.logDiag === 'function') {
+      const stepMap = root.PROFILER_STEP || {};
+      const opMap = root.PROFILER_OP || {};
+      const stepId = stage.includes('ENCODE') ? stepMap.AUDIO_ENCODE : stepMap.AUDIO_DECODE;
+      root.zoomProfiler.logDiag(stage, detail, {
+        level,
+        opType: opMap.PROJECT || 7,
+        stepId
+      });
+    }
+  }
+
   function isFlacBytes(u8) {
     return Boolean(
       u8 &&
@@ -206,7 +219,37 @@
           return;
         }
 
-        // Browser lazy script loader
+        // Browser lazy script loader with 15s initialization watchdog so a stalled WASM fetch never hangs forever
+        const t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+        logFlacDiag('LIBFLAC_INIT_START', {});
+        let settled = false;
+        const watchdog = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            libFlacPromise = null;
+            logFlacDiag('LIBFLAC_INIT_TIMEOUT', { timeoutMs: 15000 }, 'error');
+            reject(new Error('Timed out initializing FLAC WebAssembly codec (15s). Check network connection and retry.'));
+          }
+        }, 15000);
+
+        const finishReady = (inst) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(watchdog);
+          const elapsedMs = Number((((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - t0).toFixed(1));
+          logFlacDiag('LIBFLAC_INIT_READY', { elapsedMs });
+          resolve(inst);
+        };
+
+        const finishErr = (err) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(watchdog);
+          libFlacPromise = null;
+          logFlacDiag('LIBFLAC_INIT_ERROR', { error: err && err.message ? err.message : String(err) }, 'error');
+          reject(err);
+        };
+
         let baseDir = 'js/';
         if (typeof document !== 'undefined') {
           const existingScript = document.querySelector('script[src*="flac-codec.js"]');
@@ -217,24 +260,22 @@
         root.FLAC_SCRIPT_LOCATION = baseDir;
 
         const script = document.createElement('script');
-        script.src = `${baseDir}libflac.min.wasm.js?v=b2`;
+        script.src = `${baseDir}libflac.min.wasm.js?v=b4`;
         script.async = true;
         script.onload = () => {
           const FlacInst = root.Flac;
           if (!FlacInst) {
-            libFlacPromise = null;
-            reject(new Error('libflac failed to attach global Flac object'));
+            finishErr(new Error('libflac failed to attach global Flac object'));
             return;
           }
           if (FlacInst.isReady()) {
-            resolve(FlacInst);
+            finishReady(FlacInst);
           } else {
-            FlacInst.on('ready', () => resolve(FlacInst));
+            FlacInst.on('ready', () => finishReady(FlacInst));
           }
         };
         script.onerror = () => {
-          libFlacPromise = null;
-          reject(new Error('Failed to load js/libflac.min.wasm.js'));
+          finishErr(new Error('Failed to load js/libflac.min.wasm.js'));
         };
         document.head.appendChild(script);
       } catch (err) {
@@ -286,6 +327,7 @@
       throw new Error('Invalid AudioBuffer passed to FLAC encoder');
     }
 
+    const t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     const Flac = await ensureLibFlac();
     const numChannels = Math.min(8, Math.max(1, audioBuffer.numberOfChannels | 0));
     const sampleRate = Math.round(audioBuffer.sampleRate || 48000);
@@ -294,6 +336,7 @@
       ? Math.max(0, Math.min(8, options.compressionLevel | 0))
       : 5;
     const totalFrames = audioBuffer.length | 0;
+    logFlacDiag('FLAC_ENCODE_START', { channels: numChannels, sampleRate, bitDepth, frames: totalFrames });
 
     const outChunks = [];
     let outTotalBytes = 0;
@@ -378,6 +421,8 @@
       offset += outChunks[i].byteLength;
     }
     patchFlacStreamInfo(merged, finalMeta || { total_samples: totalFrames });
+    const elapsedMs = Number((((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - t0).toFixed(1));
+    logFlacDiag('FLAC_ENCODE_DONE', { bitDepth, frames: totalFrames, outBytes: merged.byteLength, elapsedMs });
     return merged;
   }
 
@@ -391,7 +436,14 @@
       throw new Error('Input is not a valid native FLAC stream');
     }
 
+    const t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     const headerInfo = parseFlacStreamInfo(binData);
+    logFlacDiag('FLAC_DECODE_START', {
+      inBytes: binData.byteLength,
+      sampleRate: headerInfo ? headerInfo.sampleRate : null,
+      bitsPerSample: headerInfo ? headerInfo.bitsPerSample : null,
+      channels: headerInfo ? headerInfo.channels : null
+    });
     const Flac = await ensureLibFlac();
 
     let readOffset = 0;
@@ -497,6 +549,16 @@
       }
       channels.push(mergedCh);
     }
+
+    const elapsedMs = Number((((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - t0).toFixed(1));
+    logFlacDiag('FLAC_DECODE_DONE', {
+      inBytes: totalByteLen,
+      channels: numChannels,
+      sampleRate,
+      bitsPerSample,
+      decodedFrames,
+      elapsedMs
+    });
 
     return {
       channels,
