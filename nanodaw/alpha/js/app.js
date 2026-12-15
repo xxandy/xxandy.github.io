@@ -329,6 +329,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     } catch (err) {
       console.error('Error loading project:', err);
       setLoading(false);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await initEmptyNoneProject(90, false, { suppressUrlUpdate: true });
+        showToast('Offline mode active — ready for local projects, recording, and media import.', 'info', 4200);
+        return;
+      }
       showToast(`Error: ${err.message}`, 'error', 5000);
     }
   }
@@ -926,6 +931,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   const btnLoadDemo = document.getElementById('btnLoadDemo');
   const btnStartOver = document.getElementById('btnStartOver');
   const jsonFileInput = document.getElementById('jsonFileInput');
+  const appendMediaFileInput = document.getElementById('appendMediaFileInput');
+  const btnAppendMediaTracks = document.getElementById('btnAppendMediaTracks');
   const localBundleDropzone = document.getElementById('localBundleDropzone');
   const localReopenHintBanner = document.getElementById('localReopenHintBanner');
 
@@ -1072,6 +1079,193 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
+  function isProjectDescriptorOrArchiveFile(file) {
+    if (!file) return false;
+    const lowerName = String(file.name || '').toLowerCase().trim();
+    const mime = String(file.type || '').toLowerCase();
+    if (lowerName.endsWith('.nanodaw') || lowerName.endsWith('.zip') || lowerName.endsWith('.json')) {
+      return true;
+    }
+    if (mime === 'application/json' || mime === 'application/zip' || mime === 'application/x-zip-compressed') {
+      return true;
+    }
+    return false;
+  }
+
+  function stripMediaFileExtension(filename) {
+    if (window.ProjectBundle && typeof window.ProjectBundle.stripAudioExtension === 'function') {
+      return window.ProjectBundle.stripAudioExtension(filename);
+    }
+    const base = String(filename || '').replace(/^.*[\\/]/, '');
+    return base.replace(/\.[^.]+$/, '').trim() || 'Track';
+  }
+
+  /**
+   * Import 1 or more standalone audio and/or video files (extracting audio streams from video files
+   * and discarding compressed video bytes so only PCM samples are stored).
+   * - mode === 'replace': initializes a clean multitrack project with 1 track per file.
+   * - mode === 'append': appends 1 track per file to the currently open project.
+   */
+  async function importLocalMediaFiles(files, options = {}) {
+    const fileArr = Array.from(files || []).filter(Boolean);
+    if (fileArr.length === 0) return;
+
+    const appendToCurrent = Boolean(options.append);
+    const palette = (window.ProjectBundle && Array.isArray(window.ProjectBundle.AUTO_TRACK_PALETTE))
+      ? window.ProjectBundle.AUTO_TRACK_PALETTE
+      : ['#00f2fe', '#38ef7d', '#ff758c', '#f7797d', '#c471ed', '#fbb034', '#38bdf8', '#a78bfa'];
+
+    if (!appendToCurrent) {
+      pendingLocalPromptActive = false;
+      pendingUrlHashOverride = null;
+      state.suppressUrlSync = false;
+    }
+
+    const decodedTracks = [];
+    const failedFiles = [];
+
+    try {
+      for (let i = 0; i < fileArr.length; i++) {
+        const f = fileArr[i];
+        const isVid = audio._isVideoPathOrMime(f.name || '', f.type || '');
+        const actionVerb = isVid ? 'Extracting audio from' : 'Importing';
+        const pct = Math.min(92, Math.round(15 + ((i / fileArr.length) * 75)));
+        setLoading(
+          true,
+          fileArr.length > 1
+            ? `(${i + 1}/${fileArr.length}) ${actionVerb} "${f.name}"...`
+            : `${actionVerb} "${f.name}"...`,
+          pct
+        );
+
+        try {
+          const extracted = await audio.extractAudioFromMediaFile(f);
+          decodedTracks.push({
+            fileName: f.name,
+            trackName: stripMediaFileExtension(f.name),
+            audioBuffer: extracted.audioBuffer,
+            isVideo: extracted.isVideo,
+            sourceBytes: extracted.sourceBytes,
+            sourceFormat: extracted.sourceFormat,
+            sourceBitDepth: extracted.sourceBitDepth
+          });
+        } catch (fileErr) {
+          console.warn(`Media import failed for "${f.name}":`, fileErr);
+          failedFiles.push({ name: f.name, error: fileErr?.message || String(fileErr) });
+        }
+      }
+
+      if (decodedTracks.length === 0) {
+        setLoading(false);
+        const firstReason = failedFiles[0] ? failedFiles[0].error : 'Unsupported media format.';
+        showToast(`Could not import media: ${firstReason}`, 'error', 5200);
+        return;
+      }
+
+      closeFileDialogIfOpen();
+
+      if (!appendToCurrent) {
+        const detectedTempo = (window.ProjectBundle && typeof window.ProjectBundle.detectBpmHint === 'function')
+          ? window.ProjectBundle.detectBpmHint(decodedTracks.map(t => t.fileName))
+          : 120;
+        const derivedTitle = decodedTracks.length === 1
+          ? decodedTracks[0].trackName
+          : `Imported Session (${decodedTracks.length} tracks)`;
+
+        await initEmptyNoneProject(detectedTempo, false);
+        if (decodedTracks.length === 1 && decodedTracks[0].trackName) {
+          state.setProjectTitle(derivedTitle);
+          syncHeaderProjectTitle(derivedTitle);
+        }
+        isNewProjectSession = false;
+      }
+
+      const colorOffset = audio.tracks ? audio.tracks.length : 0;
+      let videoExtractedCount = 0;
+      for (let i = 0; i < decodedTracks.length; i++) {
+        const item = decodedTracks[i];
+        if (item.isVideo) videoExtractedCount++;
+        const color = palette[(colorOffset + i) % palette.length];
+        audio.addImportedMediaTrack({
+          name: item.trackName,
+          audioBuffer: item.audioBuffer,
+          offset: 0,
+          color,
+          sourceBytes: item.sourceBytes,
+          sourceFormat: item.sourceFormat,
+          sourceBitDepth: item.sourceBitDepth
+        });
+      }
+
+      state.markUnsavedEdit('media_imported');
+      finalizeLoadedTimelineState();
+      setLoading(false);
+
+      const n = decodedTracks.length;
+      const vidSuffix = videoExtractedCount > 0
+        ? ` (${videoExtractedCount} extracted from video)`
+        : '';
+      const failSuffix = failedFiles.length > 0
+        ? ` — ${failedFiles.length} skipped (${failedFiles[0].error})`
+        : '';
+      showToast(
+        `${appendToCurrent ? 'Added' : 'Imported'} ${n} track${n === 1 ? '' : 's'}${vidSuffix}${failSuffix}`,
+        failedFiles.length > 0 ? 'warning' : 'success',
+        4200
+      );
+    } catch (err) {
+      console.error('Failed to import media files:', err);
+      setLoading(false);
+      showToast(`Import failed: ${err.message}`, 'error', 5000);
+    } finally {
+      if (jsonFileInput) jsonFileInput.value = '';
+      if (appendMediaFileInput) appendMediaFileInput.value = '';
+    }
+  }
+
+  async function handleLocalProjectFiles(fileList) {
+    const files = Array.from(fileList || []).filter(Boolean);
+    if (files.length === 0) return;
+
+    // Multi-file selection (or single audio/video media file) -> import 1 track per media file!
+    if (files.length > 1 || !isProjectDescriptorOrArchiveFile(files[0])) {
+      const targetPhrase = files.length === 1
+        ? `import "${files[0].name}" as a new session`
+        : `import ${files.length} media files as a new session`;
+      if (state.hasUnsavedChanges && !allowNextPickedFileWithoutReconfirm) {
+        confirmDiscardUnsavedChanges(
+          { actionLabel: 'Discard & Import', targetPhrase },
+          () => {
+            allowNextPickedFileWithoutReconfirm = true;
+            handleLocalProjectFiles(files);
+          }
+        );
+        return;
+      }
+      allowNextPickedFileWithoutReconfirm = false;
+
+      // Double-check if a single extensionless/unknown file actually starts with PKZIP magic bytes (.nanodaw)
+      if (files.length === 1) {
+        try {
+          const headerSlice = new Uint8Array(await files[0].slice(0, 4).arrayBuffer());
+          if (window.ProjectBundle && window.ProjectBundle.isZipBytes(headerSlice)) {
+            allowNextPickedFileWithoutReconfirm = true;
+            await handleLocalProjectFile(files[0]);
+            return;
+          }
+        } catch (_) {}
+      }
+
+      const mediaOnly = files.filter((f) => !isProjectDescriptorOrArchiveFile(f));
+      if (mediaOnly.length > 0) {
+        await importLocalMediaFiles(mediaOnly, { append: false });
+        return;
+      }
+    }
+
+    await handleLocalProjectFile(files[0]);
+  }
+
   async function handleLocalProjectFile(file) {
     if (!file) return;
     if (state.hasUnsavedChanges && !allowNextPickedFileWithoutReconfirm) {
@@ -1182,8 +1376,20 @@ document.addEventListener('DOMContentLoaded', async () => {
       allowNextPickedFileWithoutReconfirm = false;
     });
     jsonFileInput.addEventListener('change', (e) => {
-      const file = e.target.files && e.target.files[0];
-      if (file) handleLocalProjectFile(file);
+      const files = e.target.files ? Array.from(e.target.files) : [];
+      if (files.length > 0) handleLocalProjectFiles(files);
+    });
+  }
+
+  if (btnAppendMediaTracks && appendMediaFileInput) {
+    btnAppendMediaTracks.addEventListener('click', () => {
+      appendMediaFileInput.click();
+    });
+    appendMediaFileInput.addEventListener('change', (e) => {
+      const files = e.target.files ? Array.from(e.target.files) : [];
+      if (files.length > 0) {
+        importLocalMediaFiles(files, { append: true });
+      }
     });
   }
 
@@ -1203,13 +1409,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     });
     localBundleDropzone.addEventListener('drop', (e) => {
-      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-      if (file) {
+      const files = e.dataTransfer && e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
+      if (files.length > 0) {
+        const phrase = files.length === 1 ? `open "${files[0].name}"` : `import ${files.length} files`;
         confirmDiscardUnsavedChanges(
-          { actionLabel: 'Discard & Open File', targetPhrase: `open "${file.name}"` },
+          { actionLabel: 'Discard & Open', targetPhrase: phrase },
           () => {
             allowNextPickedFileWithoutReconfirm = true;
-            handleLocalProjectFile(file);
+            handleLocalProjectFiles(files);
           }
         );
       }
@@ -8472,7 +8679,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (dropzoneTitleEl) {
       dropzoneTitleEl.textContent = (promptOptions && promptOptions.targetFilename)
         ? `Pick "${promptOptions.targetFilename}"`
-        : 'Open Local Project (.nanodaw)';
+        : 'Open Project or Audio / Video Files';
     }
 
     if (localReopenHintBanner) {
@@ -8503,7 +8710,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     fileDialog.addEventListener('close', () => {
       const dropzoneTitleEl = localBundleDropzone ? localBundleDropzone.querySelector('.local-bundle-title') : null;
       if (dropzoneTitleEl) {
-        dropzoneTitleEl.textContent = 'Open Local Project (.nanodaw)';
+        dropzoneTitleEl.textContent = 'Open Project or Audio / Video Files';
       }
       if (localReopenHintBanner) {
         localReopenHintBanner.hidden = true;
@@ -9895,6 +10102,32 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.addEventListener('pointerdown', (e) => {
       if (logoWrap.classList.contains('expanded') && !logoWrap.contains(e.target)) {
         logoWrap.classList.remove('expanded');
+      }
+    });
+  }
+
+  // --- PWA Service Worker Registration & Desktop .nanodaw File Handler ---
+  if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+    navigator.serviceWorker.register('sw.js').catch((err) => {
+      console.warn('[PWA] Service Worker registration skipped:', err);
+    });
+  }
+
+  if ('launchQueue' in window && window.launchQueue && typeof window.launchQueue.setConsumer === 'function') {
+    window.launchQueue.setConsumer(async (launchParams) => {
+      if (!launchParams || !launchParams.files || launchParams.files.length === 0) return;
+      try {
+        const pickedFiles = [];
+        for (const handle of launchParams.files) {
+          if (handle && typeof handle.getFile === 'function') {
+            pickedFiles.push(await handle.getFile());
+          }
+        }
+        if (pickedFiles.length > 0) {
+          await handleLocalProjectFiles(pickedFiles);
+        }
+      } catch (err) {
+        console.warn('[PWA] launchQueue file open error:', err);
       }
     });
   }

@@ -38,7 +38,7 @@ class TrackDataLoader {
       this.fullBuffer = new Uint8Array(buf);
       this.totalBytes = this.fullBuffer.byteLength;
       const trk = this.audioEngine && this.audioEngine.tracks ? this.audioEngine.tracks[this.trackIndex] : null;
-      if (trk && !trk.sourceBytes && !trk.waveformDirty) {
+      if (trk && !trk.sourceBytes && !trk.waveformDirty && !trk.isVideoSource) {
         trk.sourceBytes = this.fullBuffer;
         if (typeof window !== 'undefined' && window.FlacCodec && typeof window.FlacCodec.detectAudioFormatInfo === 'function') {
           const info = window.FlacCodec.detectAudioFormatInfo(this.fullBuffer);
@@ -842,7 +842,7 @@ class AudioEngine {
    * Preserves native sampleRate for pre-gesture OfflineAudioContext decodes and automatically falls back
    * to self-hosted libflac WASM when decoding 16/24-bit FLAC on environments without native FLAC support.
    */
-  decodeAudio(arrayBuffer) {
+  decodeAudio(arrayBuffer, options = {}) {
     const u8 = new Uint8Array(arrayBuffer);
     const isFlac = u8.length >= 4 && u8[0] === 0x66 && u8[1] === 0x4C && u8[2] === 0x61 && u8[3] === 0x43;
     let detectedSr = null;
@@ -852,7 +852,7 @@ class AudioEngine {
     }
 
     const tryFlacWasmFallback = (origErr) => {
-      if (isFlac && typeof window !== 'undefined' && window.FlacCodec && typeof window.FlacCodec.decodeFlacToAudioBuffer === 'function') {
+      if (isFlac && !options.detachInput && typeof window !== 'undefined' && window.FlacCodec && typeof window.FlacCodec.decodeFlacToAudioBuffer === 'function') {
         return window.FlacCodec.decodeFlacToAudioBuffer(u8, this.audioCtx);
       }
       return Promise.reject(origErr || new Error('decodeAudioData failed'));
@@ -869,9 +869,8 @@ class AudioEngine {
         return;
       }
 
-      // If this.audioCtx has not been created yet and the input is 24-bit FLAC, prefer libflac WASM when loaded
-      // or OfflineAudioContext at the stream's exact native sampleRate so 48kHz audio is never resampled to 44.1kHz.
-      const bufferCopy = arrayBuffer.slice(0);
+      // Avoid duplicating large video ArrayBuffers in RAM when caller specifies detachInput: true
+      const bufferForDecode = (options && options.detachInput && !isFlac) ? arrayBuffer : arrayBuffer.slice(0);
       let isSettled = false;
 
       const onSuccess = (decoded) => {
@@ -889,7 +888,7 @@ class AudioEngine {
       };
 
       try {
-        const promise = decodeCtx.decodeAudioData(bufferCopy, onSuccess, onError);
+        const promise = decodeCtx.decodeAudioData(bufferForDecode, onSuccess, onError);
         if (promise && typeof promise.then === 'function') {
           promise.then(onSuccess).catch(onError);
         }
@@ -897,6 +896,36 @@ class AudioEngine {
         onError(e);
       }
     });
+  }
+
+  _isVideoPathOrMime(pathOrUrl, mimeType = '') {
+    if (mimeType && /^video\//i.test(String(mimeType).trim())) return true;
+    const clean = String(pathOrUrl || '').split('?')[0].split('#')[0].toLowerCase();
+    return /\.(?:mp4|mov|m4v|webm|mkv|avi|3gp|ogv|mts|m2ts)$/i.test(clean);
+  }
+
+  _isLikelyMp3Stream(bytes, formatHint = null) {
+    if (formatHint === 'mp3') return true;
+    if (formatHint && formatHint !== 'mp3') return false;
+    if (!bytes || bytes.length < 4) return false;
+    // Exclude RIFF (WAV), fLaC, OggS, FORM (AIFF), EBML (WebM/MKV), and ISO-BMFF ('ftyp' at offset 4)
+    if (
+      (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) ||
+      (bytes[0] === 0x66 && bytes[1] === 0x4C && bytes[2] === 0x61 && bytes[3] === 0x43) ||
+      (bytes[0] === 0x4F && bytes[1] === 0x67 && bytes[2] === 0x67 && bytes[3] === 0x53) ||
+      (bytes[0] === 0x46 && bytes[1] === 0x4F && bytes[2] === 0x52 && bytes[3] === 0x4D) ||
+      (bytes[0] === 0x1A && bytes[1] === 0x45 && bytes[2] === 0xDF && bytes[3] === 0xA3) ||
+      (bytes.length >= 8 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70)
+    ) {
+      return false;
+    }
+    // ID3v2 header
+    if (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) return true;
+    // MPEG audio frame sync (exclude ADTS AAC where layer bits (b1 & 0x06) === 0)
+    if (bytes[0] === 0xFF && (bytes[1] & 0xE0) === 0xE0 && (bytes[1] & 0x06) !== 0x00) {
+      return true;
+    }
+    return false;
   }
 
   _inferAudioFormatFromPath(pathOrUrl) {
@@ -963,8 +992,14 @@ class AudioEngine {
         }
       }
 
+      const isVideoSource = Boolean(
+        t.isVideoSource ||
+        (preloaded && preloaded.isVideoSource) ||
+        this._isVideoPathOrMime(preloaded ? preloaded.filename : resolvedUrl)
+      );
+
       let detectedInfo = null;
-      if (preloadedBytes && typeof window !== 'undefined' && window.FlacCodec && typeof window.FlacCodec.detectAudioFormatInfo === 'function') {
+      if (!isVideoSource && preloadedBytes && typeof window !== 'undefined' && window.FlacCodec && typeof window.FlacCodec.detectAudioFormatInfo === 'function') {
         detectedInfo = window.FlacCodec.detectAudioFormatInfo(preloadedBytes);
       }
 
@@ -999,24 +1034,28 @@ class AudioEngine {
         (preloaded && preloaded.bitDepth) ||
         (typeof t.bitDepth === 'number' ? t.bitDepth : null);
 
+      // For video sources, never retain compressed video bytes in the project — treat extracted audio strictly as PCM samples
+      const retainPreloadedSource = Boolean(preloadedBytes && !isVideoSource && (sourceFormat === 'mp3' || sourceFormat === 'flac'));
+
       const trackData = {
         index,
         trackId,
         name: t.name || `Track ${index + 1}`,
-        url: resolvedUrl,
+        url: isVideoSource ? '' : resolvedUrl,
         offset,
         duration: trackDuration,
         hasExplicitDuration,
         durationDetected: Boolean(detectedInfo && detectedInfo.duration > 0),
         chunks,
         loader: new TrackDataLoader(index, resolvedUrl, this, preloadedBytes),
-        mp3Decoder: new Mp3BlockDecoder(),
+        mp3Decoder: isVideoSource ? null : new Mp3BlockDecoder(),
         fullAudioBuffer: null,
         fullAudioPromise: null,
-        sourceBytes: preloadedBytes || null,
-        sourceFormat: sourceFormat || null,
-        sourceBitDepth: sourceBitDepth || null,
-        waveformDirty: false,
+        sourceBytes: retainPreloadedSource ? preloadedBytes : null,
+        sourceFormat: retainPreloadedSource ? (sourceFormat || null) : null,
+        sourceBitDepth: retainPreloadedSource ? (sourceBitDepth || null) : null,
+        isVideoSource,
+        waveformDirty: isVideoSource || Boolean(preloadedBytes && !retainPreloadedSource),
         sourceNodes: new Map(),
         gainNode: null,
         analyserNode: null,
@@ -1264,9 +1303,9 @@ class AudioEngine {
         });
       }
       try {
-        const bytes = await track.loader.ensureBuffer();
+        const bytes = (!track.fullAudioBuffer && track.loader) ? await track.loader.ensureBuffer() : (track.loader ? track.loader.fullBuffer : null);
         if (track._deleted) return null;
-        if (!track.sourceBytes && !track.waveformDirty) {
+        if (bytes && !track.sourceBytes && !track.waveformDirty && !track.isVideoSource) {
           track.sourceBytes = bytes;
           if (typeof window !== 'undefined' && window.FlacCodec && typeof window.FlacCodec.detectAudioFormatInfo === 'function') {
             const info = window.FlacCodec.detectAudioFormatInfo(bytes);
@@ -1277,7 +1316,7 @@ class AudioEngine {
         this.ensureAudioContextUnlocked();
 
         // Detect actual media duration if not explicitly specified in project JSON
-        if (!track.hasExplicitDuration && !track.durationDetected) {
+        if (bytes && !track.hasExplicitDuration && !track.durationDetected && !track.isVideoSource && track.loader) {
           const detectedDur = track.loader.detectDuration(bytes);
           if (detectedDur && detectedDur > 1.0) {
             track.duration = detectedDur;
@@ -1347,16 +1386,29 @@ class AudioEngine {
         }
 
         if (!decodedViaNative) {
-          // Primary path: WAV & native FLAC via decodeAudio (with libflac WASM fallback); MP3 via minimp3.wasm
-          const isWav = bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46; // 'RIFF'
-          const isFlac = bytes.length >= 4 && bytes[0] === 0x66 && bytes[1] === 0x4C && bytes[2] === 0x61 && bytes[3] === 0x43; // 'fLaC'
+          // Route MP3 streams to minimp3.wasm, and route WAV, FLAC, M4A/AAC, Ogg/Opus, AIFF, and video containers (MP4/MOV/WebM) to decodeAudio
+          const useMp3Wasm = Boolean(!track.isVideoSource && bytes && this._isLikelyMp3Stream(bytes, track.sourceFormat));
 
-          if (isWav || isFlac) {
+          if (!useMp3Wasm) {
             if (!track.fullAudioBuffer) {
               if (!track.fullAudioPromise) {
-                track.fullAudioPromise = this.decodeAudio(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+                if (!bytes) throw new Error(`Missing media bytes for track "${track.name}"`);
+                const rawSlice = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+                track.fullAudioPromise = this.decodeAudio(rawSlice, { detachInput: Boolean(track.isVideoSource) });
               }
               track.fullAudioBuffer = await track.fullAudioPromise;
+              // For video files (or non-passthrough containers), immediately release compressed container bytes so only PCM samples remain
+              if (track.isVideoSource) {
+                track.sourceBytes = null;
+                track.sourceFormat = null;
+                track.sourceBitDepth = null;
+                track.waveformDirty = true;
+                if (track.loader) {
+                  track.loader.fullBuffer = null;
+                  track.loader.fetchPromise = null;
+                }
+                track.loader = null;
+              }
             }
             const fullBuf = track.fullAudioBuffer;
             if (!track.durationDetected && fullBuf && Math.abs(track.duration - fullBuf.duration) > 0.02) {
@@ -1374,25 +1426,9 @@ class AudioEngine {
             const frames = Math.max(0, endFrame - startFrame);
             let chunkBuf = null;
             if (frames > 0) {
-              if (this.audioCtx && typeof this.audioCtx.createBuffer === 'function') {
-                chunkBuf = this.audioCtx.createBuffer(fullBuf.numberOfChannels, frames, fullBuf.sampleRate);
-                for (let ch = 0; ch < fullBuf.numberOfChannels; ch++) {
-                  chunkBuf.getChannelData(ch).set(fullBuf.getChannelData(ch).subarray(startFrame, endFrame));
-                }
-              } else {
-                const chCopies = [];
-                for (let ch = 0; ch < fullBuf.numberOfChannels; ch++) {
-                  const sub = new Float32Array(frames);
-                  sub.set(fullBuf.getChannelData(ch).subarray(startFrame, endFrame));
-                  chCopies.push(sub);
-                }
-                chunkBuf = {
-                  numberOfChannels: fullBuf.numberOfChannels,
-                  length: frames,
-                  sampleRate: fullBuf.sampleRate,
-                  duration: frames / fullBuf.sampleRate,
-                  getChannelData: (ch) => chCopies[ch]
-                };
+              chunkBuf = this._allocateAudioBuffer(fullBuf.numberOfChannels, frames, fullBuf.sampleRate);
+              for (let ch = 0; ch < fullBuf.numberOfChannels; ch++) {
+                chunkBuf.getChannelData(ch).set(fullBuf.getChannelData(ch).subarray(startFrame, endFrame));
               }
             }
             chunk.buffer = chunkBuf;
@@ -2319,9 +2355,8 @@ class AudioEngine {
       const chunkSamples = Math.max(1, endSample - startSample);
 
       let chunkBuffer = null;
-      const ctx = this.getOrCreateAudioContext() || new (window.AudioContext || window.webkitAudioContext)();
       if (chunkSamples > 0) {
-        chunkBuffer = ctx.createBuffer(audioBuffer.numberOfChannels, chunkSamples, sampleRate);
+        chunkBuffer = this._allocateAudioBuffer(audioBuffer.numberOfChannels, chunkSamples, sampleRate);
         for (let ch = 0; ch < audioBuffer.numberOfChannels; ch++) {
           chunkBuffer.getChannelData(ch).set(audioBuffer.getChannelData(ch).subarray(startSample, endSample));
         }
@@ -2395,6 +2430,185 @@ class AudioEngine {
 
     this.emit('track_added', { trackIndex: idx, track: trackData, totalDuration });
     return trackData;
+  }
+
+  /**
+   * Probe an HTMLVideoElement when decodeAudioData rejects on a video container to distinguish
+   * silent videos (no audio stream) from unsupported codecs, and extract via captureStream when playable.
+   */
+  async _fallbackExtractAudioViaVideoElement(file, origErr) {
+    if (typeof document === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      throw new Error(`Could not extract audio from "${file.name}": ${origErr?.message || origErr}`);
+    }
+
+    const blobUrl = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    video.preload = 'auto';
+    video.muted = false;
+    video.volume = 0.0001; // Keep audio track active without audible speaker bleed during fallback capture
+    video.playsInline = true;
+
+    try {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Timed out reading video container metadata')), 8000);
+        video.onloadedmetadata = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        video.onerror = () => {
+          clearTimeout(timer);
+          reject(new Error('Unsupported video container or corrupted file'));
+        };
+        video.src = blobUrl;
+      });
+
+      if (
+        video.mozHasAudio === false ||
+        (video.audioTracks && typeof video.audioTracks.length === 'number' && video.audioTracks.length === 0)
+      ) {
+        throw new Error(`"${file.name}" does not contain an audio stream.`);
+      }
+
+      const captureFn = video.captureStream || video.mozCaptureStream;
+      if (typeof captureFn === 'function' && typeof MediaRecorder !== 'undefined') {
+        const stream = captureFn.call(video);
+        const audioTracks = stream.getAudioTracks();
+        if (!audioTracks || audioTracks.length === 0) {
+          throw new Error(`"${file.name}" does not contain an audio stream.`);
+        }
+        const audioOnlyStream = new MediaStream(audioTracks);
+        const mimeCand = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(
+          (m) => typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(m)
+        ) || '';
+        const recorder = mimeCand ? new MediaRecorder(audioOnlyStream, { mimeType: mimeCand }) : new MediaRecorder(audioOnlyStream);
+        const chunks = [];
+        recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+        };
+
+        const recDone = new Promise((resolve, reject) => {
+          recorder.onstop = () => resolve();
+          recorder.onerror = (ev) => reject(ev.error || new Error('MediaRecorder audio extraction failed'));
+        });
+
+        recorder.start();
+        video.playbackRate = Math.min(4.0, Math.max(1.0, (video.duration && video.duration <= 60) ? 2.0 : 1.0));
+        video.playbackRate = 1.0; // Keep pitch/timing 1:1 exact
+        await video.play();
+        await new Promise((resolve) => {
+          video.onended = resolve;
+          video.onerror = resolve;
+        });
+        if (recorder.state !== 'inactive') recorder.stop();
+        await recDone;
+
+        const capturedBlob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+        const capturedAb = await capturedBlob.arrayBuffer();
+        return await this.decodeAudio(capturedAb, { detachInput: true });
+      }
+
+      throw new Error(`Could not decode audio stream in "${file.name}" (${origErr?.message || 'unsupported audio codec'}).`);
+    } finally {
+      try { video.pause(); } catch (_) {}
+      try { video.removeAttribute('src'); video.load(); } catch (_) {}
+      try { URL.revokeObjectURL(blobUrl); } catch (_) {}
+    }
+  }
+
+  /**
+   * Extract and decode the audio stream from any standalone audio or video File/Blob.
+   * - Video files (.mp4, .mov, .m4v, .webm, .mkv, video/*): extracts ONLY the decoded PCM AudioBuffer
+   *   and immediately discards the compressed container bytes (treated like WAV samples, sourceBytes = null).
+   * - Standalone .mp3 / .flac files: preserves untouched sourceBytes for Smart-Hybrid zero-transcode pass-through.
+   * - Standalone .wav / .m4a / .aac / .ogg / .opus / .aiff files: keeps only decoded PCM samples (sourceBytes = null).
+   */
+  async extractAudioFromMediaFile(file) {
+    if (!file) throw new Error('No media file provided.');
+    const filename = String(file.name || 'Imported Track');
+    const isVideo = this._isVideoPathOrMime(filename, file.type || '');
+    const ab = await file.arrayBuffer();
+
+    if (isVideo) {
+      let audioBuffer;
+      try {
+        audioBuffer = await this.decodeAudio(ab, { detachInput: true });
+      } catch (err) {
+        audioBuffer = await this._fallbackExtractAudioViaVideoElement(file, err);
+      }
+      if (!audioBuffer || audioBuffer.length === 0) {
+        throw new Error(`"${filename}" contains no audible audio samples.`);
+      }
+      return {
+        audioBuffer,
+        isVideo: true,
+        sourceBytes: null,
+        sourceFormat: null,
+        sourceBitDepth: null
+      };
+    }
+
+    // Standalone audio file
+    const u8 = new Uint8Array(ab);
+    let detected = null;
+    if (typeof window !== 'undefined' && window.FlacCodec && typeof window.FlacCodec.detectAudioFormatInfo === 'function') {
+      detected = window.FlacCodec.detectAudioFormatInfo(u8);
+    }
+    const fmt = (detected && detected.format) || this._inferAudioFormatFromPath(filename);
+    const keepCompressed = (fmt === 'mp3' || fmt === 'flac');
+
+    let audioBuffer;
+    if (keepCompressed) {
+      // decodeAudio slices internally when detachInput is false, keeping u8 intact for Smart-Hybrid pass-through
+      audioBuffer = await this.decodeAudio(ab, { detachInput: false });
+      return {
+        audioBuffer,
+        isVideo: false,
+        sourceBytes: u8,
+        sourceFormat: fmt,
+        sourceBitDepth: (detected && detected.bitDepth) || null
+      };
+    }
+
+    // WAV, M4A, AAC, OGG, OPUS, AIFF: store only decoded PCM samples in the project
+    audioBuffer = await this.decodeAudio(ab, { detachInput: true });
+    return {
+      audioBuffer,
+      isVideo: false,
+      sourceBytes: null,
+      sourceFormat: null,
+      sourceBitDepth: null
+    };
+  }
+
+  /**
+   * Append an imported audio or video-extracted track to the timeline.
+   * Video-extracted audio (even from lossy codecs inside MP4/MOV/WebM) stores only PCM samples (sourceBytes = null).
+   */
+  addImportedMediaTrack(options = {}) {
+    const {
+      name,
+      audioBuffer,
+      offset = 0,
+      color = '#00f2fe',
+      insertIndex = null,
+      sourceBytes = null,
+      sourceFormat = null,
+      sourceBitDepth = null
+    } = options;
+
+    const track = this.addRecordedTrack(name, audioBuffer, offset, color, insertIndex);
+    if (track && sourceBytes && sourceBytes.byteLength > 0 && (sourceFormat === 'mp3' || sourceFormat === 'flac')) {
+      track.sourceBytes = sourceBytes;
+      track.sourceFormat = sourceFormat;
+      track.sourceBitDepth = sourceBitDepth || null;
+      track.waveformDirty = false;
+    } else if (track) {
+      track.sourceBytes = null;
+      track.sourceFormat = null;
+      track.sourceBitDepth = null;
+      track.waveformDirty = true;
+    }
+    return track;
   }
 
   /**

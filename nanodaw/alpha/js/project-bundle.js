@@ -329,6 +329,18 @@
     return resolved.join('/');
   }
 
+  const VIDEO_EXT_RE = /\.(?:mp4|mov|m4v|webm|mkv|avi|3gp|ogv|mts|m2ts)$/i;
+  const AUDIO_EXT_RE = /\.(?:flac|mp3|wav|m4a|aac|ogg|oga|opus|aiff|aif|caf|weba)$/i;
+  const MEDIA_EXT_RE = /\.(?:flac|mp3|wav|m4a|aac|ogg|oga|opus|aiff|aif|caf|weba|mp4|mov|m4v|webm|mkv|avi|3gp|ogv|mts|m2ts)$/i;
+
+  function isVideoFilename(name) {
+    return VIDEO_EXT_RE.test(String(name || '').trim());
+  }
+
+  function isSupportedMediaFilename(name) {
+    return MEDIA_EXT_RE.test(String(name || '').trim());
+  }
+
   function inferFormatFromFilename(name) {
     const lower = String(name || '').toLowerCase();
     if (lower.endsWith('.flac')) return 'flac';
@@ -350,8 +362,8 @@
   }
 
   function stripAudioExtension(pathStr) {
-    const base = String(pathStr || '').split('/').pop() || '';
-    return base.replace(/\.(?:flac|mp3|wav)$/i, '').trim() || 'Track';
+    const base = String(pathStr || '').replace(/\\/g, '/').split('/').pop() || '';
+    return base.replace(MEDIA_EXT_RE, '').trim() || 'Track';
   }
 
   function detectBpmHint(strings) {
@@ -386,14 +398,14 @@
         return a.split('/').length - b.split('/').length;
       });
 
-    // Descriptor-less .nanodaw / .zip archive: synthesize project descriptor on-the-fly from all audio files!
+    // Descriptor-less .nanodaw / .zip archive: synthesize project descriptor on-the-fly from all audio & video files!
     if (jsonCandidates.length === 0) {
       const audioPaths = paths
-        .filter(p => /\.(?:flac|mp3|wav)$/i.test(p) && !p.split('/').pop().startsWith('.'))
+        .filter(p => isSupportedMediaFilename(p) && !p.split('/').pop().startsWith('.'))
         .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
 
       if (audioPaths.length === 0) {
-        throw new Error('Archive contains neither a project.json descriptor nor supported audio tracks (.flac, .mp3, .wav)');
+        throw new Error('Archive contains neither a project.json descriptor nor supported audio/video tracks');
       }
 
       let derivedTitle = stripArchiveExtension(options.archiveName || '');
@@ -414,10 +426,11 @@
       for (let i = 0; i < audioPaths.length; i++) {
         const p = audioPaths[i];
         const bytes = files.get(p);
-        let detectedFormat = inferFormatFromFilename(p);
+        const videoFile = isVideoFilename(p);
+        let detectedFormat = videoFile ? null : inferFormatFromFilename(p);
         let detectedBitDepth = null;
         let detectedDuration = null;
-        if (FlacInsp && typeof FlacInsp.detectAudioFormatInfo === 'function') {
+        if (!videoFile && FlacInsp && typeof FlacInsp.detectAudioFormatInfo === 'function') {
           const info = FlacInsp.detectAudioFormatInfo(bytes);
           if (info.format) detectedFormat = info.format;
           if (info.bitDepth) detectedBitDepth = info.bitDepth;
@@ -432,6 +445,7 @@
           bundleFile: p,
           format: detectedFormat,
           bitDepth: detectedBitDepth,
+          isVideoSource: videoFile,
           offset: 0,
           volume: 1.0,
           mute: false,
@@ -447,7 +461,8 @@
           bytes,
           filename: p,
           format: detectedFormat,
-          bitDepth: detectedBitDepth
+          bitDepth: detectedBitDepth,
+          isVideoSource: videoFile
         });
       }
 
@@ -561,8 +576,13 @@
   }
 
   const ProjectBundle = {
+    AUTO_TRACK_PALETTE,
     crc32,
     isZipBytes,
+    isVideoFilename,
+    isSupportedMediaFilename,
+    stripAudioExtension,
+    detectBpmHint,
     slugifyName,
     stripArchiveExtension,
     generateShortId,

@@ -119,6 +119,18 @@
     let activeToolsTab = 'account'; // 'account' | 'controls'
     let pendingDeleteAction = null;
     let cachedAdminUsers = [];
+    let isNetworkOffline = Boolean(typeof navigator !== 'undefined' && navigator.onLine === false);
+
+    if (typeof root !== 'undefined' && typeof root.addEventListener === 'function') {
+      root.addEventListener('offline', () => {
+        isNetworkOffline = true;
+        renderAllAccountAndCloudViews();
+      });
+      root.addEventListener('online', () => {
+        isNetworkOffline = false;
+        refreshSessionAndProjects();
+      });
+    }
 
     // --- DOM References ---
     const headerAccountDot = document.getElementById('headerAccountDot');
@@ -479,18 +491,35 @@
       }
 
       // File -> Open "nanodaw cloud" dashed box
-      if (btnCloudOpenSignIn) btnCloudOpenSignIn.hidden = signedIn;
+      if (btnCloudOpenSignIn) {
+        btnCloudOpenSignIn.hidden = signedIn;
+        const subEl = btnCloudOpenSignIn.querySelector('.cloud-open-signin-sub');
+        if (subEl) {
+          subEl.textContent = isNetworkOffline
+            ? 'Offline — NANOdaw Cloud requires internet. Local files, recording & Local Save work offline.'
+            : 'Sign in to open your cloud projects & version backups (150 MB free)';
+        }
+      }
       if (cloudOpenSignedInWrap) cloudOpenSignedInWrap.hidden = !signedIn;
       if (signedIn && cloudOpenUserPill) {
-        cloudOpenUserPill.textContent = currentUser.email;
+        cloudOpenUserPill.textContent = isNetworkOffline ? `${currentUser.email} · Offline` : currentUser.email;
       }
       renderRecentCloudShortcuts();
 
       // File -> Cloud Save tab
       if (cloudSaveSignedOutBox) cloudSaveSignedOutBox.hidden = signedIn;
       if (cloudSaveForm) cloudSaveForm.hidden = !signedIn;
+      if (btnCloudSaveGoSignIn) {
+        btnCloudSaveGoSignIn.disabled = isNetworkOffline;
+        btnCloudSaveGoSignIn.textContent = isNetworkOffline ? 'Offline — Cloud Unavailable' : 'Sign In / Create Account';
+      }
       if (signedIn) {
-        if (cloudSaveUserEmail) cloudSaveUserEmail.textContent = currentUser.email;
+        if (cloudSaveUserEmail) {
+          cloudSaveUserEmail.textContent = isNetworkOffline ? `${currentUser.email} (Offline)` : currentUser.email;
+        }
+        if (btnStartCloudSave && !cloudSaveInFlight) {
+          btnStartCloudSave.disabled = isNetworkOffline;
+        }
         if (cloudSaveQuotaPill) {
           const isPaid = currentUser.walletBalanceMicros > 0;
           cloudSaveQuotaPill.textContent = isPaid
@@ -539,6 +568,11 @@
 
     function updateCloudSaveOverwriteNotice() {
       if (!cloudSaveVersionNotice || !cloudSaveProjectNameInput) return;
+      if (isNetworkOffline) {
+        cloudSaveVersionNotice.classList.remove('is-overwrite');
+        cloudSaveVersionNotice.textContent = 'You are offline — switch to the Local Save tab now, or reconnect to save to NANOdaw Cloud.';
+        return;
+      }
       const clean = sanitizeClientProjectName(cloudSaveProjectNameInput.value);
       if (!clean || state.isPlaceholderProjectTitle(clean)) {
         cloudSaveVersionNotice.classList.remove('is-overwrite');
@@ -559,8 +593,19 @@
     // 3. AUTHENTICATION API CALLS & POST-LOGIN CONTINUATION
     // =========================================================================
     async function refreshSessionAndProjects() {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        isNetworkOffline = true;
+        renderAllAccountAndCloudViews();
+        return;
+      }
       try {
         const { ok, data } = await apiFetchJson('/api/auth/session');
+        if (data && data.offline) {
+          isNetworkOffline = true;
+          renderAllAccountAndCloudViews();
+          return;
+        }
+        isNetworkOffline = false;
         if (ok && data) {
           if (data.config) sessionConfig = Object.assign(sessionConfig, data.config);
           currentUser = data.authenticated ? data.user : null;
@@ -1730,3 +1775,4 @@
 
   root.NanodawCloudController = { create: createCloudController };
 })(typeof window !== 'undefined' ? window : globalThis);
+
