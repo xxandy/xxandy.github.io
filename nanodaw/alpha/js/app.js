@@ -4,6 +4,8 @@
  * native OS sharing, and toast notifications.
  */
 
+window.__NANODAW_APP_VER = 'b9';
+
 document.addEventListener('DOMContentLoaded', async () => {
   const state = new StateManager();
   const audio = new AudioEngine(state);
@@ -40,6 +42,116 @@ document.addEventListener('DOMContentLoaded', async () => {
       loadingOverlay.classList.add('hidden');
     }
   }
+
+  // Hoisted shared controller state & early DOM handles (declared prior to any hoisted helper or startup await to eliminate TDZ)
+  let isRecording = false;
+  let isRecordingStarting = false;
+  let isProcessingTake = false;
+  let recordingState = 'idle'; // 'idle', 'sync_preroll', 'pass2_prelude', 'recording_take'
+  let recordingFlowEpoch = 0;
+  let recStream = null;
+  let recAudioCtx = null;
+  let recMicSource = null;
+  let recScriptProcessor = null;
+  let recWorkletNode = null;
+  let recSilentGain = null;
+  let recStreamHealthTimerId = null;
+  let vuStream = null;
+  let vuIsStarting = false;
+  let vuSource = null;
+  let vuSplitter = null;
+  let vuAnalyser = null;
+  let vuAnalysers = [];
+  let vuDiagCleanupTrackListeners = null;
+  let workletInitPromise = null;
+  let workletInitCtx = null;
+  let workletSettledCtx = null;
+  let transportRecModeActive = false;
+  let cloudController = null;
+  let syncOverlayTimingUI = null;
+  let openEditLauncherDialog = null;
+  const localReopenHintBanner = document.getElementById('localReopenHintBanner');
+  const overlayBtnGetProfile = document.getElementById('overlayBtnGetProfile');
+  const profileEventCountEl = document.getElementById('profileEventCount');
+
+  // Register PWA Service Worker immediately before any async startup work so installed PWAs always check for updates
+  if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+    navigator.serviceWorker.register('sw.js').catch((err) => {
+      console.warn('[PWA] Service Worker registration skipped:', err);
+    });
+  }
+
+  function refreshProfileBadgeCount() {
+    if (!profileEventCountEl || !window.zoomProfiler) return;
+    const evCount = window.zoomProfiler.getEventCount ? window.zoomProfiler.getEventCount() : 0;
+    const diagCount = window.zoomProfiler.getDiagCount ? window.zoomProfiler.getDiagCount() : 0;
+    profileEventCountEl.textContent = diagCount > 0 ? `${evCount} ev + ${diagCount} rec` : `${evCount}`;
+  }
+
+  function triggerProfileDownload(triggerSource = 'manual') {
+    if (!window.zoomProfiler) {
+      showToast('Profiler not initialized', 'error');
+      return;
+    }
+    const ctxRef = audio.audioCtx;
+    const fileDlgEl = document.getElementById('fileDialog');
+    const cloudProjDlgEl = document.getElementById('cloudProjectsDialog');
+    const loadingVisible = Boolean(loadingOverlay && !loadingOverlay.classList.contains('hidden'));
+    const uiSnapshot = {
+      triggerSource,
+      appVersion: window.__NANODAW_APP_VER || 'unknown',
+      projectTitle: state.project ? state.project.title : 'untitled',
+      projectSource: state.projectUrl || ':none:',
+      trackCount: audio.tracks ? audio.tracks.length : 0,
+      currentZoom: timeline.pixelsPerSecond,
+      navigatorOnLine: typeof navigator !== 'undefined' ? navigator.onLine : true,
+      loadingOverlayVisible: loadingVisible,
+      loadingText: loadingVisible && loadingText ? loadingText.textContent : null,
+      fileDialogOpen: Boolean(fileDlgEl && fileDlgEl.open),
+      cloudProjectsDialogOpen: Boolean(cloudProjDlgEl && cloudProjDlgEl.open),
+      cloudSaveBusy: Boolean(cloudController && cloudController.isCloudSaveBusy()),
+      activeFileOpStage: window.zoomProfiler.activeFileOp ? window.zoomProfiler.activeFileOp.currentStage : null,
+      audioCtxState: ctxRef ? ctxRef.state : 'none',
+      audioCtxSampleRate: ctxRef ? ctxRef.sampleRate : null,
+      audioCtxCurrentTime: ctxRef ? Number((ctxRef.currentTime || 0).toFixed(4)) : null
+    };
+    if (typeof window.zoomProfiler.logDiag === 'function') {
+      window.zoomProfiler.logDiag('DIAG_LOG_EXPORT_REQUESTED', {
+        triggerSource,
+        loadingOverlayVisible: uiSnapshot.loadingOverlayVisible,
+        loadingText: uiSnapshot.loadingText,
+        activeFileOpStage: uiSnapshot.activeFileOpStage,
+        navigatorOnLine: uiSnapshot.navigatorOnLine
+      });
+    }
+    const res = window.zoomProfiler.downloadProfile(uiSnapshot);
+    if (res && res.success) {
+      const diagSuffix = res.totalDiag ? `, ${res.totalDiag} diag logs` : '';
+      showToast(`Log saved: ${res.totalEvents} events${diagSuffix}`, 'success', 3500);
+      refreshProfileBadgeCount();
+    } else {
+      showToast(res ? res.message : 'No telemetry recorded yet.', 'info', 3000);
+    }
+  }
+  window.__triggerNanodawProfileDownload = triggerProfileDownload;
+
+  // Wire Download-Logs buttons immediately at startup (prior to project load awaits so stuck-load diagnostics always work)
+  if (overlayBtnGetProfile) {
+    overlayBtnGetProfile.addEventListener('click', () => {
+      triggerProfileDownload('tools_overlay');
+    });
+  }
+
+  document.addEventListener('click', (e) => {
+    const logBtn = e.target && typeof e.target.closest === 'function'
+      ? e.target.closest('[data-download-diag-log]')
+      : null;
+    if (!logBtn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const src = logBtn.getAttribute('data-download-diag-log') || 'modal_overlay';
+    triggerProfileDownload(src);
+  });
 
   // Track loading & chunk streaming events
   audio.on('tracks_initialized', ({ tracks }) => {
@@ -95,8 +207,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   let openFileDialogFn = null;
   let closeFileDialogFn = null;
   let confirmDiscardUnsavedChangesFn = null;
-  let refreshProfileBadgeCountFn = null;
-  let cloudController = null;
+  let refreshProfileBadgeCountFn = refreshProfileBadgeCount;
 
   function looksLikeLocalDiskPath(str) {
     const s = String(str || '').trim();
@@ -472,17 +583,29 @@ document.addEventListener('DOMContentLoaded', async () => {
   const isExplicitNewQuery = urlParams.has('new') || /(?:^\?|&)new(?=&|$)/i.test(window.location.search);
   let isNewProjectSession = Boolean(isExplicitNewQuery || rawStartupProject === ':none:');
 
-  if (rawStartupShare && /^shr_[A-Za-z0-9_-]{20,80}$/.test(rawStartupShare) && cloudController) {
-    const ok = await cloudController.loadSharedCapabilityProject(rawStartupShare, { preserveCurrentHash: true });
-    if (!ok) {
-      await initEmptyNoneProject(90, false);
+  try {
+    if (rawStartupShare && /^shr_[A-Za-z0-9_-]{20,80}$/.test(rawStartupShare) && cloudController) {
+      const ok = await cloudController.loadSharedCapabilityProject(rawStartupShare, { preserveCurrentHash: true });
+      if (!ok) {
+        await initEmptyNoneProject(90, false);
+      }
+    } else if (isNewProjectSession) {
+      const tempo = parseInt(urlParams.get('bpm') || '90', 10) || 90;
+      await initEmptyNoneProject(tempo, isExplicitNewQuery);
+    } else {
+      const projectParam = rawStartupProject || 'demo.json';
+      await loadProjectFromUrl(projectParam, { preserveCurrentHash: true });
     }
-  } else if (isNewProjectSession) {
-    const tempo = parseInt(urlParams.get('bpm') || '90', 10) || 90;
-    await initEmptyNoneProject(tempo, isExplicitNewQuery);
-  } else {
-    const projectParam = rawStartupProject || 'demo.json';
-    await loadProjectFromUrl(projectParam, { preserveCurrentHash: true });
+  } catch (startupErr) {
+    console.error('[Startup] Unhandled project startup error:', startupErr);
+    if (window.zoomProfiler && typeof window.zoomProfiler.logDiag === 'function') {
+      window.zoomProfiler.logDiag('STARTUP_PROJECT_LOAD_EXCEPTION', {
+        message: startupErr && startupErr.message ? startupErr.message : String(startupErr),
+        stack: startupErr && startupErr.stack ? String(startupErr.stack).slice(0, 600) : undefined
+      }, { level: 'error', forcePersist: true });
+    }
+    setLoading(false);
+    showToast(`Startup load error: ${startupErr && startupErr.message ? startupErr.message : startupErr}`, 'error', 6000);
   }
 
   if (cloudController) {
@@ -593,7 +716,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // Pencil Edit & Markers Launcher Button (wired in Wave Editing Mode controller below)
-  let openEditLauncherDialog = null;
   if (btnEditMenu) {
     btnEditMenu.addEventListener('click', () => {
       if (isRecordingBusy()) {
@@ -633,19 +755,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   const overlayZoomIn = document.getElementById('overlayZoomIn');
   const overlayZoomOut = document.getElementById('overlayZoomOut');
   const overlayZoomFit = document.getElementById('overlayZoomFit');
-
-  const overlayBtnGetProfile = document.getElementById('overlayBtnGetProfile');
-  const profileEventCountEl = document.getElementById('profileEventCount');
-
-  function refreshProfileBadgeCount() {
-    if (!profileEventCountEl || !window.zoomProfiler) return;
-    const evCount = window.zoomProfiler.getEventCount ? window.zoomProfiler.getEventCount() : 0;
-    const diagCount = window.zoomProfiler.getDiagCount ? window.zoomProfiler.getDiagCount() : 0;
-    profileEventCountEl.textContent = diagCount > 0 ? `${evCount} ev + ${diagCount} rec` : `${evCount}`;
-  }
-  refreshProfileBadgeCountFn = refreshProfileBadgeCount;
-
-  let syncOverlayTimingUI = null;
 
   if (btnToggleTools && toolsOverlay) {
     btnToggleTools.addEventListener('click', () => {
@@ -814,70 +923,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       : 'interactive'
   );
 
-  function triggerProfileDownload(triggerSource = 'manual') {
-    if (!window.zoomProfiler) {
-      showToast('Profiler not initialized', 'error');
-      return;
-    }
-    const ctxRef = audio.audioCtx;
-    const fileDlgEl = document.getElementById('fileDialog');
-    const cloudProjDlgEl = document.getElementById('cloudProjectsDialog');
-    const loadingVisible = Boolean(loadingOverlay && !loadingOverlay.classList.contains('hidden'));
-    const uiSnapshot = {
-      triggerSource,
-      projectTitle: state.project ? state.project.title : 'untitled',
-      projectSource: state.projectUrl || ':none:',
-      trackCount: audio.tracks ? audio.tracks.length : 0,
-      currentZoom: timeline.pixelsPerSecond,
-      navigatorOnLine: typeof navigator !== 'undefined' ? navigator.onLine : true,
-      loadingOverlayVisible: loadingVisible,
-      loadingText: loadingVisible && loadingText ? loadingText.textContent : null,
-      fileDialogOpen: Boolean(fileDlgEl && fileDlgEl.open),
-      cloudProjectsDialogOpen: Boolean(cloudProjDlgEl && cloudProjDlgEl.open),
-      cloudSaveBusy: Boolean(cloudController && cloudController.isCloudSaveBusy()),
-      activeFileOpStage: window.zoomProfiler.activeFileOp ? window.zoomProfiler.activeFileOp.currentStage : null,
-      audioCtxState: ctxRef ? ctxRef.state : 'none',
-      audioCtxSampleRate: ctxRef ? ctxRef.sampleRate : null,
-      audioCtxCurrentTime: ctxRef ? Number((ctxRef.currentTime || 0).toFixed(4)) : null
-    };
-    if (typeof window.zoomProfiler.logDiag === 'function') {
-      window.zoomProfiler.logDiag('DIAG_LOG_EXPORT_REQUESTED', {
-        triggerSource,
-        loadingOverlayVisible: uiSnapshot.loadingOverlayVisible,
-        loadingText: uiSnapshot.loadingText,
-        activeFileOpStage: uiSnapshot.activeFileOpStage,
-        navigatorOnLine: uiSnapshot.navigatorOnLine
-      });
-    }
-    const res = window.zoomProfiler.downloadProfile(uiSnapshot);
-    if (res && res.success) {
-      const diagSuffix = res.totalDiag ? `, ${res.totalDiag} diag logs` : '';
-      showToast(`Log saved: ${res.totalEvents} events${diagSuffix}`, 'success', 3500);
-      refreshProfileBadgeCount();
-    } else {
-      showToast(res ? res.message : 'No telemetry recorded yet.', 'info', 3000);
-    }
-  }
-
-  // Get Zoom & Recording Profile Download Action
-  if (overlayBtnGetProfile) {
-    overlayBtnGetProfile.addEventListener('click', () => {
-      triggerProfileDownload('tools_overlay');
-    });
-  }
-
-  // Discreet overlaid Download-Logs buttons on modal loading / saving / cloud dialogs
-  document.addEventListener('click', (e) => {
-    const logBtn = e.target && typeof e.target.closest === 'function'
-      ? e.target.closest('[data-download-diag-log]')
-      : null;
-    if (!logBtn) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const src = logBtn.getAttribute('data-download-diag-log') || 'modal_overlay';
-    triggerProfileDownload(src);
-  });
-
   // Zoom Controls
   const btnZoomIn = document.getElementById('btnZoomIn');
   const btnZoomOut = document.getElementById('btnZoomOut');
@@ -923,7 +968,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // Playback & Recording state UI changes: Toggle hero button between Play (green triangle) and Stop (red square)
-  let transportRecModeActive = false;
   function updatePlayButtonUI(isPlaying) {
     if (!btnPlay) return;
     const showStop = Boolean(isPlaying || transportRecModeActive || isRecording);
@@ -1090,7 +1134,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   const appendMediaFileInput = document.getElementById('appendMediaFileInput');
   const btnAppendMediaTracks = document.getElementById('btnAppendMediaTracks');
   const localBundleDropzone = document.getElementById('localBundleDropzone');
-  const localReopenHintBanner = document.getElementById('localReopenHintBanner');
 
   const unsavedChangesConfirmDialog = document.getElementById('unsavedChangesConfirmDialog');
   const unsavedChangesConfirmDesc = document.getElementById('unsavedChangesConfirmDesc');
@@ -1722,10 +1765,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   let vuPermHardBlockedShown = false;
   let vuPermDisarmTimerId = null;
   let vuPermRetryInFlight = false;
-  let isRecordingStarting = false;
-  let isProcessingTake = false;
-  let recordingFlowEpoch = 0;
-  let workletSettledCtx = null;
   let dialogFullDuplexClockVerified = false;
   let dialogBackingDecodeWaitTimedOut = false;
   let duplexVerifyTimerId = null;
@@ -2203,18 +2242,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  let isRecording = false;
-  let recordingState = 'idle'; // 'idle', 'sync_preroll', 'pass2_prelude', 'recording_take'
-
   if (window.zoomProfiler && typeof window.zoomProfiler.setStreamActiveChecker === 'function') {
     window.zoomProfiler.setStreamActiveChecker(() => Boolean(isRecording || audio.isPlaying));
   }
-  let recStream = null;
-  let recAudioCtx = null;
-  let recMicSource = null;
-  let recScriptProcessor = null;
-  let recWorkletNode = null;
-  let recSilentGain = null;
 
   let pass2ClickEvents = [];
   let hudTimerIntervalId = null;
@@ -2229,7 +2259,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   // --- Recording Stream & Pipeline Realtime Diagnostics ---
   let recDiagCleanupTrackListeners = null;
   let recDiagWatchdogId = null;
-  let recStreamHealthTimerId = null;
   let recLastChunkPerfMs = 0;
   let recChunksReceivedTotal = 0;
   let recFirstChunkLogged = false;
@@ -2540,8 +2569,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     }, 1000);
   }
 
-  let vuStream = null;
-  let vuIsStarting = false;
   let vuStartEpoch = 0;
   let pendingVuRestartRequest = null;
   let lastKnownAudioInputSignature = null;
@@ -3273,9 +3300,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return buf;
   }
 
-  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=b8';
-  let workletInitPromise = null;
-  let workletInitCtx = null;
+  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=b9';
 
   // Quietly pre-warm recorder-worklet.js into browser HTTP cache at idle (creates zero AudioContext!)
   // so first-open AudioWorklet.addModule() loads from cache (~15-25ms) instead of network (~386ms).
@@ -5372,6 +5397,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   } catch (_) {}
 
+  const MAX_PEAK_TRIANGLES = 10;
+  const PEAK_TRIANGLE_FADE_START_SLOT = 5; // 6th triangle (0-indexed slot 5) begins fading toward 0 at the 11th (slot 10)
+  const PEAK_TRIANGLE_IDLE_MS = 6000;
+  let vuTapTestCount = 0;
+  let vuFlashTimerId = null;
+  let vuTriangleIdleTimerId = null;
+  let vuTriangleFadeEpoch = 0;
+  let activePeakTriangles = [];
+
   function isPeakSyncConfigured() {
     return Boolean(record2PassSync && record2PassSync.checked);
   }
@@ -5489,15 +5523,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     } catch (_) {}
     updatePeakSensitivityUI();
   }
-
-  const MAX_PEAK_TRIANGLES = 10;
-  const PEAK_TRIANGLE_FADE_START_SLOT = 5; // 6th triangle (0-indexed slot 5) begins fading toward 0 at the 11th (slot 10)
-  const PEAK_TRIANGLE_IDLE_MS = 6000;
-  let vuTapTestCount = 0;
-  let vuFlashTimerId = null;
-  let vuTriangleIdleTimerId = null;
-  let vuTriangleFadeEpoch = 0;
-  let activePeakTriangles = [];
 
   function getPeakTriangleSlotAlpha(slotIdx) {
     if (slotIdx < PEAK_TRIANGLE_FADE_START_SLOT) return 1;
@@ -5810,10 +5835,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     updatePeakSensitivityUI();
   })();
 
-  let vuSource = null;
-  let vuSplitter = null;
-  let vuAnalyser = null;
-  let vuAnalysers = [];
   let vuAnimId = null;
   let vuPeakHold = 0;
   let vuPeakHoldTime = 0;
@@ -7459,7 +7480,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   let maxDurationAutoStopTriggered = false;
-  let vuDiagCleanupTrackListeners = null;
   let activePreludeTimerIds = [];
   let activeRecordingDeviceLabel = '';
   let activeRecordingInputLatencySec = 0;
@@ -11620,13 +11640,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // --- PWA Service Worker Registration & Desktop .nanodaw File Handler ---
-  if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
-    navigator.serviceWorker.register('sw.js').catch((err) => {
-      console.warn('[PWA] Service Worker registration skipped:', err);
-    });
-  }
-
+  // --- Desktop .nanodaw File Handler ---
   if ('launchQueue' in window && window.launchQueue && typeof window.launchQueue.setConsumer === 'function') {
     window.launchQueue.setConsumer(async (launchParams) => {
       if (!launchParams || !launchParams.files || launchParams.files.length === 0) return;

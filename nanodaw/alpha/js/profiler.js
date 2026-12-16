@@ -1279,6 +1279,21 @@
     });
     window.dumpLog = (extraMeta) => zoomProfiler.exportProfile(extraMeta);
     window.downloadLog = (extraMeta) => zoomProfiler.downloadProfile(extraMeta);
+    // Pre-DOMContentLoaded / app-crash fallback so [data-download-diag-log] works even if app.js failed to load or init
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('click', (e) => {
+        if (typeof window.__triggerNanodawProfileDownload === 'function') return;
+        const logBtn = e.target && typeof e.target.closest === 'function'
+          ? e.target.closest('[data-download-diag-log]')
+          : null;
+        if (!logBtn) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const src = logBtn.getAttribute('data-download-diag-log') || 'modal_overlay_fallback';
+        zoomProfiler.logDiag('DIAG_LOG_EXPORT_FALLBACK', { triggerSource: src }, { forcePersist: true });
+        zoomProfiler.downloadProfile({ triggerSource: src, fallbackBeforeAppInit: true });
+      });
+    }
   }
 
 })(typeof window !== 'undefined' ? window : global);

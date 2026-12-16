@@ -1,5 +1,5 @@
 /**
- * NANOdaw Offline-First Service Worker (b8)
+ * NANOdaw Offline-First Service Worker (b9)
  * - Precaches the complete NANOdaw studio shell, CSS, JS, AudioWorklet, and WebAssembly codecs (libFLAC + minimp3)
  *   so multitrack recording, sync, wave editing, local .nanodaw / audio / video import, and Local Save work 100% offline.
  * - Background-warms the built-in "Midnight Groove" demo stems and supports HTTP 206 Range requests from cache.
@@ -7,7 +7,8 @@
  */
 'use strict';
 
-const SHELL_CACHE = 'nanodaw-shell-b8';
+const APP_SHELL_VER = 'b9';
+const SHELL_CACHE = `nanodaw-shell-${APP_SHELL_VER}`;
 const MEDIA_CACHE = 'nanodaw-media-v1';
 
 const SHELL_REL_PATHS = [
@@ -296,6 +297,13 @@ self.addEventListener('fetch', (event) => {
   }
 
   // 5. Precached App Shell Assets (CSS, JS, AudioWorklet, WASM codecs, Icons, Manifest, demo.json):
+  //    Bypass stale shell cache immediately if a newer network-fetched index.html requests a newer ?v= tag.
+  const requestedVer = url.searchParams.get('v');
+  if (requestedVer && requestedVer !== APP_SHELL_VER) {
+    event.respondWith(fetch(request));
+    return;
+  }
+
   //    Cache-First keyed by search-stripped canonical URL (versioned via SHELL_CACHE name on each release).
   if (SHELL_KEY_SET.has(canonicalUrl)) {
     event.respondWith((async () => {
