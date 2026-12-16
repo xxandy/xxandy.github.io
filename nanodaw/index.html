@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=b6">
+  <link rel="stylesheet" href="styles.css?v=b7">
 </head>
 <body>
   <!-- Top App Navigation -->
@@ -29,7 +29,7 @@
           <img src="nanodaw_logo.svg" alt="NANOdaw" class="app-logo-img">
         </div>
         <span class="app-title">NANOdaw</span>
-        <span class="version-badge" id="appVersionBadge">b6</span>
+        <span class="version-badge" id="appVersionBadge">b7</span>
       </div>
       <button type="button" class="project-title-badge" id="projectTitle" title="Rename Project">Loading...</button>
       <span class="wave-edit-mode-pill" id="waveEditModeBadge" hidden>WAVE EDIT MODE</span>
@@ -1345,13 +1345,13 @@
                   <fieldset class="sync-mode-fieldset">
                     <legend class="visually-hidden">NANOdaw sync reference mode</legend>
 
-                    <!-- Option 1: Backing Track / Metronome Sync (Default) -->
+                    <!-- Option 1: Backing Track / Metronome Sync -->
                     <div style="display:flex; flex-direction:column; gap:6px;">
                       <div style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; color:#fff;">
-                        <input type="radio" name="pass1GuideMode" id="guideModeTrack" value="track" checked style="accent-color:#ef4444; cursor:pointer; margin:0;">
+                        <input type="radio" name="pass1GuideMode" id="guideModeTrack" value="track" style="accent-color:#ef4444; cursor:pointer; margin:0;">
                         <label for="guideModeTrack" style="cursor:pointer; margin:0;">Backing Track / Metronome Sync</label>
                       </div>
-                      <div id="guideTrackSubOptions" style="margin-left:22px; display:flex; flex-direction:column; gap:6px; font-size:11.5px; color:var(--text-secondary);">
+                      <div id="guideTrackSubOptions" style="margin-left:22px; display:none; flex-direction:column; gap:6px; font-size:11.5px; color:var(--text-secondary);">
                         <div id="syncGuideTrackRow" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                           <label for="syncGuideTrackSelect" id="syncGuideTrackLabel" style="margin:0;">Guide Track:</label>
                           <select id="syncGuideTrackSelect" name="syncGuideTrackSelect" class="input-styled" style="padding:3px 8px; font-size:12px; max-width:240px;">
@@ -1361,16 +1361,16 @@
                       </div>
                     </div>
 
-                    <!-- Option 2: Metronome Synth Beats (Just-In-Time Metronome, No Guide Track Needed) -->
+                    <!-- Option 2: Metronome Synth Beats (Default — Just-In-Time Metronome, No Guide Track Needed) -->
                     <div style="display:flex; flex-direction:column; gap:6px;">
                       <div style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; color:#fff;">
-                        <input type="radio" name="pass1GuideMode" id="guideModeSynth" value="synth" style="accent-color:#ef4444; cursor:pointer; margin:0;">
+                        <input type="radio" name="pass1GuideMode" id="guideModeSynth" value="synth" checked style="accent-color:#ef4444; cursor:pointer; margin:0;">
                         <label for="guideModeSynth" style="cursor:pointer; margin:0;">Metronome Synth Beats</label>
                       </div>
-                      <div id="guideSynthSubOptions" style="margin-left:22px; display:none; flex-direction:column; gap:6px; font-size:11.5px; color:var(--text-secondary);">
+                      <div id="guideSynthSubOptions" style="margin-left:22px; display:flex; flex-direction:column; gap:6px; font-size:11.5px; color:var(--text-secondary);">
                         <div style="display:flex; align-items:center; gap:6px;">
                           <label for="syncSynthTempo" style="margin:0;">Tempo:</label>
-                          <input type="number" id="syncSynthTempo" name="syncSynthTempo" class="input-styled" value="90" min="40" max="240" style="width:65px; padding:3px 6px; font-size:12px;">
+                          <input type="number" id="syncSynthTempo" name="syncSynthTempo" class="input-styled" value="120" min="30" max="260" style="width:65px; padding:3px 6px; font-size:12px;">
                           <span>BPM</span>
                         </div>
                         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
@@ -1397,7 +1397,7 @@
                   <div id="singleMetronomeSubOptions" style="margin-left:22px; display:none; align-items:center; gap:12px; font-size:11.5px; color:var(--text-secondary);">
                     <div style="display:flex; align-items:center; gap:6px;">
                       <label for="singleMetronomeTempo" style="margin:0;">Tempo:</label>
-                      <input type="number" id="singleMetronomeTempo" name="singleMetronomeTempo" class="input-styled" value="90" min="40" max="240" style="width:65px; padding:3px 6px; font-size:12px;">
+                      <input type="number" id="singleMetronomeTempo" name="singleMetronomeTempo" class="input-styled" value="120" min="30" max="260" style="width:65px; padding:3px 6px; font-size:12px;">
                       <span>BPM</span>
                     </div>
                     <div style="display:flex; align-items:center; gap:4px;">
@@ -1526,7 +1526,7 @@
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
             <div>
               <label style="display:block; font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:6px;">Tempo (BPM):</label>
-              <input type="number" id="metroTempo" class="input-styled" value="90" min="40" max="240" style="width:100%; padding:6px 10px; font-size:13px;">
+              <input type="number" id="metroTempo" class="input-styled" value="120" min="30" max="260" style="width:100%; padding:6px 10px; font-size:13px;">
             </div>
             <div>
               <label style="display:block; font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:6px;">Beats per Measure:</label>
@@ -1918,15 +1918,15 @@
 
   <!-- Script Modules -->
   <script src="js/lame.min.js"></script>
-  <script src="js/flac-codec.js?v=b6"></script>
-  <script src="js/project-bundle.js?v=b6"></script>
-  <script src="js/profiler.js?v=b6"></script>
-  <script src="js/mp3-decoder.js?v=b6"></script>
-  <script src="js/state-manager.js?v=b6"></script>
-  <script src="js/waveform-cache.js?v=b6"></script>
-  <script src="js/audio-engine.js?v=b6"></script>
-  <script src="js/timeline-ui.js?v=b6"></script>
-  <script src="js/cloud-client.js?v=b6"></script>
-  <script src="js/app.js?v=b6"></script>
+  <script src="js/flac-codec.js?v=b7"></script>
+  <script src="js/project-bundle.js?v=b7"></script>
+  <script src="js/profiler.js?v=b7"></script>
+  <script src="js/mp3-decoder.js?v=b7"></script>
+  <script src="js/state-manager.js?v=b7"></script>
+  <script src="js/waveform-cache.js?v=b7"></script>
+  <script src="js/audio-engine.js?v=b7"></script>
+  <script src="js/timeline-ui.js?v=b7"></script>
+  <script src="js/cloud-client.js?v=b7"></script>
+  <script src="js/app.js?v=b7"></script>
 </body>
 </html>

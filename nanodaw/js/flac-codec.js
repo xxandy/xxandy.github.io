@@ -260,7 +260,7 @@
         root.FLAC_SCRIPT_LOCATION = baseDir;
 
         const script = document.createElement('script');
-        script.src = `${baseDir}libflac.min.wasm.js?v=b6`;
+        script.src = `${baseDir}libflac.min.wasm.js?v=b7`;
         script.async = true;
         script.onload = () => {
           const FlacInst = root.Flac;

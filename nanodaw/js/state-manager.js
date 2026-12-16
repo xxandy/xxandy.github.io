@@ -300,6 +300,8 @@ class StateManager {
       color: m.color || this.getMarkerColor(idx)
     }));
 
+    this._baselineTempo = this.getProjectTempo();
+
     // 2. Parse URL hash so any URL parameters override the project JSON baseline
     const hashSource = (options && typeof options.hashOverride === 'string')
       ? options.hashOverride
@@ -403,6 +405,16 @@ class StateManager {
         this.zoom = Math.round(zVal);
       }
     }
+
+    // 7. Project tempo override: "bpm=128"
+    if (params.has('bpm') && this.project) {
+      const bpmVal = parseFloat(params.get('bpm'));
+      if (!isNaN(bpmVal) && bpmVal >= 20 && bpmVal <= 300) {
+        const rounded = Math.round(bpmVal * 100) / 100;
+        this.project.tempo = rounded;
+        this.project.bpm = rounded;
+      }
+    }
   }
 
   /**
@@ -466,6 +478,14 @@ class StateManager {
     // Zoom factor
     if (this.zoom) {
       hashParams.set('z', Math.round(this.zoom));
+    }
+
+    // Project tempo override (when modified from loaded JSON baseline on non-:none: projects)
+    if (!this.isNoneProject && this.projectUrl !== ':none:' && this._baselineTempo !== undefined) {
+      const curTempo = this.getProjectTempo();
+      if (Math.abs(curTempo - this._baselineTempo) > 1e-4) {
+        hashParams.set('bpm', Math.round(curTempo * 100) / 100);
+      }
     }
 
     // Playhead time (also emit t=0 when overriding a non-zero JSON playheadTime back to 0)

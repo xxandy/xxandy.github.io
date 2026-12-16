@@ -629,6 +629,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       refreshProfileBadgeCount();
       if (typeof syncOverlayTimingUI === 'function') {
         syncOverlayTimingUI(true);
+        syncRecordModalTemposFromProject();
       }
       if (cloudController) {
         cloudController.refreshSessionAndProjects();
@@ -2848,7 +2849,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return buf;
   }
 
-  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=b6';
+  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=b7';
   let workletInitPromise = null;
   let workletInitCtx = null;
 
@@ -3954,7 +3955,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (containerSinglePass) containerSinglePass.style.display = isNanodawSync ? 'none' : 'flex';
 
     if (isNanodawSync) {
-      const isSynth = guideModeSynth ? guideModeSynth.checked : false;
+      const isSynth = guideModeSynth ? guideModeSynth.checked : true;
       if (guideSynthSubOptions) guideSynthSubOptions.style.display = isSynth ? 'flex' : 'none';
       if (guideTrackSubOptions) guideTrackSubOptions.style.display = isSynth ? 'none' : 'flex';
       if (isSynth) {
@@ -3998,7 +3999,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         recordModalHeaderTitle.innerHTML = '<span style="display:inline-block; width:12px; height:12px; border-radius:50%; background:#38bdf8; box-shadow:0 0 8px #38bdf8;"></span> Metronome Track Generator';
       }
       if (metroTrackName) metroTrackName.value = getNextAvailableMetronomeName();
-      if (metroTempo) metroTempo.value = state.project?.tempo || syncSynthTempo?.value || 90;
+      if (metroTempo) metroTempo.value = String(getAuthoritativeProjectTempo());
     } else {
       if (tabBtnRecord) {
         tabBtnRecord.style.background = '#ef4444';
@@ -4084,6 +4085,68 @@ document.addEventListener('DOMContentLoaded', async () => {
     return buffer;
   }
 
+  function getAuthoritativeProjectTempo() {
+    const raw = (state && typeof state.getProjectTempo === 'function')
+      ? state.getProjectTempo()
+      : Number(state.project && (state.project.tempo ?? state.project.bpm));
+    return (Number.isFinite(raw) && raw >= 30 && raw <= 260) ? Math.round(raw) : 120;
+  }
+
+  function syncRecordModalTemposFromProject() {
+    const bpmStr = String(getAuthoritativeProjectTempo());
+    if (syncSynthTempo && document.activeElement !== syncSynthTempo) {
+      syncSynthTempo.value = bpmStr;
+    }
+    if (singleMetronomeTempo && document.activeElement !== singleMetronomeTempo) {
+      singleMetronomeTempo.value = bpmStr;
+    }
+    if (metroTempo && document.activeElement !== metroTempo) {
+      metroTempo.value = bpmStr;
+    }
+  }
+
+  function commitRecordModalTempoInput(inputEl, { normalizeInputValue = false } = {}) {
+    if (!inputEl) return getAuthoritativeProjectTempo();
+    const raw = Number(inputEl.value);
+    if (!normalizeInputValue) {
+      // Live typing / spinner arrows: push immediately once value is in valid 30..260 BPM range
+      // without mutating inputEl.value mid-keystroke (so typing "1" -> "12" -> "128" works smoothly).
+      if (Number.isFinite(raw) && raw >= 30 && raw <= 260) {
+        const nextBpm = Math.round(raw);
+        state.setProjectTempoAndMeter(nextBpm);
+        return nextBpm;
+      }
+      return getAuthoritativeProjectTempo();
+    }
+    const clampedBpm = (Number.isFinite(raw) && raw > 0)
+      ? Math.max(30, Math.min(260, Math.round(raw)))
+      : getAuthoritativeProjectTempo();
+    inputEl.value = String(clampedBpm);
+    state.setProjectTempoAndMeter(clampedBpm);
+    syncRecordModalTemposFromProject();
+    return clampedBpm;
+  }
+
+  [syncSynthTempo, singleMetronomeTempo, metroTempo].forEach((inp) => {
+    if (!inp) return;
+    inp.addEventListener('input', () => {
+      commitRecordModalTempoInput(inp, { normalizeInputValue: false });
+    });
+    inp.addEventListener('change', () => {
+      commitRecordModalTempoInput(inp, { normalizeInputValue: true });
+    });
+    inp.addEventListener('blur', () => {
+      commitRecordModalTempoInput(inp, { normalizeInputValue: true });
+    });
+    inp.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' && !ev.isComposing) {
+        ev.preventDefault();
+        commitRecordModalTempoInput(inp, { normalizeInputValue: true });
+        inp.blur();
+      }
+    });
+  });
+
   function populateSyncGuideTracks() {
     if (!syncGuideTrackSelect) return;
     syncGuideTrackSelect.innerHTML = '<option value="">None</option>';
@@ -4121,30 +4184,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Auto-select first Metronome* track if present; otherwise first available track; otherwise "None"
     if (metroTracks.length > 0) {
       syncGuideTrackSelect.value = String(metroTracks[0].idx);
-      const firstMetro = metroTracks[0].track;
-      const mTempo = firstMetro.tempo || state.project?.tracks?.[metroTracks[0].idx]?.tempo;
-      if (mTempo) {
-        if (syncSynthTempo) syncSynthTempo.value = mTempo;
-        if (singleMetronomeTempo) singleMetronomeTempo.value = mTempo;
-        if (metroTempo) metroTempo.value = mTempo;
-      }
     } else if (otherTracks.length > 0) {
       syncGuideTrackSelect.value = String(otherTracks[0].idx);
     } else {
       syncGuideTrackSelect.value = '';
     }
 
-    // Initialize default tempo if project has tempo
-    const defaultTempo = state.project?.tempo || 90;
-    if (syncSynthTempo && (!syncSynthTempo.value || syncSynthTempo.value === '90')) {
-      syncSynthTempo.value = defaultTempo;
-    }
-    if (singleMetronomeTempo && (!singleMetronomeTempo.value || singleMetronomeTempo.value === '90')) {
-      singleMetronomeTempo.value = defaultTempo;
-    }
-    if (metroTempo && (!metroTempo.value || metroTempo.value === '90')) {
-      metroTempo.value = defaultTempo;
-    }
+    // Always reflect the authoritative Project Tempo (same BPM shown in Master Controls)
+    syncRecordModalTemposFromProject();
     if (!hasOnlyNoneGuideOption()) {
       hideGuideTrackEmptyHintPopup(true);
     }
@@ -4177,15 +4224,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (!isNaN(gIdx) && audio.tracks[gIdx]) {
         hideGuideTrackEmptyHintPopup(true);
         const trk = audio.tracks[gIdx];
-        const trkTempo = trk.tempo || state.project?.tracks?.[gIdx]?.tempo;
-        if (trkTempo) {
-          if (syncSynthTempo) syncSynthTempo.value = trkTempo;
-          if (singleMetronomeTempo) singleMetronomeTempo.value = trkTempo;
-          if (metroTempo) metroTempo.value = trkTempo;
-          if (state.project) {
-            state.project.tempo = trkTempo;
-            state.project.bpm = trkTempo;
-          }
+        const trkTempo = Number(trk.tempo || state.project?.tracks?.[gIdx]?.tempo);
+        if (Number.isFinite(trkTempo) && trkTempo >= 30 && trkTempo <= 260) {
+          state.setProjectTempoAndMeter(Math.round(trkTempo));
+          syncRecordModalTemposFromProject();
         }
       }
       syncStartRecordingButtonState();
@@ -4279,7 +4321,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (btnGoMetronome) {
     btnGoMetronome.addEventListener('click', () => {
       const trackName = (metroTrackName?.value || '').trim() || getNextAvailableMetronomeName();
-      const tempo = parseInt(metroTempo?.value, 10) || state.project?.tempo || state.project?.bpm || 90;
+      const tempo = commitRecordModalTempoInput(metroTempo, { normalizeInputValue: true });
       const beatsPerMeasure = parseInt(metroBeatsPerMeasure?.value, 10) || 4;
       const durSec = parseDurationToSeconds(metroDuration?.value || '03:00');
 
@@ -4297,14 +4339,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         trackData.beatsPerMeasure = beatsPerMeasure;
       }
 
-      // Synchronize tempo state everywhere so Record tab and Track Sync use the identical tempo!
-      if (syncSynthTempo) syncSynthTempo.value = tempo;
-      if (singleMetronomeTempo) singleMetronomeTempo.value = tempo;
-      if (metroTempo) metroTempo.value = tempo;
-      if (state.project) {
-        state.project.tempo = tempo;
-        state.project.bpm = tempo;
-      }
+      // Synchronize tempo state everywhere so Master Controls, Record tab, and Track Sync share the identical Project Tempo!
+      state.setProjectTempoAndMeter(tempo);
+      syncRecordModalTemposFromProject();
 
       // Re-render project in the background
       timeline.render();
@@ -7084,7 +7121,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     const firstBeat = Math.max(1, Math.min(64, parseInt(syncTrackFirstBeat?.value, 10) || 5));
     const numBeats = Math.max(1, Math.min(16, parseInt(syncTrackNumBeats?.value, 10) || 4));
     const preTakeBeats = (firstBeat - 1) + numBeats;
-    const synthTempoInput = Math.max(40, Math.min(240, parseInt(syncSynthTempo?.value, 10) || state.project?.tempo || 90));
+    const synthTempoInput = (mode === 'synth' && syncSynthTempo)
+      ? commitRecordModalTempoInput(syncSynthTempo, { normalizeInputValue: true })
+      : getAuthoritativeProjectTempo();
 
     let tempo = synthTempoInput;
     let dt = 60 / tempo;
@@ -7920,7 +7959,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       await recAudioCtx.resume();
     }
 
-    const tempo = Math.max(40, Math.min(240, parseInt(singleMetronomeTempo?.value, 10) || state.project?.tempo || 90));
+    const tempo = (singleMetronomeOn && singleMetronomeOn.checked && singleMetronomeTempo)
+      ? commitRecordModalTempoInput(singleMetronomeTempo, { normalizeInputValue: true })
+      : getAuthoritativeProjectTempo();
     const dt = 60 / tempo;
     detectedIntervalSec = dt;
 
@@ -9754,17 +9795,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     timeline.updatePlayheadPosition();
   }
 
-  // Exit Wave Editing Mode cleanly if another project is loaded & keep Master Controls TIMING in sync
+  // Exit Wave Editing Mode cleanly if another project is loaded & keep Master Controls TIMING + Record dialog tempos in sync
   state.subscribe((type) => {
     if (type === 'project_loaded') {
       syncWaveEditTempoBadge();
       if (typeof syncOverlayTimingUI === 'function') syncOverlayTimingUI(true);
+      syncRecordModalTemposFromProject();
       if (isWaveEditActive) {
         exitWaveEditMode();
       }
     } else if (type === 'project_meter_changed') {
       syncWaveEditTempoBadge();
       if (typeof syncOverlayTimingUI === 'function') syncOverlayTimingUI(false);
+      syncRecordModalTemposFromProject();
     }
   });
 
@@ -9962,6 +10005,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   };
   syncOverlayTimingUI(true);
+  syncRecordModalTemposFromProject();
 
   function commitOverlayTimingSettings({ showFeedbackToast = true } = {}) {
     if (pendingWaveEditUndo) {
