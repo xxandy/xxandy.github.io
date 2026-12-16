@@ -141,6 +141,10 @@ class TimelineUI {
     return `${val > 0 ? '+' : ''}${val.toFixed(2)}s`;
   }
 
+  isRecordingLocked() {
+    return Boolean(this.audio && (this.audio.isRecording || this.audio.isRecordingBusy));
+  }
+
   initEvents() {
     // Scroll event on timeline
     this.timelineScrollArea.addEventListener('scroll', () => {
@@ -260,7 +264,7 @@ class TimelineUI {
     if (rulerTarget) {
       rulerTarget.addEventListener('mousedown', (e) => {
         if (e.button !== 0) return;
-        if (this.isWaveEditMode) return;
+        if (this.isWaveEditMode || this.isRecordingLocked()) return;
         const rect = rulerTarget.getBoundingClientRect();
         const clickX = e.clientX - rect.left;
         const time = Math.max(0, clickX / this.pixelsPerSecond);
@@ -303,7 +307,7 @@ class TimelineUI {
 
       // Double click ruler to add marker (Play mode only)
       rulerTarget.addEventListener('dblclick', (e) => {
-        if (this.isWaveEditMode) return;
+        if (this.isWaveEditMode || this.isRecordingLocked()) return;
         const rect = rulerTarget.getBoundingClientRect();
         const clickX = e.clientX - rect.left;
         const time = Math.max(0, clickX / this.pixelsPerSecond);
@@ -317,7 +321,7 @@ class TimelineUI {
     // Playhead line / handle dragging (disabled in Wave Editing Mode so non-edit playhead is never altered)
     if (this.playheadHandle) {
       this.playheadHandle.addEventListener('mousedown', (e) => {
-        if (e.button !== 0 || this.isWaveEditMode) return;
+        if (e.button !== 0 || this.isWaveEditMode || this.isRecordingLocked()) return;
         e.stopPropagation();
         this.isDraggingPlayhead = true;
         const startX = e.clientX;
@@ -1387,6 +1391,7 @@ class TimelineUI {
       `;
 
       el.addEventListener('click', (e) => {
+        if (this.isRecordingLocked()) return;
         if (e.target.closest('.marker-del-btn')) {
           e.stopPropagation();
           const delId = e.target.closest('.marker-del-btn').dataset.del;
@@ -1402,6 +1407,7 @@ class TimelineUI {
 
       const tag = el.querySelector('.marker-tag');
       tag.addEventListener('dblclick', (e) => {
+        if (this.isRecordingLocked()) return;
         e.stopPropagation();
         const newName = prompt('Rename marker:', marker.name);
         if (newName !== null) {
@@ -1410,6 +1416,7 @@ class TimelineUI {
       });
 
       tag.addEventListener('mousedown', (e) => {
+        if (this.isRecordingLocked()) return;
         if (e.target.closest('.marker-del-btn')) return;
         e.stopPropagation();
 
@@ -1474,6 +1481,7 @@ class TimelineUI {
       `;
 
       pill.addEventListener('click', () => {
+        if (this.isRecordingLocked()) return;
         this.audio.seek(m.time);
         this.scrollToMarker(m.time);
       });

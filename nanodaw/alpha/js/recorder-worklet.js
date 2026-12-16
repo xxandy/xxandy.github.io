@@ -24,6 +24,7 @@ class NanodawRecorderProcessor extends AudioWorkletProcessor {
     this.monoScratch = new Float32Array(512);
     this.writeIndex = 0;
     this.isRecording = true;
+    this.terminated = false;
     this.totalSamplesProcessed = 0;
 
     // Input channel / stereo pair routing configuration
@@ -146,6 +147,20 @@ class NanodawRecorderProcessor extends AudioWorkletProcessor {
         }
       } else if (data.type === 'flush') {
         this.flushPartial();
+        this.port.postMessage({
+          type: 'flush_ack',
+          flushId: data.flushId || 0,
+          totalSamplesProcessed: this.totalSamplesProcessed,
+          chunksPosted: this.chunksPosted
+        });
+      } else if (data.type === 'terminate') {
+        this.isRecording = false;
+        this.terminated = true;
+        this.writeIndex = 0;
+        this.activeBuffer = null;
+        this.activeBufferR = null;
+        this.bufferPool.length = 0;
+        this.bufferPoolR.length = 0;
       } else if (data.type === 'dump_stream_telemetry') {
         this.postStreamTelemetryDump();
       } else if (data.type === 'ping_diag') {
@@ -287,6 +302,7 @@ class NanodawRecorderProcessor extends AudioWorkletProcessor {
   }
 
   process(inputs, outputs, parameters) {
+    if (this.terminated) return false;
     if (!this.isRecording) return true;
     this.processCalls++;
     const in0 = inputs[0];
@@ -296,6 +312,11 @@ class NanodawRecorderProcessor extends AudioWorkletProcessor {
 
     if (!this.firstProcessReported) {
       this.firstProcessReported = true;
+      const clampedChannels = (chCount > 0) && (
+        this.channelMode === 'stereo'
+          ? (this.stereoLeftChannel >= chCount || this.stereoRightChannel >= chCount)
+          : (this.channelMode === 'mono' ? (this.selectedChannel >= chCount) : false)
+      );
       this.port.postMessage({
         type: 'worklet_first_process',
         inputCount: inputs.length,
@@ -303,6 +324,7 @@ class NanodawRecorderProcessor extends AudioWorkletProcessor {
         channelMode: this.channelMode,
         selectedChannel: this.selectedChannel,
         stereoPair: this.channelMode === 'stereo' ? [this.stereoLeftChannel, this.stereoRightChannel] : null,
+        clampedChannels,
         frameLen: ch0 ? ch0.length : 0,
         workletSampleRate: typeof sampleRate === 'number' ? sampleRate : 0,
         workletCurrentTime: typeof currentTime === 'number' ? currentTime : 0

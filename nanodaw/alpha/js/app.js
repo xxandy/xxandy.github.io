@@ -230,6 +230,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   async function loadArchiveBytesIntoTimeline(rawU8, opts = {}) {
+    if (typeof isRecordingBusy === 'function' && isRecordingBusy()) {
+      showToast('Stop recording before opening another project.', 'warning', 3200);
+      return;
+    }
     const ownsFileOp = !opts._managedByParentFileOp;
     if (ownsFileOp) {
       beginAppFileOp('archive_open', {
@@ -303,6 +307,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // --- Load Project (Supports web .nanodaw archives [with or without project.json], cloud:<name>, web .json files, and local file-picker prompts!) ---
   async function loadProjectFromUrl(urlOrPath, options = {}) {
+    if (typeof isRecordingBusy === 'function' && isRecordingBusy()) {
+      showToast('Stop recording before opening another project.', 'warning', 3200);
+      return;
+    }
+    if (audio && audio.isPlaying) {
+      audio.stop();
+    }
     const rawTarget = String(urlOrPath || '').trim();
     if (!rawTarget || rawTarget === ':none:') {
       state.suppressUrlSync = false;
@@ -499,6 +510,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   if (btnPlay) {
     btnPlay.addEventListener('click', () => {
+      if (isProcessingTake) return;
       if (isRecording) {
         stopRecording();
       } else if (isRecordingStarting || transportRecModeActive) {
@@ -510,6 +522,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function handleRewind() {
+    if (isRecordingBusy()) {
+      showToast('Stop recording before rewinding.', 'info', 2000);
+      return;
+    }
     audio.seek(0);
     if (timeline && timeline.scrollToStart) {
       timeline.scrollToStart();
@@ -532,6 +548,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Marker Jump Prev / Next
   function jumpToRelativeMarker(direction) {
+    if (isRecordingBusy()) {
+      showToast('Stop recording before jumping to markers.', 'info', 2000);
+      return;
+    }
     const markers = state.markers;
     if (!markers || markers.length === 0) return;
 
@@ -576,6 +596,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   let openEditLauncherDialog = null;
   if (btnEditMenu) {
     btnEditMenu.addEventListener('click', () => {
+      if (isRecordingBusy()) {
+        showToast('Stop recording before editing tracks or markers.', 'info', 2200);
+        return;
+      }
       if (typeof openEditLauncherDialog === 'function') {
         openEditLauncherDialog({ focusMarkerInput: false });
       }
@@ -960,9 +984,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  // When tab becomes visible again while audio is playing, re-acquire the wake lock
+  // When tab becomes visible again while audio is playing or recording, re-acquire the wake lock
   document.addEventListener('visibilitychange', async () => {
-    if (document.visibilityState === 'visible' && audio && audio.isPlaying) {
+    if (document.visibilityState === 'visible' && ((audio && audio.isPlaying) || isRecording || isRecordingStarting)) {
       await requestWakeLock();
     }
   });
@@ -973,11 +997,15 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   audio.on('playback_stopped', () => {
     updatePlayButtonUI(false);
-    releaseWakeLock();
+    if (!isRecording && !isRecordingStarting) {
+      releaseWakeLock();
+    }
   });
   audio.on('playback_paused', () => {
     updatePlayButtonUI(false);
-    releaseWakeLock();
+    if (!isRecording && !isRecordingStarting) {
+      releaseWakeLock();
+    }
   });
 
   // --- Native OS Share & Clipboard Fallback ---
@@ -1151,6 +1179,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     pendingUrlHashOverride = null;
     state.suppressUrlSync = false;
     isNewProjectSession = true;
+    if (audio && audio.isPlaying) {
+      audio.stop();
+    }
     closeFileDialogIfOpen();
     window.history.replaceState(null, '', window.location.pathname);
     applyLoadedProjectAudioPrefs({ masterVolume: 1.0, isLooping: false });
@@ -1160,6 +1191,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   if (btnStartOver) {
     btnStartOver.addEventListener('click', () => {
+      if (isRecordingBusy()) {
+        showToast('Stop recording before starting over.', 'warning', 3000);
+        return;
+      }
       confirmDiscardUnsavedChanges(
         { actionLabel: 'Discard & Start Over', targetPhrase: 'start over with a new empty project' },
         () => { performStartOver(); }
@@ -1169,6 +1204,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   if (btnLoadRemoteProject && projectUrlInput) {
     const submitRemoteUrl = () => {
+      if (isRecordingBusy()) {
+        showToast('Stop recording before loading another project.', 'warning', 3000);
+        return;
+      }
       const url = projectUrlInput.value.trim();
       if (url) {
         confirmDiscardUnsavedChanges(
@@ -1220,8 +1259,15 @@ document.addEventListener('DOMContentLoaded', async () => {
    * - mode === 'append': appends 1 track per file to the currently open project.
    */
   async function importLocalMediaFiles(files, options = {}) {
+    if (isRecordingBusy()) {
+      showToast('Stop recording before importing media files.', 'warning', 3200);
+      return;
+    }
     const fileArr = Array.from(files || []).filter(Boolean);
     if (fileArr.length === 0) return;
+    if (audio && audio.isPlaying) {
+      audio.stop();
+    }
 
     const appendToCurrent = Boolean(options.append);
     const palette = (window.ProjectBundle && Array.isArray(window.ProjectBundle.AUTO_TRACK_PALETTE))
@@ -1356,6 +1402,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   async function handleLocalProjectFiles(fileList) {
+    if (isRecordingBusy()) {
+      showToast('Stop recording before opening files.', 'warning', 3200);
+      return;
+    }
     const files = Array.from(fileList || []).filter(Boolean);
     if (files.length === 0) return;
 
@@ -1400,6 +1450,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   async function handleLocalProjectFile(file) {
     if (!file) return;
+    if (isRecordingBusy()) {
+      showToast('Stop recording before opening a project file.', 'warning', 3200);
+      return;
+    }
+    if (audio && audio.isPlaying) {
+      audio.stop();
+    }
     if (state.hasUnsavedChanges && !allowNextPickedFileWithoutReconfirm) {
       confirmDiscardUnsavedChanges(
         { actionLabel: 'Discard & Open File', targetPhrase: `open "${file.name}"` },
@@ -1552,6 +1609,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   if (btnAppendMediaTracks && appendMediaFileInput) {
     btnAppendMediaTracks.addEventListener('click', () => {
+      if (isRecordingBusy()) {
+        showToast('Stop recording before adding tracks.', 'warning', 3000);
+        return;
+      }
       appendMediaFileInput.click();
     });
     appendMediaFileInput.addEventListener('change', (e) => {
@@ -1662,13 +1723,25 @@ document.addEventListener('DOMContentLoaded', async () => {
   let vuPermDisarmTimerId = null;
   let vuPermRetryInFlight = false;
   let isRecordingStarting = false;
+  let isProcessingTake = false;
   let recordingFlowEpoch = 0;
   let workletSettledCtx = null;
   let dialogFullDuplexClockVerified = false;
+  let dialogBackingDecodeWaitTimedOut = false;
   let duplexVerifyTimerId = null;
   let reusableEnumeratedStream = null;
   let isBlockingEnumerateInFlight = false;
   let devicesDirtySinceLastEnumerate = true;
+
+  function isRecordingBusy() {
+    return Boolean(isRecording || isRecordingStarting || isProcessingTake);
+  }
+
+  function syncRecordingBusyFlag() {
+    if (audio) {
+      audio.isRecordingBusy = isRecordingBusy();
+    }
+  }
 
   function disposeReusableEnumeratedStream() {
     if (reusableEnumeratedStream) {
@@ -1717,6 +1790,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!isVuCaptureLive()) return false;
     if (!isDialogPlaybackSilenceLive()) return false;
     if (workletInitPromise && workletSettledCtx !== audio.audioCtx) return false;
+    if (!dialogBackingDecodeWaitTimedOut && audio && typeof audio.arePlayheadChunksDecoded === 'function') {
+      if (!audio.arePlayheadChunksDecoded(audio.playheadPosition || 0)) return false;
+    }
     return Boolean(dialogFullDuplexClockVerified);
   }
 
@@ -1726,6 +1802,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       duplexVerifyTimerId = null;
     }
     dialogFullDuplexClockVerified = false;
+    dialogBackingDecodeWaitTimedOut = false;
     if (typeof syncStartRecordingButtonState === 'function') {
       syncStartRecordingButtonState();
     }
@@ -1737,6 +1814,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       duplexVerifyTimerId = null;
     }
     let baselineCtxTime = null;
+    let prioritizedPlayheadDecode = false;
+    const pollStartMs = performance.now();
+    dialogBackingDecodeWaitTimedOut = false;
     const tick = () => {
       duplexVerifyTimerId = null;
       if (!isRecordSetupModalOpen() || isRecording || isRecordingStarting) return;
@@ -1780,11 +1860,26 @@ document.addEventListener('DOMContentLoaded', async () => {
       // while guaranteeing full-duplex audio render callbacks are actively advancing.
       const advancedSec = curTime - baselineCtxTime;
       if (advancedSec >= 0.015) {
-        dialogFullDuplexClockVerified = true;
-        recDiag('REC_DIALOG_FULL_DUPLEX_READY', {
-          ctxTimeAdvanceSec: Number(advancedSec.toFixed(4)),
-          sampleRate: audio.audioCtx.sampleRate
-        });
+        if (!dialogFullDuplexClockVerified) {
+          dialogFullDuplexClockVerified = true;
+          recDiag('REC_DIALOG_FULL_DUPLEX_READY', {
+            ctxTimeAdvanceSec: Number(advancedSec.toFixed(4)),
+            sampleRate: audio.audioCtx.sampleRate
+          });
+        }
+        const chunksReady = !audio || typeof audio.arePlayheadChunksDecoded !== 'function' || audio.arePlayheadChunksDecoded(audio.playheadPosition || 0);
+        if (!chunksReady && (performance.now() - pollStartMs) < 2400) {
+          if (!prioritizedPlayheadDecode && typeof audio.prioritizeSeek === 'function') {
+            prioritizedPlayheadDecode = true;
+            audio.prioritizeSeek(audio.playheadPosition || 0);
+          }
+          syncStartRecordingButtonState();
+          duplexVerifyTimerId = setTimeout(tick, 24);
+          return;
+        }
+        if (!chunksReady) {
+          dialogBackingDecodeWaitTimedOut = true;
+        }
         syncStartRecordingButtonState();
         return;
       }
@@ -1824,6 +1919,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     const isIOSPlatform = /iPad|iPhone|iPod/.test(ua);
     const isIPadOS = (typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     return isIOSPlatform || isIPadOS;
+  }
+
+  function computeDeviceSafeMaxRecordingSec() {
+    const devMem = (typeof navigator !== 'undefined' && typeof navigator.deviceMemory === 'number' && navigator.deviceMemory > 0)
+      ? navigator.deviceMemory
+      : null;
+    const ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+    const isMobile = isIOSorIPad() || /Android|Mobile/i.test(ua);
+    if (devMem !== null && devMem <= 2) return 1200; // 20:00 safe cap on <= 2 GB RAM devices
+    if (isMobile || (devMem !== null && devMem <= 4)) return 1800; // 30:00 safe cap on mobile / 4 GB devices
+    return 3600; // 60:00 cap on desktop (>= 8 GB or unspecified desktop)
+  }
+
+  if (audio) {
+    audio.maxSupportedDurationSec = computeDeviceSafeMaxRecordingSec();
   }
 
   // Classify input device labels across Android (where Chromium names USB interfaces "USB headset"),
@@ -2198,6 +2308,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!stream || !stream.getAudioTracks) return () => {};
     const cleanups = [];
     stream.getAudioTracks().forEach((track, idx) => {
+      let sustainedMuteTimerId = null;
+      const clearSustainedMuteTimer = () => {
+        if (sustainedMuteTimerId !== null) {
+          clearTimeout(sustainedMuteTimerId);
+          sustainedMuteTimerId = null;
+        }
+      };
       const onMute = () => {
         recDiag('REC_MIC_TRACK_MUTED', {
           role,
@@ -2213,8 +2330,19 @@ document.addEventListener('DOMContentLoaded', async () => {
           extraData: 1,
           forcePersist: true
         });
+        if (role === 'recording' && isRecording && recStream === stream) {
+          clearSustainedMuteTimer();
+          sustainedMuteTimerId = setTimeout(() => {
+            sustainedMuteTimerId = null;
+            if (isRecording && recStream === stream && track.muted && track.readyState === 'live') {
+              setHudSyncWarning('Microphone input is muted by OS/hardware.', true);
+              showToast('⚠️ Microphone input muted by system or hardware — recording may contain silence.', 'warning', 5500);
+            }
+          }, 1200);
+        }
       };
       const onUnmute = () => {
+        clearSustainedMuteTimer();
         recDiag('REC_MIC_TRACK_UNMUTED', {
           role,
           idx,
@@ -2227,8 +2355,17 @@ document.addEventListener('DOMContentLoaded', async () => {
           extraData: 2,
           forcePersist: true
         });
+        if (role === 'recording' && isRecording && recStream === stream) {
+          if (!activeSyncSession || !activeSyncSession.warnedMissedBeat) {
+            clearHudSyncFeedback();
+            if (hudRecStatusText && recordingState === 'recording_take') {
+              hudRecStatusText.textContent = 'REC';
+            }
+          }
+        }
       };
       const onEnded = () => {
+        clearSustainedMuteTimer();
         recDiag('REC_MIC_TRACK_ENDED', {
           role,
           idx,
@@ -2243,11 +2380,19 @@ document.addEventListener('DOMContentLoaded', async () => {
           extraData: 3,
           forcePersist: true
         });
+        if (role === 'recording' && isRecording && recStream === stream) {
+          setHudSyncWarning('Microphone disconnected — saving take.', true);
+          showToast('⚠️ Microphone disconnected during recording — stopping and saving take.', 'warning', 6000);
+          stopRecording();
+        } else if (role === 'vu' && isRecordSetupModalOpen() && vuStream === stream && !isRecording && !isRecordingStarting) {
+          startVUMonitor(true);
+        }
       };
       track.addEventListener('mute', onMute);
       track.addEventListener('unmute', onUnmute);
       track.addEventListener('ended', onEnded);
       cleanups.push(() => {
+        clearSustainedMuteTimer();
         track.removeEventListener('mute', onMute);
         track.removeEventListener('unmute', onUnmute);
         track.removeEventListener('ended', onEnded);
@@ -2255,6 +2400,41 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
     return () => cleanups.forEach(fn => { try { fn(); } catch (_) {} });
   }
+
+  audio.on('engine_reset', () => {
+    workletInitPromise = null;
+    workletInitCtx = null;
+    workletSettledCtx = null;
+    clearPendingWorkletFlushes('engine_reset');
+    invalidateDialogEngineReady();
+    if (!isRecording && !isRecordingStarting && !isProcessingTake) {
+      stopVUMonitor(false);
+      if (isRecordSetupModalOpen()) {
+        syncRecordDialogSilencePlayback();
+        if (activeRecordModalTab === 'record' && micPermissionState !== 'denied') {
+          startVUMonitor(true);
+        }
+      }
+    }
+  });
+
+  audio.on('audio_context_statechange', ({ state: ctxState }) => {
+    if (!isRecording) return;
+    if (ctxState === 'interrupted' || ctxState === 'suspended') {
+      setHudSyncWarning(`Audio interrupted (${ctxState}) — resuming...`, true);
+      showToast('⚠️ Audio interrupted by system — attempting automatic resume...', 'warning', 5000);
+      if (recAudioCtx && (typeof document === 'undefined' || document.visibilityState === 'visible')) {
+        recAudioCtx.resume().catch(() => {});
+      }
+    } else if (ctxState === 'running') {
+      if (!activeSyncSession || !activeSyncSession.warnedMissedBeat) {
+        clearHudSyncFeedback();
+        if (hudRecStatusText && recordingState === 'recording_take') {
+          hudRecStatusText.textContent = 'REC';
+        }
+      }
+    }
+  });
 
   function stopRecordingWatchdog() {
     if (recDiagWatchdogId) {
@@ -2272,6 +2452,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     let lastCtxTime = recAudioCtx ? recAudioCtx.currentTime : 0;
     let lastChunks = recChunksReceivedTotal;
     let tickIndex = 0;
+    let consecutiveChunkStalls = 0;
+    let warnedChunkStall = false;
 
     // Sample WebAudio output cushion & clock continuity at ~16Hz only when Realtime Audio tracing is enabled
     if (isRealtimeTracingEnabled()) {
@@ -2302,6 +2484,19 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const isClockStalled = (recAudioCtx && recAudioCtx.state === 'running' && ctxDelta < 0.02);
       const isChunkStalled = (tickIndex >= 2 && chunksDelta === 0 && (recordingState === 'sync_preroll' || recordingState === 'pass2_prelude' || recordingState === 'recording_take'));
+      if (chunksDelta > 0) {
+        consecutiveChunkStalls = 0;
+      } else if (isChunkStalled) {
+        consecutiveChunkStalls++;
+        if (consecutiveChunkStalls >= 3 && !warnedChunkStall && isRecording) {
+          warnedChunkStall = true;
+          setHudSyncWarning('No audio arriving from microphone — check input.', true);
+          showToast('⚠️ No audio arriving from microphone — check your input device or cable.', 'warning', 6000);
+          if (recAudioCtx && (recAudioCtx.state === 'suspended' || recAudioCtx.state === 'interrupted')) {
+            recAudioCtx.resume().catch(() => {});
+          }
+        }
+      }
 
       if (!isClockStalled && !isChunkStalled && !realtimeActive) {
         return;
@@ -2419,6 +2614,23 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (!modalOpen) {
         if (inputsChanged) {
           devicesDirtySinceLastEnumerate = true;
+          if (isRecording && recStream) {
+            const recTrack = recStream.getAudioTracks ? recStream.getAudioTracks()[0] : null;
+            const recDevId = recTrack && typeof recTrack.getSettings === 'function' ? (recTrack.getSettings().deviceId || '') : '';
+            const activeInputs = devs.filter(d => d.kind === 'audioinput');
+            const devRemoved = Boolean(
+              !recTrack ||
+              recTrack.readyState === 'ended' ||
+              (recDevId && recDevId !== 'default' && activeInputs.length > 0 && !activeInputs.some(d => d.deviceId === recDevId))
+            );
+            if (devRemoved) {
+              setHudSyncWarning('Recording input disconnected — saving take.', true);
+              showToast('⚠️ Recording input device disconnected — stopping and saving take.', 'warning', 6000);
+              stopRecording();
+            } else {
+              showToast('⚠️ Audio devices changed during recording — verify headphone/mic routing.', 'warning', 4500);
+            }
+          }
         }
         return;
       }
@@ -2460,6 +2672,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       this.standbySegments = [];
       this.totalSamples = 0;
       this.currentSegWriteIndex = 0;
+      this.baseSampleOffset = 0;
 
       for (let i = 0; i < initialSegments; i++) {
         this.standbySegments.push(new Float32Array(this.segmentSize));
@@ -2479,13 +2692,23 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     }
 
-    reset() {
+    reset(maxRetainedStandby = 4) {
+      const cap = Math.max(0, maxRetainedStandby | 0);
       while (this.activeSegments.length > 0) {
-        this.standbySegments.push(this.activeSegments.pop());
+        const seg = this.activeSegments.pop();
+        if (this.standbySegments.length < cap) {
+          this.standbySegments.push(seg);
+        }
+      }
+      if (this.standbySegments.length > cap) {
+        this.standbySegments.length = cap;
       }
       this.totalSamples = 0;
       this.currentSegWriteIndex = 0;
-      this.prepareAheadOfTime(4);
+      this.baseSampleOffset = 0;
+      if (cap > 0) {
+        this.prepareAheadOfTime(Math.min(4, cap));
+      }
     }
 
     append(chunk, validLength) {
@@ -2519,15 +2742,15 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     }
 
-    toFlatArray(startSample = 0, endSample = null) {
-      const end = (endSample !== null && endSample <= this.totalSamples) ? endSample : this.totalSamples;
-      const start = Math.max(0, startSample);
-      const count = Math.max(0, end - start);
-      if (count === 0) return new Float32Array(0);
+    copyRangeTo(dst, startSample = 0, count = null) {
+      if (!dst || dst.length === 0) return 0;
+      const maxCount = count !== null ? Math.max(0, count | 0) : dst.length;
+      const start = Math.max(this.baseSampleOffset, startSample | 0);
+      const end = Math.min(this.totalSamples, start + Math.min(dst.length, maxCount));
+      if (end <= start) return 0;
 
-      const out = new Float32Array(count);
-      let outOffset = 0;
-      let segStartGlobal = 0;
+      let dstOffset = 0;
+      let segStartGlobal = this.baseSampleOffset;
 
       for (let s = 0; s < this.activeSegments.length; s++) {
         const seg = this.activeSegments[s];
@@ -2538,13 +2761,37 @@ document.addEventListener('DOMContentLoaded', async () => {
           const segLocalStart = Math.max(0, start - segStartGlobal);
           const segLocalEnd = Math.min(segLen, end - segStartGlobal);
           const copyCount = segLocalEnd - segLocalStart;
-
-          out.set(seg.subarray(segLocalStart, segLocalEnd), outOffset);
-          outOffset += copyCount;
+          dst.set(seg.subarray(segLocalStart, segLocalEnd), dstOffset);
+          dstOffset += copyCount;
         }
         segStartGlobal = segEndGlobal;
         if (segStartGlobal >= end) break;
       }
+      return dstOffset;
+    }
+
+    consumePrefixUpTo(consumedGlobalSample, maxRetainedStandby = 4) {
+      const target = Math.max(0, consumedGlobalSample | 0);
+      while (
+        this.activeSegments.length > 1 &&
+        (this.baseSampleOffset + this.segmentSize) <= target
+      ) {
+        const oldSeg = this.activeSegments.shift();
+        this.baseSampleOffset += this.segmentSize;
+        if (this.standbySegments.length < maxRetainedStandby) {
+          this.standbySegments.push(oldSeg);
+        }
+      }
+    }
+
+    toFlatArray(startSample = 0, endSample = null) {
+      const end = (endSample !== null && endSample <= this.totalSamples) ? endSample : this.totalSamples;
+      const start = Math.max(this.baseSampleOffset, startSample);
+      const count = Math.max(0, end - start);
+      if (count === 0) return new Float32Array(0);
+
+      const out = new Float32Array(count);
+      this.copyRangeTo(out, start, count);
       return out;
     }
   }
@@ -2566,30 +2813,39 @@ document.addEventListener('DOMContentLoaded', async () => {
     return out;
   }
 
-  // NANOdaw Intelligent Transient Pop & Glitch Suppressor
-  // Automatically detects and seamlessly repairs micro-glitches, CoreAudio resampler slips, chassis taps, and electrical pops
-  function suppressAudioGlitches(pcm, sampleRate = 44100) {
-    if (!pcm || pcm.length < 64) return pcm;
+  function hasRecordedStreamAnomalies(workletDiag = null) {
+    const d = workletDiag || lastWorkletDiagReport;
+    if (!d) return false;
+    return Boolean(
+      (d.boundaryJumpCount && d.boundaryJumpCount > 0) ||
+      (d.zeroDropBlockCount && d.zeroDropBlockCount > 0) ||
+      (d.quantumTimeGapCount && d.quantumTimeGapCount > 0) ||
+      (d.poolMisses && d.poolMisses > 0)
+    );
+  }
+
+  // NANOdaw Intelligent Transient Pop & Glitch Suppressor (In-Place, zero heap copy)
+  // Gated so it only runs when Internal Gain / Noise Suppression is enabled OR when audio-thread stream telemetry reported discontinuities.
+  function suppressAudioGlitchesInPlace(pcm, sampleRate = 44100) {
+    if (!pcm || pcm.length < 64) return 0;
     const len = pcm.length;
-    const out = new Float32Array(pcm);
     const winSize = Math.max(32, Math.round(sampleRate * 0.005));
     let i = 2;
     let repaired = 0;
 
     while (i < len - 32) {
-      const d = Math.abs(out[i] - out[i - 1]);
+      const d = Math.abs(pcm[i] - pcm[i - 1]);
       if (d > 0.18) {
         const s0 = Math.max(0, i - winSize);
         const s1 = Math.max(1, i - 4);
         let sumSq = 0;
         let count = 0;
         for (let j = s0; j < s1; j++) {
-          sumSq += out[j] * out[j];
+          sumSq += pcm[j] * pcm[j];
           count++;
         }
         const localRms = count > 0 ? Math.sqrt(sumSq / count) : 0.05;
 
-        // An abnormal transient impulse / chassis click / resampler pop:
         if (d > Math.max(0.08, localRms * 3.8)) {
           const burstStart = i - 1;
           const maxBurstLen = Math.round(sampleRate * 0.0025);
@@ -2597,7 +2853,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           let calmCount = 0;
 
           for (let j = burstStart + 1; j < Math.min(len - 2, burstStart + maxBurstLen + 20); j++) {
-            const dj = Math.abs(out[j] - out[j - 1]);
+            const dj = Math.abs(pcm[j] - pcm[j - 1]);
             if (dj < Math.max(0.06, localRms * 1.8)) {
               calmCount++;
               if (calmCount >= 5) {
@@ -2611,12 +2867,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
           const blen = burstEnd - burstStart;
           if (blen > 0) {
-            const y0 = out[burstStart];
-            const y1 = out[burstEnd];
+            const y0 = pcm[burstStart];
+            const y1 = pcm[burstEnd];
             for (let k = 0; k < blen; k++) {
               const mu = k / blen;
               const w = 0.5 * (1 - Math.cos(Math.PI * mu));
-              out[burstStart + k] = (1 - w) * y0 + w * y1;
+              pcm[burstStart + k] = (1 - w) * y0 + w * y1;
             }
             repaired++;
             i = burstEnd + 10;
@@ -2628,218 +2884,386 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     if (repaired > 0) {
-      console.log(`[NANOdaw Glitch Suppressor] Successfully repaired ${repaired} transient pop/glitch event(s).`);
+      console.log(`[NANOdaw Glitch Suppressor] Repaired ${repaired} stream discontinuity event(s).`);
     }
+    return repaired;
+  }
+
+  // Stereo-linked In-Place Glitch Suppressor (repairs L & R jointly over identical sample spans to preserve stereo phase)
+  function suppressStereoAudioGlitchesInPlace(pcmL, pcmR, sampleRate = 44100) {
+    if (!pcmL || !pcmR || pcmL.length < 64 || pcmR.length < 64) return 0;
+    const len = Math.min(pcmL.length, pcmR.length);
+    const winSize = Math.max(32, Math.round(sampleRate * 0.005));
+    let i = 2;
+    let repaired = 0;
+
+    while (i < len - 32) {
+      const dL = Math.abs(pcmL[i] - pcmL[i - 1]);
+      const dR = Math.abs(pcmR[i] - pcmR[i - 1]);
+      const d = dL >= dR ? dL : dR;
+      if (d > 0.18) {
+        const s0 = Math.max(0, i - winSize);
+        const s1 = Math.max(1, i - 4);
+        let sumSq = 0;
+        let count = 0;
+        for (let j = s0; j < s1; j++) {
+          const aL = Math.abs(pcmL[j]);
+          const aR = Math.abs(pcmR[j]);
+          const m = aL >= aR ? aL : aR;
+          sumSq += m * m;
+          count++;
+        }
+        const localRms = count > 0 ? Math.sqrt(sumSq / count) : 0.05;
+
+        if (d > Math.max(0.08, localRms * 3.8)) {
+          const burstStart = i - 1;
+          const maxBurstLen = Math.round(sampleRate * 0.0025);
+          let burstEnd = Math.min(len - 1, burstStart + maxBurstLen);
+          let calmCount = 0;
+
+          for (let j = burstStart + 1; j < Math.min(len - 2, burstStart + maxBurstLen + 20); j++) {
+            const dj = Math.max(Math.abs(pcmL[j] - pcmL[j - 1]), Math.abs(pcmR[j] - pcmR[j - 1]));
+            if (dj < Math.max(0.06, localRms * 1.8)) {
+              calmCount++;
+              if (calmCount >= 5) {
+                burstEnd = j - 4;
+                break;
+              }
+            } else {
+              calmCount = 0;
+            }
+          }
+
+          const blen = burstEnd - burstStart;
+          if (blen > 0) {
+            const y0L = pcmL[burstStart];
+            const y1L = pcmL[burstEnd];
+            const y0R = pcmR[burstStart];
+            const y1R = pcmR[burstEnd];
+            for (let k = 0; k < blen; k++) {
+              const mu = k / blen;
+              const w = 0.5 * (1 - Math.cos(Math.PI * mu));
+              pcmL[burstStart + k] = (1 - w) * y0L + w * y1L;
+              pcmR[burstStart + k] = (1 - w) * y0R + w * y1R;
+            }
+            repaired++;
+            i = burstEnd + 10;
+            continue;
+          }
+        }
+      }
+      i++;
+    }
+    return repaired;
+  }
+
+  function suppressAudioGlitches(pcm, sampleRate = 44100) {
+    if (!pcm || pcm.length < 64) return pcm;
+    const out = new Float32Array(pcm);
+    suppressAudioGlitchesInPlace(out, sampleRate);
     return out;
   }
 
-  // NANOdaw Internal Gain Control & Automatic Noise Suppression
-  // Includes: 2nd-order 80Hz Low-Cut (rumble filter) + 10.5kHz High-Cut (hiss filter) + Downward Noise Expander + 75% Peak Scaling
-  function processInternalGainAndNoiseSuppression(pcm, sampleRate = 44100, targetPeak = 0.75) {
-    if (!pcm || pcm.length === 0) return pcm;
-    const cleanPcm = suppressAudioGlitches(pcm, sampleRate);
-    const len = cleanPcm.length;
-    const out = new Float32Array(len);
-
-    // 1. 2nd-order Butterworth High-Pass Filter (80 Hz Low-Cut to remove table/room rumble and mains hum)
+  function computeInternalGainBiquadCoeffs(sampleRate = 44100) {
     const f_hp = 80, q_hp = 0.7071;
     const w0_hp = 2 * Math.PI * f_hp / sampleRate;
     const cos_hp = Math.cos(w0_hp);
     const alpha_hp = Math.sin(w0_hp) / (2 * q_hp);
     const a0_hp = 1 + alpha_hp;
-    const b0_hp = ((1 + cos_hp) / 2) / a0_hp;
-    const b1_hp = (-(1 + cos_hp)) / a0_hp;
-    const b2_hp = ((1 + cos_hp) / 2) / a0_hp;
-    const a1_hp = (-2 * cos_hp) / a0_hp;
-    const a2_hp = (1 - alpha_hp) / a0_hp;
 
-    // 2. 2nd-order Butterworth Low-Pass Filter (10.5 kHz High-Cut to remove electronic high-frequency hiss)
     const f_lp = 10500, q_lp = 0.7071;
     const w0_lp = 2 * Math.PI * f_lp / sampleRate;
     const cos_lp = Math.cos(w0_lp);
     const alpha_lp = Math.sin(w0_lp) / (2 * q_lp);
     const a0_lp = 1 + alpha_lp;
-    const b0_lp = ((1 - cos_lp) / 2) / a0_lp;
-    const b1_lp = (1 - cos_lp) / a0_lp;
-    const b2_lp = ((1 - cos_lp) / 2) / a0_lp;
-    const a1_lp = (-2 * cos_lp) / a0_lp;
-    const a2_lp = (1 - alpha_lp) / a0_lp;
 
-    let x1_hp = 0, x2_hp = 0, y1_hp = 0, y2_hp = 0;
-    let x1_lp = 0, x2_lp = 0, y1_lp = 0, y2_lp = 0;
+    return {
+      b0_hp: ((1 + cos_hp) / 2) / a0_hp,
+      b1_hp: (-(1 + cos_hp)) / a0_hp,
+      b2_hp: ((1 + cos_hp) / 2) / a0_hp,
+      a1_hp: (-2 * cos_hp) / a0_hp,
+      a2_hp: (1 - alpha_hp) / a0_hp,
+      b0_lp: ((1 - cos_lp) / 2) / a0_lp,
+      b1_lp: (1 - cos_lp) / a0_lp,
+      b2_lp: ((1 - cos_lp) / 2) / a0_lp,
+      a1_lp: (-2 * cos_lp) / a0_lp,
+      a2_lp: (1 - alpha_lp) / a0_lp
+    };
+  }
 
+  function filterBiquadsInPlaceWithState(buf, coeffs, state) {
+    const { b0_hp, b1_hp, b2_hp, a1_hp, a2_hp, b0_lp, b1_lp, b2_lp, a1_lp, a2_lp } = coeffs;
+    let { x1_h, x2_h, y1_h, y2_h, x1_l, x2_l, y1_l, y2_l } = state;
+    const len = buf.length;
     for (let i = 0; i < len; i++) {
-      const inSamp = cleanPcm[i];
-      const hpSamp = b0_hp * inSamp + b1_hp * x1_hp + b2_hp * x2_hp - a1_hp * y1_hp - a2_hp * y2_hp;
-      x2_hp = x1_hp; x1_hp = inSamp;
-      y2_hp = y1_hp; y1_hp = hpSamp;
+      const s = buf[i];
+      const hp = b0_hp * s + b1_hp * x1_h + b2_hp * x2_h - a1_hp * y1_h - a2_hp * y2_h;
+      x2_h = x1_h; x1_h = s; y2_h = y1_h; y1_h = hp;
+      const lp = b0_lp * hp + b1_lp * x1_l + b2_lp * x2_l - a1_lp * y1_l - a2_lp * y2_l;
+      x2_l = x1_l; x1_l = hp; y2_l = y1_l; y2_l = lp;
+      buf[i] = lp;
+    }
+    state.x1_h = x1_h; state.x2_h = x2_h; state.y1_h = y1_h; state.y2_h = y2_h;
+    state.x1_l = x1_l; state.x2_l = x2_l; state.y1_l = y1_l; state.y2_l = y2_l;
+  }
 
-      const lpSamp = b0_lp * hpSamp + b1_lp * x1_lp + b2_lp * x2_lp - a1_lp * y1_lp - a2_lp * y2_lp;
-      x2_lp = x1_lp; x1_lp = hpSamp;
-      y2_lp = y1_lp; y1_lp = lpSamp;
+  function applyStartMicroFadeInPlace(bufL, bufR, sampleRate) {
+    const rampSamples = Math.min(bufL.length, Math.round(sampleRate * 0.005));
+    for (let i = 0; i < rampSamples; i++) {
+      const g = 0.5 * (1 - Math.cos(Math.PI * (i / rampSamples)));
+      bufL[i] *= g;
+      if (bufR) bufR[i] *= g;
+    }
+  }
 
-      out[i] = lpSamp;
+  /**
+   * Stream-materialize 20-second AudioBuffer chunks directly from BatchedAudioStore segments,
+   * releasing consumed segments progressively so peak stop-time memory stays ~1x instead of 5-7x.
+   * Returns null (and resets stores to 4 standby segments) if the trimmed take is shorter than 0.1s.
+   */
+  function materializeRecordedTakeChunksFromStores({
+    ctx,
+    storeL = pass2AudioStore,
+    storeR = pass2AudioStoreR,
+    trimSamples = 0,
+    isStereoTake = false,
+    sampleRate = 48000,
+    useInternalGain = false,
+    streamAnomalies = false,
+    targetPeak = 0.75
+  }) {
+    const startL = Math.max(0, trimSamples | 0);
+    const availL = Math.max(0, storeL.totalSamples - startL);
+    const hasStereo = Boolean(isStereoTake && storeR && storeR.totalSamples > startL);
+    const availR = hasStereo ? Math.max(0, storeR.totalSamples - startL) : 0;
+    const totalFrames = hasStereo ? Math.min(availL, availR) : availL;
+    const minSamples = Math.round(sampleRate * 0.1);
+
+    if (totalFrames < minSamples) {
+      storeL.reset(4);
+      if (storeR) storeR.reset(4);
+      return null;
     }
 
-    // 3. Gentle Downward Expander (Noise Gate during silent intervals)
+    const CHUNK_DURATION = 20.0;
+    const chunkMaxFrames = Math.max(1, Math.round(CHUNK_DURATION * sampleRate));
+    const numChunks = Math.max(1, Math.ceil(totalFrames / chunkMaxFrames));
+    const channels = hasStereo ? 2 : 1;
+    const duration = totalFrames / sampleRate;
+    const shouldSuppressGlitches = Boolean(useInternalGain || streamAnomalies);
+
+    const coeffs = useInternalGain ? computeInternalGainBiquadCoeffs(sampleRate) : null;
+    const bqStateL = { x1_h: 0, x2_h: 0, y1_h: 0, y2_h: 0, x1_l: 0, x2_l: 0, y1_l: 0, y2_l: 0 };
+    const bqStateR = { x1_h: 0, x2_h: 0, y1_h: 0, y2_h: 0, x1_l: 0, x2_l: 0, y1_l: 0, y2_l: 0 };
+    const attackCoeff = useInternalGain ? Math.exp(-1 / (0.002 * sampleRate)) : 0;
+    const releaseCoeff = useInternalGain ? Math.exp(-1 / (0.080 * sampleRate)) : 0;
+    let gateThreshold = 0.003;
+    let currentGain = 1.0;
+    let globalMaxAmp = 0;
+
+    const chunks = [];
+
+    for (let k = 0; k < numChunks; k++) {
+      const relStart = k * chunkMaxFrames;
+      const relEnd = Math.min(totalFrames, relStart + chunkMaxFrames);
+      const chunkFrames = Math.max(1, relEnd - relStart);
+      const chunkStartSec = relStart / sampleRate;
+      const chunkDurSec = chunkFrames / sampleRate;
+
+      const chunkBuf = (audio && typeof audio._allocateAudioBuffer === 'function')
+        ? audio._allocateAudioBuffer(channels, chunkFrames, sampleRate)
+        : ctx.createBuffer(channels, chunkFrames, sampleRate);
+
+      const dstL = chunkBuf.getChannelData(0);
+      storeL.copyRangeTo(dstL, startL + relStart, chunkFrames);
+      storeL.consumePrefixUpTo(startL + relEnd, 4);
+
+      let dstR = null;
+      if (channels === 2) {
+        dstR = chunkBuf.getChannelData(1);
+        storeR.copyRangeTo(dstR, startL + relStart, chunkFrames);
+        storeR.consumePrefixUpTo(startL + relEnd, 4);
+      }
+
+      if (shouldSuppressGlitches) {
+        if (channels === 2 && dstR) {
+          suppressStereoAudioGlitchesInPlace(dstL, dstR, sampleRate);
+        } else {
+          suppressAudioGlitchesInPlace(dstL, sampleRate);
+        }
+      }
+
+      if (useInternalGain) {
+        filterBiquadsInPlaceWithState(dstL, coeffs, bqStateL);
+        if (dstR) {
+          filterBiquadsInPlaceWithState(dstR, coeffs, bqStateR);
+        }
+
+        if (k === 0) {
+          let sumSq = 0;
+          const sampleLimit = Math.min(chunkFrames, sampleRate);
+          for (let i = 0; i < sampleLimit; i++) {
+            const m = dstR ? Math.max(Math.abs(dstL[i]), Math.abs(dstR[i])) : Math.abs(dstL[i]);
+            sumSq += m * m;
+          }
+          const estRms = sampleLimit > 0 ? Math.sqrt(sumSq / sampleLimit) : 0;
+          gateThreshold = Math.max(0.003, estRms * 1.4);
+        }
+
+        if (dstR) {
+          for (let i = 0; i < chunkFrames; i++) {
+            const linkedAbs = Math.max(Math.abs(dstL[i]), Math.abs(dstR[i]));
+            const tgt = linkedAbs > gateThreshold ? 1.0 : 0.20;
+            currentGain = tgt > currentGain
+              ? (attackCoeff * currentGain + (1 - attackCoeff) * tgt)
+              : (releaseCoeff * currentGain + (1 - releaseCoeff) * tgt);
+            dstL[i] *= currentGain;
+            dstR[i] *= currentGain;
+            const postMax = Math.max(Math.abs(dstL[i]), Math.abs(dstR[i]));
+            if (postMax > globalMaxAmp) globalMaxAmp = postMax;
+          }
+        } else {
+          for (let i = 0; i < chunkFrames; i++) {
+            const absVal = Math.abs(dstL[i]);
+            const tgt = absVal > gateThreshold ? 1.0 : 0.20;
+            currentGain = tgt > currentGain
+              ? (attackCoeff * currentGain + (1 - attackCoeff) * tgt)
+              : (releaseCoeff * currentGain + (1 - releaseCoeff) * tgt);
+            dstL[i] *= currentGain;
+            const postAbs = Math.abs(dstL[i]);
+            if (postAbs > globalMaxAmp) globalMaxAmp = postAbs;
+          }
+        }
+
+        chunks.push({
+          index: k,
+          startTime: chunkStartSec,
+          duration: chunkDurSec,
+          status: 'decoded',
+          buffer: chunkBuf,
+          minPeaks: null,
+          maxPeaks: null,
+          totalPoints: 0
+        });
+      } else {
+        if (k === 0) {
+          applyStartMicroFadeInPlace(dstL, dstR, sampleRate);
+        }
+        const peaks = audio.computeBufferSlicePeaks(chunkBuf, 0, chunkFrames, chunkDurSec);
+        chunks.push({
+          index: k,
+          startTime: chunkStartSec,
+          duration: chunkDurSec,
+          status: 'decoded',
+          buffer: chunkBuf,
+          minPeaks: peaks.minPeaks,
+          maxPeaks: peaks.maxPeaks,
+          totalPoints: peaks.totalPoints
+        });
+      }
+    }
+
+    // Release any remaining recording segments down to the 4-segment standby cap immediately!
+    storeL.reset(4);
+    if (storeR) storeR.reset(4);
+
+    if (useInternalGain) {
+      let normGain = 1.0;
+      let clampAfterScale = false;
+      if (globalMaxAmp >= 0.003 && globalMaxAmp < targetPeak) {
+        normGain = Math.min(25.0, targetPeak / globalMaxAmp);
+        clampAfterScale = true;
+      } else if (globalMaxAmp > 0.98) {
+        normGain = 0.95 / globalMaxAmp;
+      }
+
+      for (let k = 0; k < chunks.length; k++) {
+        const c = chunks[k];
+        const dstL = c.buffer.getChannelData(0);
+        const dstR = c.buffer.numberOfChannels > 1 ? c.buffer.getChannelData(1) : null;
+        const len = c.buffer.length;
+
+        if (normGain !== 1.0) {
+          if (clampAfterScale) {
+            for (let i = 0; i < len; i++) {
+              dstL[i] = Math.max(-1.0, Math.min(1.0, dstL[i] * normGain));
+              if (dstR) dstR[i] = Math.max(-1.0, Math.min(1.0, dstR[i] * normGain));
+            }
+          } else {
+            for (let i = 0; i < len; i++) {
+              dstL[i] *= normGain;
+              if (dstR) dstR[i] *= normGain;
+            }
+          }
+        }
+
+        if (k === 0) {
+          applyStartMicroFadeInPlace(dstL, dstR, sampleRate);
+        }
+
+        const peaks = audio.computeBufferSlicePeaks(c.buffer, 0, len, c.duration);
+        c.minPeaks = peaks.minPeaks;
+        c.maxPeaks = peaks.maxPeaks;
+        c.totalPoints = peaks.totalPoints;
+      }
+    }
+
+    return {
+      chunks,
+      duration,
+      totalFrames,
+      channels,
+      sampleRate
+    };
+  }
+
+  // Kept as lightweight in-place wrappers for compatibility; rejects <0.1s takes (returns null instead of 1s silent padding)
+  function processInternalGainAndNoiseSuppression(pcm, sampleRate = 44100, targetPeak = 0.75) {
+    if (!pcm || pcm.length === 0) return pcm;
+    const out = new Float32Array(pcm);
+    suppressAudioGlitchesInPlace(out, sampleRate);
+    const coeffs = computeInternalGainBiquadCoeffs(sampleRate);
+    const st = { x1_h: 0, x2_h: 0, y1_h: 0, y2_h: 0, x1_l: 0, x2_l: 0, y1_l: 0, y2_l: 0 };
+    filterBiquadsInPlaceWithState(out, coeffs, st);
+    const len = out.length;
     let sumSq = 0;
     const sampleLimit = Math.min(len, sampleRate);
     for (let i = 0; i < sampleLimit; i++) sumSq += out[i] * out[i];
-    const estRms = Math.sqrt(sumSq / sampleLimit);
-    const gateThreshold = Math.max(0.003, estRms * 1.4);
-
-    let currentGain = 1.0;
-    const attackCoeff = Math.exp(-1 / (0.002 * sampleRate)); // 2ms fast attack to keep transients punchy
-    const releaseCoeff = Math.exp(-1 / (0.080 * sampleRate)); // 80ms smooth release
-
-    for (let i = 0; i < len; i++) {
-      const absVal = Math.abs(out[i]);
-      const targetGain = absVal > gateThreshold ? 1.0 : 0.20; // 14 dB attenuation during quiet intervals
-      if (targetGain > currentGain) {
-        currentGain = attackCoeff * currentGain + (1 - attackCoeff) * targetGain;
-      } else {
-        currentGain = releaseCoeff * currentGain + (1 - releaseCoeff) * targetGain;
-      }
-      out[i] *= currentGain;
-    }
-
-    // 4. Amplitude Scaling to targetPeak (0.75 / -2.5 dBFS)
-    let maxAmp = 0;
-    for (let i = 0; i < len; i++) {
-      const a = Math.abs(out[i]);
-      if (a > maxAmp) maxAmp = a;
-    }
-
-    if (maxAmp >= 0.003 && maxAmp < targetPeak) {
-      const gain = Math.min(25.0, targetPeak / maxAmp);
-      for (let i = 0; i < len; i++) {
-        out[i] = Math.max(-1.0, Math.min(1.0, out[i] * gain));
-      }
-      console.log(`[NANOdaw Internal Gain] Filtered & boosted take by ${gain.toFixed(2)}x (+${(20 * Math.log10(gain)).toFixed(1)}dB). Peak was ${maxAmp.toFixed(4)}, now ${(maxAmp * gain).toFixed(4)} (~${Math.round(targetPeak * 100)}%).`);
-    } else if (maxAmp > 0.98) {
-      const gain = 0.95 / maxAmp;
-      for (let i = 0; i < len; i++) {
-        out[i] *= gain;
-      }
-    }
-
-    return out;
-  }
-
-  // Stereo-linked Internal Gain & Noise Suppression (preserves exact L/R stereo balance without image shifting)
-  function processStereoInternalGainAndNoiseSuppression(pcmL, pcmR, sampleRate = 44100, targetPeak = 0.75) {
-    if (!pcmR || pcmR.length === 0) {
-      return { left: processInternalGainAndNoiseSuppression(pcmL, sampleRate, targetPeak), right: null };
-    }
-    const cleanL = suppressAudioGlitches(pcmL, sampleRate);
-    const cleanR = suppressAudioGlitches(pcmR, sampleRate);
-    const len = Math.min(cleanL.length, cleanR.length);
-    const outL = new Float32Array(len);
-    const outR = new Float32Array(len);
-
-    const f_hp = 80, q_hp = 0.7071;
-    const w0_hp = 2 * Math.PI * f_hp / sampleRate;
-    const cos_hp = Math.cos(w0_hp);
-    const alpha_hp = Math.sin(w0_hp) / (2 * q_hp);
-    const a0_hp = 1 + alpha_hp;
-    const b0_hp = ((1 + cos_hp) / 2) / a0_hp;
-    const b1_hp = (-(1 + cos_hp)) / a0_hp;
-    const b2_hp = ((1 + cos_hp) / 2) / a0_hp;
-    const a1_hp = (-2 * cos_hp) / a0_hp;
-    const a2_hp = (1 - alpha_hp) / a0_hp;
-
-    const f_lp = 10500, q_lp = 0.7071;
-    const w0_lp = 2 * Math.PI * f_lp / sampleRate;
-    const cos_lp = Math.cos(w0_lp);
-    const alpha_lp = Math.sin(w0_lp) / (2 * q_lp);
-    const a0_lp = 1 + alpha_lp;
-    const b0_lp = ((1 - cos_lp) / 2) / a0_lp;
-    const b1_lp = (1 - cos_lp) / a0_lp;
-    const b2_lp = ((1 - cos_lp) / 2) / a0_lp;
-    const a1_lp = (-2 * cos_lp) / a0_lp;
-    const a2_lp = (1 - alpha_lp) / a0_lp;
-
-    function filterBiquads(src, dst) {
-      let x1_h = 0, x2_h = 0, y1_h = 0, y2_h = 0;
-      let x1_l = 0, x2_l = 0, y1_l = 0, y2_l = 0;
-      for (let i = 0; i < len; i++) {
-        const s = src[i];
-        const hp = b0_hp * s + b1_hp * x1_h + b2_hp * x2_h - a1_hp * y1_h - a2_hp * y2_h;
-        x2_h = x1_h; x1_h = s; y2_h = y1_h; y1_h = hp;
-        const lp = b0_lp * hp + b1_lp * x1_l + b2_lp * x2_l - a1_lp * y1_l - a2_lp * y2_l;
-        x2_l = x1_l; x1_l = hp; y2_l = y1_l; y2_l = lp;
-        dst[i] = lp;
-      }
-    }
-    filterBiquads(cleanL, outL);
-    filterBiquads(cleanR, outR);
-
-    let sumSq = 0;
-    const sampleLimit = Math.min(len, sampleRate);
-    for (let i = 0; i < sampleLimit; i++) {
-      const m = Math.max(Math.abs(outL[i]), Math.abs(outR[i]));
-      sumSq += m * m;
-    }
-    const estRms = sampleLimit > 0 ? Math.sqrt(sumSq / sampleLimit) : 0;
-    const gateThreshold = Math.max(0.003, estRms * 1.4);
-
+    const gateThreshold = Math.max(0.003, Math.sqrt(sumSq / sampleLimit) * 1.4);
     let currentGain = 1.0;
     const attackCoeff = Math.exp(-1 / (0.002 * sampleRate));
     const releaseCoeff = Math.exp(-1 / (0.080 * sampleRate));
     let maxAmp = 0;
-
     for (let i = 0; i < len; i++) {
-      const linkedAbs = Math.max(Math.abs(outL[i]), Math.abs(outR[i]));
-      const targetGain = linkedAbs > gateThreshold ? 1.0 : 0.20;
-      if (targetGain > currentGain) {
-        currentGain = attackCoeff * currentGain + (1 - attackCoeff) * targetGain;
-      } else {
-        currentGain = releaseCoeff * currentGain + (1 - releaseCoeff) * targetGain;
-      }
-      outL[i] *= currentGain;
-      outR[i] *= currentGain;
-      const postMax = Math.max(Math.abs(outL[i]), Math.abs(outR[i]));
-      if (postMax > maxAmp) maxAmp = postMax;
+      const tgt = Math.abs(out[i]) > gateThreshold ? 1.0 : 0.20;
+      currentGain = tgt > currentGain
+        ? (attackCoeff * currentGain + (1 - attackCoeff) * tgt)
+        : (releaseCoeff * currentGain + (1 - releaseCoeff) * tgt);
+      out[i] *= currentGain;
+      const a = Math.abs(out[i]);
+      if (a > maxAmp) maxAmp = a;
     }
-
     if (maxAmp >= 0.003 && maxAmp < targetPeak) {
       const gain = Math.min(25.0, targetPeak / maxAmp);
-      for (let i = 0; i < len; i++) {
-        outL[i] = Math.max(-1.0, Math.min(1.0, outL[i] * gain));
-        outR[i] = Math.max(-1.0, Math.min(1.0, outR[i] * gain));
-      }
+      for (let i = 0; i < len; i++) out[i] = Math.max(-1.0, Math.min(1.0, out[i] * gain));
     } else if (maxAmp > 0.98) {
       const gain = 0.95 / maxAmp;
-      for (let i = 0; i < len; i++) {
-        outL[i] *= gain;
-        outR[i] *= gain;
-      }
+      for (let i = 0; i < len; i++) out[i] *= gain;
     }
-
-    return { left: outL, right: outR };
+    return out;
   }
 
   function buildRecordedTakeAudioBuffer(ctx, pcmL, pcmR, isStereoTake, sampleRate) {
     const minSamples = Math.round(sampleRate * 0.1);
-    let finalL = (!pcmL || pcmL.length < minSamples) ? new Float32Array(Math.round(sampleRate * 1.0)) : pcmL;
+    if (!pcmL || pcmL.length < minSamples) return null;
+    let finalL = pcmL;
     let finalR = null;
-    if (isStereoTake) {
-      if (!pcmR || pcmR.length < minSamples) {
-        finalR = new Float32Array(finalL.length);
-      } else if (pcmR.length !== finalL.length) {
-        const commonLen = Math.min(finalL.length, pcmR.length);
-        finalL = finalL.subarray(0, commonLen);
-        finalR = pcmR.subarray(0, commonLen);
-      } else {
-        finalR = pcmR;
-      }
+    if (isStereoTake && pcmR && pcmR.length >= minSamples) {
+      const commonLen = Math.min(finalL.length, pcmR.length);
+      finalL = finalL.subarray(0, commonLen);
+      finalR = pcmR.subarray(0, commonLen);
     }
-    const rampSamples = Math.min(finalL.length, Math.round(sampleRate * 0.005));
-    for (let i = 0; i < rampSamples; i++) {
-      const g = 0.5 * (1 - Math.cos(Math.PI * (i / rampSamples)));
-      finalL[i] *= g;
-      if (finalR) finalR[i] *= g;
-    }
+    applyStartMicroFadeInPlace(finalL, finalR, sampleRate);
     const channels = (isStereoTake && finalR) ? 2 : 1;
     const buf = ctx.createBuffer(channels, finalL.length, sampleRate);
     buf.getChannelData(0).set(finalL);
@@ -2849,7 +3273,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return buf;
   }
 
-  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=b7';
+  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=b8';
   let workletInitPromise = null;
   let workletInitCtx = null;
 
@@ -2922,6 +3346,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 this.monoScratch = new Float32Array(512);
                 this.writeIndex = 0;
                 this.isRecording = true;
+                this.terminated = false;
                 this.totalSamplesProcessed = 0;
                 this.channelMode = 'mono';
                 this.selectedChannel = 0;
@@ -2983,6 +3408,20 @@ document.addEventListener('DOMContentLoaded', async () => {
                     }
                   } else if (data.type === 'flush') {
                     this.flushPartial();
+                    this.port.postMessage({
+                      type: 'flush_ack',
+                      flushId: data.flushId || 0,
+                      totalSamplesProcessed: this.totalSamplesProcessed,
+                      chunksPosted: this.chunksPosted
+                    });
+                  } else if (data.type === 'terminate') {
+                    this.isRecording = false;
+                    this.terminated = true;
+                    this.writeIndex = 0;
+                    this.activeBuffer = null;
+                    this.activeBufferR = null;
+                    this.bufferPool.length = 0;
+                    this.bufferPoolR.length = 0;
                   } else if (data.type === 'ping_diag') {
                     const reportedCh = Math.min(this.maxTrackedChannels, Math.max(2, this.lastInputChannels));
                     const peaksSnap = [];
@@ -3051,6 +3490,7 @@ document.addEventListener('DOMContentLoaded', async () => {
               }
 
               process(inputs) {
+                if (this.terminated) return false;
                 if (!this.isRecording) return true;
                 this.processCalls++;
                 const in0 = inputs[0];
@@ -3059,6 +3499,11 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const ch0 = chCount > 0 ? in0[0] : null;
                 if (!this.firstProcessReported) {
                   this.firstProcessReported = true;
+                  const clampedChannels = (chCount > 0) && (
+                    this.channelMode === 'stereo'
+                      ? (this.stereoLeftChannel >= chCount || this.stereoRightChannel >= chCount)
+                      : (this.channelMode === 'mono' ? (this.selectedChannel >= chCount) : false)
+                  );
                   this.port.postMessage({
                     type: 'worklet_first_process',
                     inputCount: inputs.length,
@@ -3066,6 +3511,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     channelMode: this.channelMode,
                     selectedChannel: this.selectedChannel,
                     stereoPair: this.channelMode === 'stereo' ? [this.stereoLeftChannel, this.stereoRightChannel] : null,
+                    clampedChannels,
                     frameLen: ch0 ? ch0.length : 0,
                     workletSampleRate: typeof sampleRate === 'number' ? sampleRate : 0,
                     workletCurrentTime: typeof currentTime === 'number' ? currentTime : 0
@@ -3285,8 +3731,50 @@ document.addEventListener('DOMContentLoaded', async () => {
   let activeTargetStore = pass2AudioStore;
   let activeTargetStoreR = pass2AudioStoreR;
   let activeTransientCallback = null;
+  let workletFlushSeqId = 0;
+  const pendingWorkletFlushResolvers = new Map();
 
-  async function attachRecordingPipeline({ detectTransients = false, targetStore = pass2AudioStore, targetStoreR = pass2AudioStoreR, onTransient = null }) {
+  function clearPendingWorkletFlushes(reason = 'reset') {
+    if (pendingWorkletFlushResolvers.size === 0) return;
+    for (const [, entry] of pendingWorkletFlushResolvers) {
+      if (entry.timerId) clearTimeout(entry.timerId);
+      try { entry.resolve({ acked: false, reason }); } catch (_) {}
+    }
+    pendingWorkletFlushResolvers.clear();
+  }
+
+  function flushWorkletAndAwaitAck(node, timeoutMs = 320) {
+    if (!node || !node.port) {
+      return Promise.resolve({ acked: false, reason: 'no_worklet' });
+    }
+    const flushId = ++workletFlushSeqId;
+    return new Promise((resolve) => {
+      const timerId = setTimeout(() => {
+        pendingWorkletFlushResolvers.delete(flushId);
+        resolve({ acked: false, flushId, reason: 'timeout' });
+      }, Math.max(40, timeoutMs));
+      pendingWorkletFlushResolvers.set(flushId, { resolve, timerId });
+      try {
+        node.port.postMessage({ type: 'flush', flushId });
+      } catch (err) {
+        clearTimeout(timerId);
+        pendingWorkletFlushResolvers.delete(flushId);
+        resolve({ acked: false, flushId, reason: err && err.message ? err.message : 'post_failed' });
+      }
+    });
+  }
+
+  function isSampleRateMismatchError(err) {
+    if (!err) return false;
+    const name = String(err.name || '');
+    const msg = String(err.message || '');
+    return (
+      /sample[\s-]*rate|different\s+sample|connecting\s+AudioNodes\s+from\s+AudioContexts/i.test(msg) ||
+      name === 'NotSupportedError'
+    );
+  }
+
+  async function attachRecordingPipeline({ detectTransients = false, targetStore = pass2AudioStore, targetStoreR = pass2AudioStoreR, onTransient = null, flowEpoch = null }) {
     activeTargetStore = targetStore;
     activeTargetStoreR = targetStoreR;
     activeTransientCallback = onTransient;
@@ -3310,7 +3798,49 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     if (!recMicSource && recStream && recAudioCtx) {
-      recMicSource = recAudioCtx.createMediaStreamSource(recStream);
+      try {
+        recMicSource = recAudioCtx.createMediaStreamSource(recStream);
+      } catch (msErr) {
+        if (isSampleRateMismatchError(msErr) && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+          recDiag('REC_MEDIA_STREAM_SOURCE_SR_MISMATCH_RETRY', {
+            error: msErr && msErr.message ? msErr.message : String(msErr),
+            ctxSampleRate: recAudioCtx.sampleRate,
+            stream: inspectMediaStream(recStream)
+          }, { level: 'warn', forcePersist: true });
+          const retryDevId = recordDeviceSelect ? recordDeviceSelect.value : '';
+          const retryAutoGain = Boolean(recordAutoGain && recordAutoGain.checked && (chCfg.neededChannels || 1) <= 1);
+          if (recDiagCleanupTrackListeners) {
+            try { recDiagCleanupTrackListeners(); } catch (_) {}
+            recDiagCleanupTrackListeners = null;
+          }
+          try { recStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+          recStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              ...(retryDevId ? { deviceId: { ideal: retryDevId } } : {}),
+              channelCount: { ideal: chCfg.neededChannels || 1 },
+              echoCancellation: false,
+              autoGainControl: retryAutoGain,
+              noiseSuppression: false
+            }
+          });
+          if ((flowEpoch !== null && flowEpoch !== recordingFlowEpoch) || !isRecording || !recAudioCtx || recAudioCtx.state === 'closed') {
+            try { recStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+            recStream = null;
+            return false;
+          }
+          recDiagCleanupTrackListeners = attachStreamTrackListeners(recStream, 'recording');
+          try {
+            recMicSource = recAudioCtx.createMediaStreamSource(recStream);
+          } catch (msErr2) {
+            if (isSampleRateMismatchError(msErr2)) {
+              throw new Error(`Microphone sample rate does not match audio output (${recAudioCtx.sampleRate} Hz). Match input/output sample rates in system audio settings or select another input.`);
+            }
+            throw msErr2;
+          }
+        } else {
+          throw msErr;
+        }
+      }
       try {
         recMicSource.channelInterpretation = 'discrete';
       } catch (_) {}
@@ -3327,6 +3857,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     const workletOk = await ensureRecorderWorklet(recAudioCtx);
+    if ((flowEpoch !== null && flowEpoch !== recordingFlowEpoch) || !isRecording || !recAudioCtx || recAudioCtx.state === 'closed' || !recMicSource || !recSilentGain) {
+      recDiag('REC_PIPELINE_ATTACH_CANCELLED', {
+        flowEpoch,
+        currentEpoch: recordingFlowEpoch,
+        isRecording
+      });
+      return false;
+    }
     if (workletOk) {
       if (!recWorkletNode) {
         try {
@@ -3367,15 +3905,47 @@ document.addEventListener('DOMContentLoaded', async () => {
           if (data.type === 'worklet_first_process') {
             if (typeof data.workletCurrentTime === 'number' && data.workletCurrentTime > 0) {
               pass2StreamStartTime = data.workletCurrentTime;
-              if (activeSyncSession && activeSyncSession.mode === 'synth') {
+              if (activeSyncSession) {
                 activeSyncSession.streamStartTime = data.workletCurrentTime;
-                for (let k = 0; k < activeSyncSession.numBeats; k++) {
-                  activeSyncSession.expSyncBufferSec[k] = Math.max(
-                    0,
-                    (activeSyncSession.beat1CtxTime - data.workletCurrentTime) + ((activeSyncSession.firstBeat - 1) + k) * activeSyncSession.dt
-                  );
+                if (activeSyncSession.mode === 'synth') {
+                  for (let k = 0; k < activeSyncSession.numBeats; k++) {
+                    activeSyncSession.expSyncBufferSec[k] = Math.max(
+                      0,
+                      (activeSyncSession.beat1CtxTime - data.workletCurrentTime) + ((activeSyncSession.firstBeat - 1) + k) * activeSyncSession.dt
+                    );
+                  }
+                } else if (activeSyncSession.mode === 'track') {
+                  const playLead = Math.max(0, (activeSyncSession.beat1CtxTime || data.workletCurrentTime) - data.workletCurrentTime);
+                  const baseStartPlayhead = typeof activeSyncSession.startPlayhead === 'number'
+                    ? activeSyncSession.startPlayhead
+                    : recordingStartPlayhead;
+                  for (let k = 0; k < activeSyncSession.numBeats; k++) {
+                    const baseRelSec = (activeSyncSession.refTimelineSec && activeSyncSession.refTimelineSec[k] !== undefined)
+                      ? Math.max(0, activeSyncSession.refTimelineSec[k] - baseStartPlayhead)
+                      : ((activeSyncSession.firstBeat - 1) + k) * activeSyncSession.dt;
+                    activeSyncSession.expSyncBufferSec[k] = Math.max(0, baseRelSec + playLead);
+                  }
                 }
               }
+            }
+            if (data.clampedChannels && isRecording) {
+              recDiag('REC_WORKLET_CHANNEL_CLAMPED', {
+                channelCount: data.channelCount,
+                requestedMode: data.channelMode,
+                selectedChannel: data.selectedChannel,
+                stereoPair: data.stereoPair
+              }, { level: 'warn', forcePersist: true });
+              activeRecordingChannelConfig = { raw: 'mono:0', mode: 'mono', ch: 0, left: 0, right: 0, neededChannels: 1 };
+              if (recWorkletNode && recWorkletNode.port) {
+                try {
+                  recWorkletNode.port.postMessage({
+                    type: 'set_config',
+                    channelMode: 'mono',
+                    selectedChannel: 0
+                  });
+                } catch (_) {}
+              }
+              showToast(`Selected channel exceeds active input (${data.channelCount} ch) — recording Input 1 (Mono).`, 'warning', 5000);
             }
             recDiag('REC_WORKLET_FIRST_PROCESS', {
               recordingState,
@@ -3385,10 +3955,23 @@ document.addEventListener('DOMContentLoaded', async () => {
               channelMode: data.channelMode,
               selectedChannel: data.selectedChannel,
               stereoPair: data.stereoPair,
+              clampedChannels: Boolean(data.clampedChannels),
               frameLen: data.frameLen,
               workletSampleRate: data.workletSampleRate,
               workletCurrentTime: Number((data.workletCurrentTime || 0).toFixed(4))
             }, { forcePersist: true });
+          } else if (data.type === 'flush_ack') {
+            const pending = pendingWorkletFlushResolvers.get(data.flushId || 0);
+            if (pending) {
+              if (pending.timerId) clearTimeout(pending.timerId);
+              pendingWorkletFlushResolvers.delete(data.flushId || 0);
+              pending.resolve({
+                acked: true,
+                flushId: data.flushId || 0,
+                totalSamplesProcessed: data.totalSamplesProcessed,
+                chunksPosted: data.chunksPosted
+              });
+            }
           } else if (data.type === 'worklet_diag') {
             lastWorkletDiagReport = {
               processCalls: data.processCalls,
@@ -3567,6 +4150,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       const spEnvs = new Float32Array(16);
+      let spCompScratch = new Float32Array(4096);
+      let spMixScratch = new Float32Array(4096);
       let spLastTransientMs = 0;
 
       recScriptProcessor.onaudioprocess = (e) => {
@@ -3592,11 +4177,11 @@ document.addEventListener('DOMContentLoaded', async () => {
           const idxR = Math.min(chCfg.right, numCh - 1);
           inputL = e.inputBuffer.getChannelData(idxL);
           inputR = e.inputBuffer.getChannelData(idxR);
-          const comp = new Float32Array(len);
+          if (spCompScratch.length < len) spCompScratch = new Float32Array(len);
           for (let i = 0; i < len; i++) {
-            comp[i] = Math.abs(inputL[i]) >= Math.abs(inputR[i]) ? inputL[i] : inputR[i];
+            spCompScratch[i] = Math.abs(inputL[i]) >= Math.abs(inputR[i]) ? inputL[i] : inputR[i];
           }
-          detectArr = comp;
+          detectArr = spCompScratch;
         } else if (chCfg.mode === 'mono') {
           const idxM = Math.min(chCfg.ch, numCh - 1);
           inputL = e.inputBuffer.getChannelData(idxM);
@@ -3613,9 +4198,9 @@ document.addEventListener('DOMContentLoaded', async () => {
           } else {
             const cA = e.inputBuffer.getChannelData(best);
             const cB = e.inputBuffer.getChannelData(sec);
-            const mixed = new Float32Array(len);
-            for (let i = 0; i < len; i++) mixed[i] = 0.5 * (cA[i] + cB[i]);
-            inputL = mixed;
+            if (spMixScratch.length < len) spMixScratch = new Float32Array(len);
+            for (let i = 0; i < len; i++) spMixScratch[i] = 0.5 * (cA[i] + cB[i]);
+            inputL = spMixScratch;
           }
           detectArr = inputL;
         }
@@ -3685,6 +4270,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         forcePersist: true
       });
     }
+    return true;
   }
 
   // Unified Just-In-Time Live Metronome (handles both early pre-take/sync beats and optional during-take metronome)
@@ -3708,83 +4294,76 @@ document.addEventListener('DOMContentLoaded', async () => {
     const preTakeBeats = Math.max(0, options.preTakeBeats | 0);
     const firstSyncBeatIdx = typeof options.firstSyncBeatIdx === 'number' ? options.firstSyncBeatIdx : -1;
     const takeEnabled = options.takeEnabled !== undefined ? Boolean(options.takeEnabled) : true;
+    const monitorTarget = (typeof audio.getMonitorOutputNode === 'function' ? audio.getMonitorOutputNode() : null) || recAudioCtx.destination;
 
     if (takeEnabled) {
       try {
         liveMetronomeGainNode = recAudioCtx.createGain();
         liveMetronomeGainNode.gain.setValueAtTime(linearVolume, recAudioCtx.currentTime);
-        liveMetronomeGainNode.connect(recAudioCtx.destination);
+        liveMetronomeGainNode.connect(monitorTarget);
       } catch (e) {
         console.warn('Metronome gain error:', e);
         return;
       }
     }
 
-    let nextBeatTime = startTime;
-    const scheduleAheadSec = 0.28;
-    let beatIndex = 0;
+    const trackScheduledOsc = (osc) => {
+      if (!osc) return;
+      osc.onended = () => {
+        const idx = liveMetronomeScheduledOscs.indexOf(osc);
+        if (idx >= 0) liveMetronomeScheduledOscs.splice(idx, 1);
+        try { osc.disconnect(); } catch (_) {}
+      };
+      liveMetronomeScheduledOscs.push(osc);
+    };
 
-    function scheduleBeats() {
+    // 1. Schedule ALL deterministic pre-take beats (0 .. preTakeBeats - 1) immediately up-front on the AudioContext timeline
+    //    so main-thread GC pauses or background-tab timer throttling can never drop count-in or sync beats!
+    for (let b = 0; b < preTakeBeats; b++) {
+      const beatWhen = startTime + b * dt;
+      let freq = (b % 4 === 0) ? 1600 : 1050;
+      let dur = 0.055;
+      if (b === preTakeBeats - 1) {
+        freq = 1850; // Crisp cue on final sync beat immediately preceding take downbeat (F + N)
+        dur = 0.068;
+      } else if (firstSyncBeatIdx >= 0 && b === firstSyncBeatIdx) {
+        freq = 1500; // Clear cue on first sync beat (F)
+        dur = 0.060;
+      }
+      trackScheduledOsc(playSynthBeep(beatWhen, freq, dur, null, 0.80));
+    }
+
+    if (!takeEnabled) {
+      return;
+    }
+
+    // 2. Ongoing take beats (from beat F + N onwards): wide 650ms lookahead routed through monitorTarget (consistent iOS monitor gain)
+    let beatIndex = preTakeBeats;
+    let nextBeatTime = startTime + preTakeBeats * dt;
+    const scheduleAheadSec = 0.65;
+
+    function scheduleTakeBeats() {
       if (!isRecording || (recordingState !== 'sync_preroll' && recordingState !== 'pass2_prelude' && recordingState !== 'recording_take')) {
         stopLiveMetronome();
         return;
       }
+      if (!liveMetronomeGainNode) return;
       const now = recAudioCtx ? recAudioCtx.currentTime : 0;
       while (nextBeatTime < now - 0.1) {
         nextBeatTime += dt;
         beatIndex++;
       }
       while (nextBeatTime < now + scheduleAheadSec) {
-        if (beatIndex < preTakeBeats) {
-          // Early beats (count-in + sync beats up to F + N - 1) ALWAYS play the just-in-time metronome
-          let freq = (beatIndex % 4 === 0) ? 1600 : 1050;
-          let dur = 0.055;
-          if (beatIndex === preTakeBeats - 1) {
-            freq = 1850; // Crisp cue on final sync beat immediately preceding take downbeat (F + N)
-            dur = 0.068;
-          } else if (firstSyncBeatIdx >= 0 && beatIndex === firstSyncBeatIdx) {
-            freq = 1500; // Clear cue on first sync beat (F)
-            dur = 0.060;
-          }
-          const osc = playSynthBeep(nextBeatTime, freq, dur, null, 0.80);
-          if (osc) {
-            osc.onended = () => {
-              const idx = liveMetronomeScheduledOscs.indexOf(osc);
-              if (idx >= 0) liveMetronomeScheduledOscs.splice(idx, 1);
-              try { osc.disconnect(); } catch (_) {}
-            };
-            liveMetronomeScheduledOscs.push(osc);
-          }
-        } else if (takeEnabled && liveMetronomeGainNode) {
-          // Take beats (from beat F + N onwards): accent every 4 beats starting on the F + N downbeat
-          const takeBeatIdx = beatIndex - preTakeBeats;
-          const freq = (takeBeatIdx % 4 === 0) ? 1600 : 1100;
-          const osc = playSynthBeep(nextBeatTime, freq, 0.045, liveMetronomeGainNode, 0.80);
-          if (osc) {
-            osc.onended = () => {
-              const idx = liveMetronomeScheduledOscs.indexOf(osc);
-              if (idx >= 0) liveMetronomeScheduledOscs.splice(idx, 1);
-              try { osc.disconnect(); } catch (_) {}
-            };
-            liveMetronomeScheduledOscs.push(osc);
-          }
-        } else {
-          // Metronome OFF during take: all early sync beats have been scheduled, stop polling without cutting off scheduled clicks
-          if (liveMetronomeIntervalId) {
-            clearInterval(liveMetronomeIntervalId);
-            liveMetronomeIntervalId = null;
-          }
-          return;
-        }
+        const takeBeatIdx = beatIndex - preTakeBeats;
+        const freq = (takeBeatIdx % 4 === 0) ? 1600 : 1100;
+        trackScheduledOsc(playSynthBeep(nextBeatTime, freq, 0.045, liveMetronomeGainNode, 0.80));
         nextBeatTime += dt;
         beatIndex++;
       }
     }
 
-    scheduleBeats();
-    if (preTakeBeats > 0 || takeEnabled) {
-      liveMetronomeIntervalId = setInterval(scheduleBeats, 35);
-    }
+    scheduleTakeBeats();
+    liveMetronomeIntervalId = setInterval(scheduleTakeBeats, 50);
   }
 
   function stopLiveMetronome() {
@@ -3838,8 +4417,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     return Number.isInteger(gIdx) && gIdx >= 0 && Boolean(audio.tracks && audio.tracks[gIdx]);
   }
 
+  function isPlayheadAtMaxRecordingLimit() {
+    const maxSec = (typeof getMaxRecordingTimelineSec === 'function')
+      ? getMaxRecordingTimelineSec()
+      : ((audio && Number(audio.maxSupportedDurationSec) > 0) ? Number(audio.maxSupportedDurationSec) : 3600);
+    return (audio.playheadPosition || 0) >= (maxSec - 0.5);
+  }
+
   function canStartRecordingFromModal() {
-    if (isRecording || isRecordingStarting) return false;
+    if (isRecordingBusy()) return false;
+    if (isPlayheadAtMaxRecordingLimit()) return false;
     if (!isRecordDialogEngineReady()) return false;
     return isGuideTrackRequirementMet();
   }
@@ -3848,12 +4435,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!btnStartRecordingAction || isRecording || isRecordingStarting) return;
     const engineReady = isRecordDialogEngineReady();
     const guideOk = isGuideTrackRequirementMet();
-    const canStart = engineReady && guideOk;
+    const atLimit = isPlayheadAtMaxRecordingLimit();
+    const canStart = !isProcessingTake && !atLimit && engineReady && guideOk;
     btnStartRecordingAction.disabled = !canStart;
-    btnStartRecordingAction.setAttribute('aria-busy', engineReady ? 'false' : 'true');
-    btnStartRecordingAction.textContent = engineReady ? 'Start Recording' : '⏳ Start Recording';
+    btnStartRecordingAction.setAttribute('aria-busy', (!engineReady || isProcessingTake) ? 'true' : 'false');
+    btnStartRecordingAction.textContent = (engineReady && !isProcessingTake) ? 'Start Recording' : '⏳ Start Recording';
     if (canStart) {
       btnStartRecordingAction.title = '';
+    } else if (isProcessingTake) {
+      btnStartRecordingAction.title = 'Finalizing previous recording...';
+    } else if (atLimit) {
+      const maxMins = Math.round(((audio && audio.maxSupportedDurationSec) || 3600) / 60);
+      btnStartRecordingAction.title = `Playhead is at the maximum ${maxMins}:00 length — rewind or seek earlier to record`;
     } else if (micPermissionState === 'denied') {
       btnStartRecordingAction.title = 'Microphone permission is denied — allow microphone access first';
     } else if (!engineReady) {
@@ -4155,7 +4748,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     const otherTracks = [];
 
     audio.tracks.forEach((track, idx) => {
-      const isMetro = /^metronome/i.test((track.name || '').trim());
+      const projTrk = state.project?.tracks?.[idx];
+      const isMetro = Boolean(
+        track.isMetronome ||
+        track.isGeneratedMetronome ||
+        projTrk?.isMetronome ||
+        projTrk?.isGeneratedMetronome
+      );
       if (isMetro) {
         metroTracks.push({ track, idx });
       } else {
@@ -4481,6 +5080,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             try { navigator.audioSession.type = 'playback'; } catch (_) {}
           }
           await new Promise(r => setTimeout(r, 220));
+          if (!isRecordSetupModalOpen() && !isRecording && !isRecordingStarting) {
+            audio.setPlaybackAudioSession();
+            return;
+          }
           audio.setPlayAndRecordAudioSession();
           if (audio.isDialogSilencePlaying && audio.audioCtx && (audio.audioCtx.state === 'suspended' || audio.audioCtx.state === 'interrupted')) {
             audio.audioCtx.resume().catch(() => {});
@@ -4533,7 +5136,15 @@ document.addEventListener('DOMContentLoaded', async () => {
               constraint: e1 && e1.constraint ? e1.constraint : undefined
             }, { level: 'warn', forcePersist: true });
             try {
-              const fallbackStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+              let fallbackStream = null;
+              try {
+                fallbackStream = await navigator.mediaDevices.getUserMedia({
+                  audio: { echoCancellation: false, autoGainControl: false, noiseSuppression: false }
+                });
+              } catch (eFb1) {
+                if (isMicPermissionDeniedError(eFb1)) throw eFb1;
+                fallbackStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+              }
               const fbSpec = inspectMediaStream(fallbackStream);
               const fbLabel = fallbackStream.getAudioTracks?.()?.[0]?.label || '';
               const fbFlags = classifyInputDeviceLabel(fbLabel);
@@ -4654,9 +5265,23 @@ document.addEventListener('DOMContentLoaded', async () => {
           const selFlags = classifyInputDeviceLabel(selRawLabel);
           const savedPref = loadChannelSelectionPref(selRawLabel);
           const prefNeeded = savedPref ? parseChannelSelection(savedPref).neededChannels : 1;
+          const vuStillLiveOnChosen = Boolean(
+            vuStream &&
+            vuStream.active &&
+            vuStream.getAudioTracks &&
+            vuStream.getAudioTracks().length > 0 &&
+            vuStream.getAudioTracks()[0].readyState === 'live' &&
+            (!preferredDeviceId ||
+              !(vuStream.getAudioTracks()[0].getSettings?.()?.deviceId) ||
+              vuStream.getAudioTracks()[0].getSettings().deviceId === preferredDeviceId)
+          );
+          const preservedStreamCh = vuStillLiveOnChosen ? getStreamActualChannels(vuStream) : 1;
+          const preservedMaxCapCh = vuStillLiveOnChosen
+            ? Math.max(preservedStreamCh, getStreamMaxCapChannels(vuStream, selRawLabel), selFlags.isUsb ? Math.max(2, prefNeeded) : 1)
+            : (selFlags.isUsb ? Math.max(2, prefNeeded) : 1);
           populateChannelSelectOptions({
-            streamChannels: 1,
-            maxCapChannels: selFlags.isUsb ? Math.max(2, prefNeeded) : 1,
+            streamChannels: preservedStreamCh,
+            maxCapChannels: preservedMaxCapCh,
             deviceLabel: selRawLabel,
             preserveValue: true
           });
@@ -5355,8 +5980,23 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (isMicPermissionDeniedError(e2) || (e2 && (e2.name === 'NotFoundError' || e2.name === 'DevicesNotFoundError'))) {
           throw e2;
         }
-        recDiag(`${diagPrefix}_ATTEMPT_3_START`, { constraints: { audio: true } }, { forcePersist: true });
-        const s3 = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const attempt3NoDsp = {
+          audio: {
+            echoCancellation: false,
+            autoGainControl: Boolean(useAutoGain),
+            noiseSuppression: false
+          }
+        };
+        recDiag(`${diagPrefix}_ATTEMPT_3_START`, { constraints: attempt3NoDsp }, { forcePersist: true });
+        let s3 = null;
+        try {
+          s3 = await navigator.mediaDevices.getUserMedia(attempt3NoDsp);
+        } catch (e3) {
+          if (isMicPermissionDeniedError(e3) || (e3 && (e3.name === 'NotFoundError' || e3.name === 'DevicesNotFoundError'))) {
+            throw e3;
+          }
+          s3 = await navigator.mediaDevices.getUserMedia({ audio: true });
+        }
         const gumDur = Number((performance.now() - gumStart).toFixed(2));
         recDiag(`${diagPrefix}_ATTEMPT_3_OK`, {
           durationMs: gumDur,
@@ -5370,6 +6010,35 @@ document.addEventListener('DOMContentLoaded', async () => {
         return s3;
       }
     }
+  }
+
+  function verifyAcquiredStreamDevice(stream, requestedDeviceId = '', requestedLabel = '') {
+    if (!stream || !stream.getAudioTracks) return { matched: true, actualDeviceId: '', actualLabel: '' };
+    const trk = stream.getAudioTracks()[0];
+    if (!trk) return { matched: true, actualDeviceId: '', actualLabel: '' };
+    const settings = typeof trk.getSettings === 'function' ? (trk.getSettings() || {}) : {};
+    const actualDeviceId = settings.deviceId || '';
+    const actualLabel = trk.label || deviceRawLabelById.get(actualDeviceId) || 'Default Microphone';
+    if (
+      requestedDeviceId &&
+      actualDeviceId &&
+      requestedDeviceId !== 'default' &&
+      actualDeviceId !== 'default' &&
+      actualDeviceId !== requestedDeviceId
+    ) {
+      recDiag('REC_GUM_DEVICE_FALLBACK_MISMATCH', {
+        requestedIdPrefix: String(requestedDeviceId).slice(0, 12),
+        actualIdPrefix: String(actualDeviceId).slice(0, 12),
+        requestedLabel,
+        actualLabel
+      }, { level: 'warn', forcePersist: true });
+      if (recordDeviceSelect && Array.from(recordDeviceSelect.options).some(o => o.value === actualDeviceId)) {
+        recordDeviceSelect.value = actualDeviceId;
+      }
+      showToast(`⚠️ Selected input unavailable — switched to "${actualLabel}".`, 'warning', 5000);
+      return { matched: false, actualDeviceId, actualLabel };
+    }
+    return { matched: true, actualDeviceId, actualLabel };
   }
 
   function disarmVuPermBanner() {
@@ -5770,8 +6439,51 @@ document.addEventListener('DOMContentLoaded', async () => {
         try { vuStream.getTracks().forEach(t => t.stop()); } catch (_) {}
       }
 
+      verifyAcquiredStreamDevice(stream, selectedDeviceId, rawDeviceLabel || selectedOptionText);
+
+      try {
+        vuSource = ctx.createMediaStreamSource(stream);
+      } catch (vuMsErr) {
+        if (isSampleRateMismatchError(vuMsErr) && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+          recDiag('REC_VU_SR_MISMATCH_RETRY', {
+            error: vuMsErr && vuMsErr.message ? vuMsErr.message : String(vuMsErr),
+            ctxSampleRate: ctx.sampleRate,
+            stream: inspectMediaStream(stream)
+          }, { level: 'warn', forcePersist: true });
+          try { stream.getTracks().forEach(t => t.stop()); } catch (_) {}
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              ...(selectedDeviceId ? { deviceId: { ideal: selectedDeviceId } } : {}),
+              channelCount: { ideal: currentSel.neededChannels || 1 },
+              echoCancellation: false,
+              autoGainControl: Boolean(useAutoGain && (currentSel.neededChannels || 1) <= 1),
+              noiseSuppression: false
+            }
+          });
+          if (myVuEpoch !== vuStartEpoch || !isRecordSetupModalOpen()) {
+            try { stream.getTracks().forEach(t => t.stop()); } catch (_) {}
+            return;
+          }
+          try {
+            vuSource = ctx.createMediaStreamSource(stream);
+          } catch (vuMsErr2) {
+            try { stream.getTracks().forEach(t => t.stop()); } catch (_) {}
+            if (isSampleRateMismatchError(vuMsErr2)) {
+              showToast(`Microphone sample rate does not match audio output (${ctx.sampleRate} Hz). Match sample rates in OS audio settings.`, 'error', 6000);
+            }
+            throw vuMsErr2;
+          }
+        } else {
+          try { stream.getTracks().forEach(t => t.stop()); } catch (_) {}
+          throw vuMsErr;
+        }
+      }
+      if (vuDiagCleanupTrackListeners) {
+        try { vuDiagCleanupTrackListeners(); } catch (_) {}
+        vuDiagCleanupTrackListeners = null;
+      }
       vuStream = stream;
-      vuSource = ctx.createMediaStreamSource(stream);
+      vuDiagCleanupTrackListeners = attachStreamTrackListeners(vuStream, 'vu');
       try {
         vuSource.channelInterpretation = 'discrete';
       } catch (_) {}
@@ -6169,6 +6881,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       vuAnalysers = [];
     }
     vuAnalyser = null;
+    if (vuDiagCleanupTrackListeners && !preserveStream) {
+      try { vuDiagCleanupTrackListeners(); } catch (_) {}
+      vuDiagCleanupTrackListeners = null;
+    }
     if (!preserveStream && vuStream) {
       try {
         vuStream.getTracks().forEach(t => t.stop());
@@ -6572,6 +7288,19 @@ document.addEventListener('DOMContentLoaded', async () => {
             sumStep += st;
           }
         }
+        const meanAmpDb = sumAmpDb / numBeats; // e.g., -6 dB for strong taps vs -32 dB for handling noise
+        const anchorDist = Math.abs(seq[0].sec - expFirstSec) / dt;
+
+        if (steps.length === 0) {
+          // Special case N = 1: single-beat sequence has 0 inter-beat intervals; score purely by tap strength & anchor proximity
+          const singleScore = (meanAmpDb * 0.35) - (anchorDist * 0.35);
+          if (singleScore > bestScore) {
+            bestScore = singleScore;
+            bestSeq = seq.slice();
+          }
+          return;
+        }
+
         const meanStep = sumStep / steps.length;
         let stepVar = 0;
         for (let i = 0; i < steps.length; i++) {
@@ -6581,8 +7310,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         const relJitter = Math.sqrt(stepVar / steps.length) / Math.max(0.05, meanStep);
         const tempoErr = Math.abs(meanStep - dt) / dt;
         const ampSpreadDb = 20 * Math.log10(Math.max(1, maxAmp / Math.max(1e-4, minAmp)));
-        const meanAmpDb = sumAmpDb / numBeats; // e.g., -6 dB for strong taps vs -32 dB for handling noise
-        const anchorDist = Math.abs(seq[0].sec - expFirstSec) / dt;
 
         // Higher amplitude, tight rhythm regularity, consistent tap strength, and proximity to expected Beat 5
         const score =
@@ -6732,6 +7459,64 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   let maxDurationAutoStopTriggered = false;
+  let vuDiagCleanupTrackListeners = null;
+  let activePreludeTimerIds = [];
+  let activeRecordingDeviceLabel = '';
+  let activeRecordingInputLatencySec = 0;
+  let escapeDiscardArmedUntil = 0;
+  const SYNC_LATENCY_CAL_STORAGE_KEY = 'nanodaw_sync_lat_cal_v1';
+
+  function saveCalibratedDeviceLatencySec(deviceLabel, roundTripSec) {
+    const val = Number(roundTripSec);
+    if (!Number.isFinite(val) || val < 0.005 || val > 1.25) return;
+    try {
+      const raw = localStorage.getItem(SYNC_LATENCY_CAL_STORAGE_KEY);
+      const map = raw ? JSON.parse(raw) : {};
+      map[normalizeDevicePrefKey(deviceLabel)] = Number(val.toFixed(4));
+      localStorage.setItem(SYNC_LATENCY_CAL_STORAGE_KEY, JSON.stringify(map));
+    } catch (_) {}
+  }
+
+  function loadCalibratedDeviceLatencySec(deviceLabel) {
+    try {
+      const raw = localStorage.getItem(SYNC_LATENCY_CAL_STORAGE_KEY);
+      if (!raw) return null;
+      const map = JSON.parse(raw);
+      const val = Number(map[normalizeDevicePrefKey(deviceLabel)]);
+      return (Number.isFinite(val) && val >= 0.005 && val <= 1.25) ? val : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function extractStreamInputLatencySec(stream) {
+    if (!stream || !stream.getAudioTracks) return 0;
+    const trk = stream.getAudioTracks()[0];
+    if (!trk || typeof trk.getSettings !== 'function') return 0;
+    try {
+      const s = trk.getSettings();
+      const lat = Number(s && s.latency);
+      if (Number.isFinite(lat) && lat > 0 && lat < 1.0) return lat;
+    } catch (_) {}
+    return 0;
+  }
+
+  function estimateRoundTripAudioLatencySec(ctx, streamOrTrackLatencySec = 0, deviceLabel = '') {
+    const calibrated = loadCalibratedDeviceLatencySec(deviceLabel);
+    const outLat = (ctx && typeof ctx.outputLatency === 'number' && ctx.outputLatency > 0)
+      ? ctx.outputLatency
+      : ((audio && typeof audio.getEstimatedOutputLatencySec === 'function' ? audio.getEstimatedOutputLatencySec() : 0) || 0.040);
+    const baseLat = (ctx && typeof ctx.baseLatency === 'number' && ctx.baseLatency > 0) ? ctx.baseLatency : 0.010;
+    const reportedInLat = (typeof streamOrTrackLatencySec === 'number' && streamOrTrackLatencySec > 0)
+      ? streamOrTrackLatencySec
+      : extractStreamInputLatencySec(streamOrTrackLatencySec);
+    const defaultInLat = (audio && audio.isAndroidPlatform) ? 0.032 : 0.014;
+    const systemEstimate = baseLat + outLat + (reportedInLat > 0 ? reportedInLat : defaultInLat);
+    if (calibrated !== null && Math.abs(calibrated - systemEstimate) < 0.45) {
+      return calibrated;
+    }
+    return Math.max(0.010, Math.min(1.25, systemEstimate));
+  }
 
   function getMaxRecordingTimelineSec() {
     return (audio && Number(audio.maxSupportedDurationSec) > 0)
@@ -6779,6 +7564,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         clearTimeout(tid);
       }
       activeSyncSession.scheduledTimerIds = [];
+    }
+    if (activePreludeTimerIds.length > 0) {
+      for (const tid of activePreludeTimerIds) {
+        clearTimeout(tid);
+      }
+      activePreludeTimerIds = [];
     }
   }
 
@@ -6906,9 +7697,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function cleanupRecordingNodes(options = {}) {
     const deferSessionAndStreamRelease = Boolean(options && options.deferSessionAndStreamRelease);
+    const shouldCloseModal = Boolean(options && options.closeModal);
     stopRecordingWatchdog();
     stopLiveMetronome();
     clearActiveSyncTimers();
+    clearPendingWorkletFlushes('cleanup');
     clearHudSyncFeedback();
     clearHudTrianglesImmediate();
     if (recDiagCleanupTrackListeners) {
@@ -6923,6 +7716,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (recWorkletNode) {
       try {
         recWorkletNode.port.postMessage({ type: 'set_config', isRecording: false, detectTransients: false });
+        recWorkletNode.port.postMessage({ type: 'terminate' });
         recWorkletNode.disconnect();
       } catch (_) {}
       recWorkletNode = null;
@@ -6962,7 +7756,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       recordingHUD.classList.add('hidden');
       recordingHUD.style.display = 'none';
     }
-    if (recordSetupModal) {
+    if (shouldCloseModal && recordSetupModal) {
       recordSetupModal.classList.add('hidden');
       recordSetupModal.style.display = 'none';
     }
@@ -6970,8 +7764,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (btnRecord) btnRecord.classList.remove('recording');
     isRecording = false;
     isRecordingStarting = false;
+    escapeDiscardArmedUntil = 0;
     recordingFlowEpoch++;
     recordingState = 'idle';
+    syncRecordingBusyFlag();
     if (btnStartRecordingAction) {
       syncStartRecordingButtonState();
     }
@@ -6999,6 +7795,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     recordingFlowEpoch++;
     isRecordingStarting = false;
     isRecording = false;
+    escapeDiscardArmedUntil = 0;
+    syncRecordingBusyFlag();
     recDiag('REC_CANCELLED', {
       reason,
       recordingState,
@@ -7017,8 +7815,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       audio.resetLiveRecordingHorizon();
     }
     audio.stop();
-    cleanupRecordingNodes({ deferSessionAndStreamRelease: true, releaseReason: 'cancel_recording' });
-    audio.seek(Math.min(recordingStartPlayhead, audio.getTotalDuration()));
+    cleanupRecordingNodes({ deferSessionAndStreamRelease: true, releaseReason: 'cancel_recording', closeModal: false });
+    pass2AudioStore.reset(4);
+    pass2AudioStoreR.reset(4);
+    audio.seek(Math.min(recordingStartPlayhead, audio.getTotalDuration()), { allowDuringRecording: true });
+    if (!audio.isPlaying && !isRecording && !isRecordingStarting) {
+      releaseWakeLock();
+    }
     timeline.render();
     showToast('Recording cancelled', 'info');
   }
@@ -7034,12 +7837,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     const guideName = guideTrack.name || 'Guide';
     const guideOffset = Number(guideTrack.offset) || 0;
+    const projTrk = state.project?.tracks?.[guideIdx];
+    const explicitMetroTempo = Number(guideTrack.tempo || projTrk?.tempo);
     const guideIsMetro = Boolean(
-      guideTrack.isMetronome ||
-      state.project?.tracks?.[guideIdx]?.isMetronome ||
-      /^metronome/i.test(guideName)
+      (guideTrack.isMetronome || guideTrack.isGeneratedMetronome || projTrk?.isMetronome || projTrk?.isGeneratedMetronome) &&
+      Number.isFinite(explicitMetroTempo) &&
+      explicitMetroTempo >= 30
     );
-    const tempo = guideTrack.tempo || state.project?.tracks?.[guideIdx]?.tempo || state.project?.tempo || state.project?.bpm || fallbackTempo || 90;
+    const tempo = (guideIsMetro ? explicitMetroTempo : null) || guideTrack.tempo || projTrk?.tempo || state.project?.tempo || state.project?.bpm || fallbackTempo || 90;
     const dt = 60 / Math.max(30, tempo);
 
     if (guideIsMetro) {
@@ -7117,7 +7922,8 @@ document.addEventListener('DOMContentLoaded', async () => {
    *    records F + N - 1 pre-take beats for peak sync, then begins real take at downbeat of F + N)
    * Includes live per-beat and post-sync-window early warnings for missed peaks.
    */
-  async function startNanodawSyncRecording({ mode, guideTrackIdx = null }) {
+  async function startNanodawSyncRecording({ mode, guideTrackIdx = null, flowEpoch = null }) {
+    const isSuperseded = () => Boolean((flowEpoch !== null && flowEpoch !== recordingFlowEpoch) || !isRecording);
     const firstBeat = Math.max(1, Math.min(64, parseInt(syncTrackFirstBeat?.value, 10) || 5));
     const numBeats = Math.max(1, Math.min(16, parseInt(syncTrackNumBeats?.value, 10) || 4));
     const preTakeBeats = (firstBeat - 1) + numBeats;
@@ -7130,10 +7936,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     let guideName = 'Synth Metronome';
     let refTimelineSec = [];
     let guideMissingError = null;
+    const guideTrackId = (mode === 'track' && guideTrackIdx !== null && audio.tracks && audio.tracks[guideTrackIdx])
+      ? (audio.tracks[guideTrackIdx].trackId || null)
+      : null;
 
     if (mode === 'track') {
       const guideRes = await resolveGuideSyncTimelinePeaks(guideTrackIdx, firstBeat, numBeats, synthTempoInput, recordingStartPlayhead);
-      if (!isRecording) return;
+      if (isSuperseded()) return;
       tempo = guideRes.tempo;
       dt = guideRes.dt;
       guideName = guideRes.guideName;
@@ -7177,7 +7986,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     const session = {
       mode,
       guideTrackIdx: mode === 'track' ? guideTrackIdx : null,
+      guideTrackId,
       guideName,
+      deviceLabel: activeRecordingDeviceLabel,
+      startPlayhead: recordingStartPlayhead,
       tempo,
       dt,
       firstBeat,
@@ -7292,10 +8104,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       schedulePostSyncVerification(Math.max(0, latencySec) + tightLateSec + 0.18);
     };
 
-    await attachRecordingPipeline({
+    const attached = await attachRecordingPipeline({
       detectTransients: true,
       targetStore: pass2AudioStore,
       targetStoreR: pass2AudioStoreR,
+      flowEpoch,
       onTransient: (now, samplePos) => {
         if (!isRecording || activeSyncSession !== session) return;
         const sr = recAudioCtx ? recAudioCtx.sampleRate : 44100;
@@ -7362,6 +8175,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
       }
     });
+    if (!attached || isSuperseded()) return;
 
     window.__nanodaw_stream = recStream;
     window.__nanodaw_mic = recMicSource;
@@ -7383,7 +8197,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (hudRecStatusText) hudRecStatusText.textContent = 'SYNC';
 
       if (Math.abs((audio.playheadPosition || 0) - recordingStartPlayhead) > 0.001) {
-        audio.seek(recordingStartPlayhead);
+        audio.seek(recordingStartPlayhead, { allowDuringRecording: true });
       }
       recDiag('REC_NANODAW_SYNC_BEGIN', {
         mode: 'track',
@@ -7440,13 +8254,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         takeEnabled: takeMetroEnabled
       });
 
-      // Start any existing project tracks right at the Beat F + N downbeat (recordingStartPlayhead)!
-      if (audio.tracks && audio.tracks.length > 0) {
-        if (Math.abs((audio.playheadPosition || 0) - recordingStartPlayhead) > 0.001) {
-          audio.seek(recordingStartPlayhead);
-        }
-        audio.play(downbeatCtxTime);
+      // Start playhead timeline & any existing project tracks right at the Beat F + N downbeat (recordingStartPlayhead)!
+      // Running audio.play(downbeatCtxTime) even on 0-track takes animates the live playhead and dynamically extends the 30s timeline runway.
+      if (Math.abs((audio.playheadPosition || 0) - recordingStartPlayhead) > 0.001) {
+        audio.seek(recordingStartPlayhead, { allowDuringRecording: true });
       }
+      audio.play(downbeatCtxTime);
 
       if (hudRecStatusText) hudRecStatusText.textContent = 'SYNC';
       if (hudTimer) hudTimer.textContent = '00:00.0';
@@ -7508,13 +8321,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       clearHudPreSyncResidue();
     }, firstCueDelayMs);
 
-    scheduleBeatMissCheck = (k, centerBufSec, earlyHalfSec, lateHalfSec) => {
+    scheduleBeatMissCheck = (k, centerBufSec, earlyHalfSec, lateHalfSec, retryCount = 0) => {
       cancelBeatTimers(k);
       const beatNumber = firstBeat + k;
       const nowCtx = recAudioCtx ? recAudioCtx.currentTime : refNowCtx;
       const deadlineStreamTime = session.streamStartTime + centerBufSec + lateHalfSec;
-      const flushDelayMs = Math.max(0, (deadlineStreamTime - nowCtx) * 1000 - 25);
-      const checkDelayMs = Math.max(0, (deadlineStreamTime - nowCtx) * 1000);
+      const minRetryDelayMs = retryCount > 0 ? 125 : 0;
+      const checkDelayMs = Math.max(minRetryDelayMs, (deadlineStreamTime - nowCtx) * 1000);
+      const flushDelayMs = Math.max(0, checkDelayMs - 25);
 
       session.beatFlushTimerIds[k] = scheduleSessionTimer(() => {
         if (!session.liveTapMatched[k] && recWorkletNode) {
@@ -7534,6 +8348,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         // Verify against captured raw PCM slice around centerBufSec before declaring a missed beat
         const sr = recAudioCtx ? recAudioCtx.sampleRate : 44100;
+        const minWindowEndSamples = Math.round((centerBufSec + lateHalfSec - 0.015) * sr);
+        if (pass2AudioStore.totalSamples < minWindowEndSamples && retryCount < 4) {
+          if (recWorkletNode) {
+            try { recWorkletNode.port.postMessage({ type: 'flush' }); } catch (_) {}
+          }
+          scheduleBeatMissCheck(k, centerBufSec, earlyHalfSec, lateHalfSec, retryCount + 1);
+          return;
+        }
         const s0 = Math.max(0, Math.round((centerBufSec - earlyHalfSec) * sr));
         const s1 = Math.min(pass2AudioStore.totalSamples, Math.round((centerBufSec + lateHalfSec + 0.03) * sr));
         if (s1 > s0 + 32) {
@@ -7625,7 +8447,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const res = detectSyncTapPeaks(detectPCM, sr, expFirstSec, dt, numBeats, getPeakThresholdLinear());
         if (res.peaksSec.length === numBeats) {
-          const estLatMs = Math.round((res.peaksSec[0] - expFirstSec) * 1000);
+          const estLatSec = res.peaksSec[0] - expFirstSec;
+          const estLatMs = Math.round(estLatSec * 1000);
+          if (mode === 'synth' && estLatSec > 0.005 && estLatSec < 1.25) {
+            saveCalibratedDeviceLatencySec(session.deviceLabel || activeRecordingDeviceLabel, estLatSec);
+          }
           session.earlyVerifiedResult = {
             ok: true,
             foundCount: numBeats,
@@ -7700,10 +8526,19 @@ document.addEventListener('DOMContentLoaded', async () => {
       stopRecording();
       return;
     }
+    if (isProcessingTake) {
+      showToast('Finalizing previous recording — please wait a moment.', 'info', 2500);
+      return;
+    }
 
     const maxTimelineSec = getMaxRecordingTimelineSec();
     if ((audio.playheadPosition || 0) >= maxTimelineSec - 0.5) {
       const maxMins = Math.round(maxTimelineSec / 60);
+      isRecordingStarting = false;
+      syncRecordingBusyFlag();
+      audio.isRecording = false;
+      audio.isRecordingMode = false;
+      cleanupRecordingNodes({ closeModal: false });
       showToast(`Playhead is at the maximum ${maxMins}:00 project length. Rewind or seek earlier to record.`, 'warning', 4500);
       return;
     }
@@ -7714,6 +8549,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     const selectedOptionText = (recordDeviceSelect && recordDeviceSelect.selectedOptions && recordDeviceSelect.selectedOptions[0])
       ? recordDeviceSelect.selectedOptions[0].textContent
       : rawDeviceLabel;
+    activeRecordingDeviceLabel = rawDeviceLabel || selectedOptionText || 'Microphone';
+    activeRecordingInputLatencySec = 0;
     activeRecordingChannelConfig = parseChannelSelection(recordChannelSelect ? recordChannelSelect.value : 'mono:0');
     const useNanodawSync = record2PassSync ? record2PassSync.checked : true;
     const isTrackGuide = guideModeTrack ? guideModeTrack.checked : false;
@@ -7746,6 +8583,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const myFlowEpoch = ++recordingFlowEpoch;
     isRecordingStarting = true;
+    syncRecordingBusyFlag();
+    requestWakeLock();
     const isFlowCancelled = () => (myFlowEpoch !== recordingFlowEpoch);
 
     try {
@@ -7792,13 +8631,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       const targetSampleRate = recAudioCtx ? recAudioCtx.sampleRate : undefined;
 
-      // 3. Acquire mic stream: reuse pre-warmed stream transferred from VU meter monitor if active & has enough channels!
+      // 3. Acquire mic stream: reuse pre-warmed stream transferred from VU meter monitor if active, matches selected device, & has enough channels!
       const hasLiveStream = Boolean(recStream && recStream.active && recStream.getAudioTracks().length > 0 && recStream.getAudioTracks()[0].readyState === 'live');
+      const existingTrackDevId = hasLiveStream ? (recStream.getAudioTracks()[0].getSettings?.()?.deviceId || '') : '';
+      const matchesRequestedDevice = !deviceId || !existingTrackDevId || deviceId === 'default' || existingTrackDevId === deviceId;
       const existingCh = hasLiveStream ? getStreamActualChannels(recStream) : 0;
-      const isStreamSufficient = hasLiveStream && (existingCh >= activeRecordingChannelConfig.neededChannels);
+      const isStreamSufficient = hasLiveStream && matchesRequestedDevice && (existingCh >= activeRecordingChannelConfig.neededChannels);
       if (hasLiveStream && !isStreamSufficient) {
         recDiag('REC_FLOW_STREAM_UPGRADE_NEEDED', {
           existingCh,
+          matchesRequestedDevice,
           neededChannels: activeRecordingChannelConfig.neededChannels,
           channelSelection: activeRecordingChannelConfig
         }, { forcePersist: true });
@@ -7847,6 +8689,44 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
       }
 
+      // Verify acquired stream's actual deviceId and real hardware channel count against user selection (M3 & M4)
+      const devVerify = verifyAcquiredStreamDevice(recStream, deviceId, activeRecordingDeviceLabel);
+      if (devVerify.actualLabel) {
+        activeRecordingDeviceLabel = devVerify.actualLabel;
+      }
+      const actualStreamCh = getStreamActualChannels(recStream);
+      if (actualStreamCh < activeRecordingChannelConfig.neededChannels) {
+        const fallbackSelStr = (actualStreamCh >= 2 && activeRecordingChannelConfig.mode === 'stereo') ? 'stereo:0:1' : 'mono:0';
+        const prevCfg = activeRecordingChannelConfig;
+        activeRecordingChannelConfig = parseChannelSelection(fallbackSelStr);
+        if (recordChannelSelect && Array.from(recordChannelSelect.options).some(o => o.value === fallbackSelStr)) {
+          recordChannelSelect.value = fallbackSelStr;
+        }
+        recDiag('REC_CHANNEL_DOWNGRADED_TO_HARDWARE', {
+          requested: prevCfg,
+          actualStreamCh,
+          applied: activeRecordingChannelConfig
+        }, { level: 'warn', forcePersist: true });
+        showToast(
+          `⚠️ Selected channel (${prevCfg.raw}) exceeds active stream (${actualStreamCh} ch) — recording ${activeRecordingChannelConfig.mode === 'stereo' ? 'Stereo 1/2' : 'Input 1 (Mono)'}.`,
+          'warning',
+          5200
+        );
+      }
+      activeRecordingInputLatencySec = extractStreamInputLatencySec(recStream);
+
+      // Ensure backing-track chunks at recordingStartPlayhead are decoded before scheduling take downbeat (M16)
+      if (audio.tracks && audio.tracks.length > 0 && typeof audio.ensurePlayheadChunksReady === 'function') {
+        await audio.ensurePlayheadChunksReady(recordingStartPlayhead, 1800);
+        if (isFlowCancelled()) {
+          if (recStream) {
+            try { recStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+            recStream = null;
+          }
+          return;
+        }
+      }
+
       // Attach track-level mute / unmute / ended listeners for live USB disconnect / route-change tracking
       if (recDiagCleanupTrackListeners) {
         try { recDiagCleanupTrackListeners(); } catch (_) {}
@@ -7867,6 +8747,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       isRecording = true;
       isRecordingStarting = false;
+      syncRecordingBusyFlag();
       const activeDevFlags = classifyInputDeviceLabel(rawDeviceLabel || selectedOptionText);
       const enableIosRecMonitorBoost = Boolean(isIOSorIPad() && !activeDevFlags.isUsb);
       if (typeof audio.setRecordingMonitorCompensation === 'function') {
@@ -7902,7 +8783,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (useNanodawSync) {
         if (isTrackGuide) {
           if (selectedGuideTrackIdx !== '') {
-            await startNanodawSyncRecording({ mode: 'track', guideTrackIdx: parseInt(selectedGuideTrackIdx, 10) });
+            await startNanodawSyncRecording({ mode: 'track', guideTrackIdx: parseInt(selectedGuideTrackIdx, 10), flowEpoch: myFlowEpoch });
           } else {
             recDiag('REC_ABORT_NO_GUIDE_TRACK', {}, { level: 'warn', forcePersist: true });
             if (window.zoomProfiler && typeof window.zoomProfiler.endRecSession === 'function') {
@@ -7914,15 +8795,16 @@ document.addEventListener('DOMContentLoaded', async () => {
               audio.resetLiveRecordingHorizon();
             }
             audio.setPlaybackAudioSession();
-            cleanupRecordingNodes();
+            cleanupRecordingNodes({ closeModal: false });
+            if (!audio.isPlaying) releaseWakeLock();
             showToast('Please select a guide track, generate a Metronome track, or choose Metronome Synth Beats.', 'warning', 4500);
             return;
           }
         } else {
-          await startNanodawSyncRecording({ mode: 'synth' });
+          await startNanodawSyncRecording({ mode: 'synth', flowEpoch: myFlowEpoch });
         }
       } else {
-        await startStandardPrelude();
+        await startStandardPrelude(myFlowEpoch);
       }
     } catch (err) {
       console.error('Failed to start recording:', err);
@@ -7945,18 +8827,21 @@ document.addEventListener('DOMContentLoaded', async () => {
         audio.resetLiveRecordingHorizon();
       }
       audio.setPlaybackAudioSession();
-      cleanupRecordingNodes();
+      cleanupRecordingNodes({ closeModal: false });
+      if (!audio.isPlaying) releaseWakeLock();
       showToast(`Microphone error: ${err.message}`, 'error', 4500);
     }
   }
 
   // --- Standard Recording Mode (Without NANOdaw Sync: 4 count-in synth clicks, system-latency placement) ---
-  async function startStandardPrelude() {
+  async function startStandardPrelude(flowEpoch = null) {
+    const isSuperseded = () => Boolean((flowEpoch !== null && flowEpoch !== recordingFlowEpoch) || !isRecording);
     if (!recAudioCtx || recAudioCtx.state === 'closed') {
       recAudioCtx = audio.getOrCreateAudioContext();
     }
     if (recAudioCtx.state === 'suspended' || recAudioCtx.state === 'interrupted') {
       await recAudioCtx.resume();
+      if (isSuperseded()) return;
     }
 
     const tempo = (singleMetronomeOn && singleMetronomeOn.checked && singleMetronomeTempo)
@@ -7965,9 +8850,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     const dt = 60 / tempo;
     detectedIntervalSec = dt;
 
-    pass2AudioStore.reset();
+    pass2AudioStore.reset(4);
     pass2AudioStore.prepareAheadOfTime(4);
-    pass2AudioStoreR.reset();
+    pass2AudioStoreR.reset(4);
     if (activeRecordingChannelConfig && activeRecordingChannelConfig.mode === 'stereo') {
       pass2AudioStoreR.prepareAheadOfTime(4);
     }
@@ -7980,16 +8865,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (hudTimer) hudTimer.textContent = '00:00.0';
     initHudPreSyncTriangles(4);
 
-    await attachRecordingPipeline({
+    const attached = await attachRecordingPipeline({
       detectTransients: false,
       targetStore: pass2AudioStore,
-      targetStoreR: pass2AudioStoreR
+      targetStoreR: pass2AudioStoreR,
+      flowEpoch
     });
+    if (!attached || isSuperseded()) return;
 
     window.__nanodaw_stream = recStream;
     window.__nanodaw_mic = recMicSource;
 
     startRecordingWatchdog();
+    clearActiveSyncTimers();
 
     const startPreludeTime = recAudioCtx.currentTime + 0.35;
     recDiag('REC_STD_PRELUDE_START', {
@@ -8007,21 +8895,20 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const delayMs = Math.max(0, (beatTime - recAudioCtx.currentTime) * 1000);
       const remaining = 4 - (i + 1);
-      setTimeout(() => {
-        if (recordingState !== 'pass2_prelude') return;
+      const preTid = setTimeout(() => {
+        if (isSuperseded() || recordingState !== 'pass2_prelude') return;
         syncHudPreSyncRemaining(remaining);
       }, delayMs);
+      activePreludeTimerIds.push(preTid);
     }
 
     const downbeatTime = startPreludeTime + 4 * dt;
     pass2DownbeatScheduledTime = downbeatTime;
 
-    if (audio.tracks && audio.tracks.length > 0) {
-      if (Math.abs((audio.playheadPosition || 0) - recordingStartPlayhead) > 0.001) {
-        audio.seek(recordingStartPlayhead);
-      }
-      audio.play(downbeatTime);
+    if (Math.abs((audio.playheadPosition || 0) - recordingStartPlayhead) > 0.001) {
+      audio.seek(recordingStartPlayhead, { allowDuringRecording: true });
     }
+    audio.play(downbeatTime);
 
     // Live metronome during take if requested in non-sync mode
     const shouldSingleMetro = (singleMetronomeOn && singleMetronomeOn.checked);
@@ -8031,8 +8918,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     const downbeatDelay = Math.max(0, (downbeatTime - recAudioCtx.currentTime) * 1000);
-    setTimeout(() => {
-      if (recordingState !== 'pass2_prelude') return;
+    const downbeatTid = setTimeout(() => {
+      if (isSuperseded() || recordingState !== 'pass2_prelude') return;
       recordingState = 'recording_take';
       clearHudPreSyncResidue();
       recDiag('REC_TAKE_LIVE_DOWNBEAT', {
@@ -8053,9 +8940,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         startLiveMetronome(recAudioCtx.currentTime, tempo, metroVol);
       }
     }, downbeatDelay);
+    activePreludeTimerIds.push(downbeatTid);
   }
 
-  // --- Stop Recording & Add New Track ---
+  // --- Stop Recording & Add New Track (Zero-Extra-Copy Chunked Materialization & Immutable Snapshot) ---
   async function stopRecording() {
     if (!isRecording) return;
     const stopStartPerf = performance.now();
@@ -8077,6 +8965,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     recordingFlowEpoch++;
     isRecordingStarting = false;
     isRecording = false; // Immediately disable to prevent re-entrant calls
+    isProcessingTake = true;
+    escapeDiscardArmedUntil = 0;
+    syncRecordingBusyFlag();
     setTransportRecordingUI(false);
 
     // CRITICAL: Keep iOS AVAudioSession in 'play-and-record' while stopping & draining backing-track playback FIRST!
@@ -8101,148 +8992,231 @@ document.addEventListener('DOMContentLoaded', async () => {
       hudTimerIntervalId = null;
     }
 
-    // 2. Snapshot timing references, channel config, and unified NANOdaw Sync session BEFORE cleanupRecordingNodes()
+    // 2. Snapshot ALL mutable timing, channel, guide, and DSP parameters BEFORE any await!
+    const startPlayheadSnap = Number(recordingStartPlayhead) || 0;
+    const useInternalGainSnap = Boolean(recordInternalGain && recordInternalGain.checked);
+    const sampleRateSnap = (recAudioCtx && recAudioCtx.sampleRate) ? recAudioCtx.sampleRate : 44100;
+    const ctxSnap = recAudioCtx;
+    const deviceLabelSnap = activeRecordingDeviceLabel;
+    const inputLatencySecSnap = activeRecordingInputLatencySec;
     const scheduledDownbeatTime = pass2DownbeatScheduledTime;
     const streamStartTime = pass2StreamStartTime;
-    const syncSessionSnapshot = activeSyncSession ? { ...activeSyncSession } : null;
+    const dtSnap = detectedIntervalSec > 0 ? detectedIntervalSec : (60 / getAuthoritativeProjectTempo());
     const recChCfg = { ...(activeRecordingChannelConfig || { raw: 'mono:0', mode: 'mono', ch: 0, left: 0, right: 0, neededChannels: 1 }) };
     const isStereoTake = (recChCfg.mode === 'stereo');
+    const syncSessionSnapshot = activeSyncSession
+      ? {
+          ...activeSyncSession,
+          expSyncBufferSec: Array.isArray(activeSyncSession.expSyncBufferSec) ? activeSyncSession.expSyncBufferSec.slice() : [],
+          refTimelineSec: Array.isArray(activeSyncSession.refTimelineSec) ? activeSyncSession.refTimelineSec.slice() : []
+        }
+      : null;
 
-    // Flush any pending trailing audio and (when Realtime tracing is active) single-shot audio-thread stream telemetry
+    // 3. Flush trailing partial buffer from AudioWorklet and await explicit flush_ack (M1)
+    let flushAck = { acked: false, reason: 'no_worklet' };
     if (recWorkletNode) {
       try {
         if (isRealtimeTracingEnabled()) {
           recWorkletNode.port.postMessage({ type: 'ping_diag' });
         }
-        recWorkletNode.port.postMessage({ type: 'flush' });
-        if (isRealtimeTracingEnabled()) {
+        flushAck = await flushWorkletAndAwaitAck(recWorkletNode, 320);
+        if (isRealtimeTracingEnabled() && recWorkletNode) {
           recWorkletNode.port.postMessage({ type: 'dump_stream_telemetry' });
         }
       } catch (_) {}
+    } else {
+      await new Promise(r => setTimeout(r, 24));
     }
-    await new Promise(r => setTimeout(r, 24));
+    const workletDiagSnap = lastWorkletDiagReport;
+    const streamAnomaliesSnap = hasRecordedStreamAnomalies(workletDiagSnap);
+
     recDiag('REC_STOP_FLUSHED', {
+      flushAck,
       pass2SamplesAfterFlush: pass2AudioStore.totalSamples,
       pass2SamplesRAfterFlush: pass2AudioStoreR.totalSamples,
       chunksReceived: recChunksReceivedTotal,
-      lastWorkletDiag: lastWorkletDiagReport
+      streamAnomaliesSnap,
+      lastWorkletDiag: workletDiagSnap
     }, { forcePersist: true });
 
-    // 3. Disconnect capture graph nodes immediately while deferring MediaStreamTrack.stop() & 'playback' session switch
-    //    until CARingBuffer & Bluetooth FIFO finish flushing pure 0.0 silence
-    cleanupRecordingNodes({ deferSessionAndStreamRelease: true, releaseReason: 'stop_recording' });
+    // 4. Disconnect & terminate capture graph nodes immediately while deferring MediaStreamTrack.stop() & 'playback' session switch
+    cleanupRecordingNodes({ deferSessionAndStreamRelease: true, releaseReason: 'stop_recording', closeModal: false });
 
-    // If user stopped during Option 2's pre-take count-in/sync beats (before Beat F + N downbeat), discard cleanly
-    if (syncSessionSnapshot && syncSessionSnapshot.mode === 'synth' && stateAtStop === 'sync_preroll') {
-      const startBeatNum = syncSessionSnapshot.preTakeBeats + 1;
-      recDiag('REC_SYNTH_STOPPED_BEFORE_TAKE_DOWNBEAT', {
-        takeStartBeat: startBeatNum,
-        capturedSamples: pass2AudioStore.totalSamples
-      }, { level: 'info', forcePersist: true });
+    let endSessionLogged = false;
+    const logRecSessionEnd = (outcome, meta = {}) => {
+      endSessionLogged = true;
       if (window.zoomProfiler && typeof window.zoomProfiler.endRecSession === 'function') {
-        window.zoomProfiler.endRecSession('stopped_during_preroll', { takeStartBeat: startBeatNum });
+        window.zoomProfiler.endRecSession(outcome, meta);
       }
-      if (typeof audio.resetLiveRecordingHorizon === 'function') {
-        audio.resetLiveRecordingHorizon();
-      }
-      audio.seek(recordingStartPlayhead);
-      timeline.render();
-      showToast(`Stopped before beat ${startBeatNum} downbeat — take discarded.`, 'info', 3500);
-      return;
-    }
+    };
 
-    // 5. Process audio and create the new track
-    const sampleRate = recAudioCtx ? recAudioCtx.sampleRate : 44100;
+    const stopCtx = {
+      startPlayheadSnap,
+      useInternalGainSnap,
+      sampleRateSnap,
+      ctxSnap,
+      deviceLabelSnap,
+      inputLatencySecSnap,
+      scheduledDownbeatTime,
+      streamStartTime,
+      dtSnap,
+      recChCfg,
+      isStereoTake,
+      streamAnomaliesSnap,
+      stopStartPerf,
+      logRecSessionEnd
+    };
 
-    if (pass2AudioStore.totalSamples > 0) {
-      // CRITICAL: Extract raw captured audio FIRST and run all sync tap peak detection BEFORE
-      // suppressAudioGlitches / processInternalGainAndNoiseSuppression, which otherwise shave sharp transients!
-      const rawTakeL = pass2AudioStore.toFlatArray();
-      const rawTakeR = (isStereoTake && pass2AudioStoreR.totalSamples > 0) ? pass2AudioStoreR.toFlatArray() : null;
-
-      if (syncSessionSnapshot) {
-        await processNanodawSyncTake(syncSessionSnapshot, rawTakeL, rawTakeR, isStereoTake, sampleRate, stopStartPerf);
+    try {
+      // Discard cleanly if stopped during pre-take count-in / sync preroll before the real downbeat (M7)
+      if (syncSessionSnapshot && syncSessionSnapshot.mode === 'synth' && stateAtStop === 'sync_preroll') {
+        const startBeatNum = syncSessionSnapshot.preTakeBeats + 1;
+        recDiag('REC_SYNTH_STOPPED_BEFORE_TAKE_DOWNBEAT', {
+          takeStartBeat: startBeatNum,
+          capturedSamples: pass2AudioStore.totalSamples
+        }, { level: 'info', forcePersist: true });
+        logRecSessionEnd('stopped_during_preroll', { takeStartBeat: startBeatNum });
+        audio.seek(startPlayheadSnap, { allowDuringRecording: true });
+        showToast(`Stopped before beat ${startBeatNum} downbeat — take discarded.`, 'info', 3500);
         return;
       }
 
-      // Non-sync mode: single-pass 4-beep count-in using system-reported audio latency
-      const totalSamples = rawTakeL.length;
-      const dt = detectedIntervalSec > 0 ? detectedIntervalSec : (60 / (state.project?.tempo || 90));
-      const sysLatency = (recAudioCtx?.baseLatency || 0.010) + (recAudioCtx?.outputLatency || 0.040);
-      let projectedDownbeatSample = 0;
-      if (scheduledDownbeatTime && streamStartTime && scheduledDownbeatTime > streamStartTime) {
-        projectedDownbeatSample = Math.round((scheduledDownbeatTime - streamStartTime + sysLatency) * sampleRate);
-      } else {
-        projectedDownbeatSample = Math.round((0.35 + 4 * dt + sysLatency) * sampleRate);
+      if (!syncSessionSnapshot && stateAtStop === 'pass2_prelude') {
+        recDiag('REC_STD_STOPPED_DURING_PRELUDE', {
+          capturedSamples: pass2AudioStore.totalSamples
+        }, { level: 'info', forcePersist: true });
+        logRecSessionEnd('stopped_during_prelude', { capturedSamples: pass2AudioStore.totalSamples });
+        audio.seek(startPlayheadSnap, { allowDuringRecording: true });
+        showToast('Stopped during count-in — take discarded.', 'info', 3500);
+        return;
       }
 
-      const trimSamples = Math.max(0, projectedDownbeatSample);
-      const doSlice = (totalSamples > trimSamples + Math.round(sampleRate * 0.05));
-      const trimmedRawL = doSlice ? rawTakeL.slice(trimSamples) : rawTakeL.slice();
-      const trimmedRawR = rawTakeR
-        ? (doSlice ? rawTakeR.slice(Math.min(trimSamples, rawTakeR.length)) : rawTakeR.slice())
-        : null;
+      if (pass2AudioStore.totalSamples > 0) {
+        if (syncSessionSnapshot) {
+          await processNanodawSyncTake(syncSessionSnapshot, stopCtx);
+          return;
+        }
 
-      let takePCM = null;
-      let takePCMR = null;
-      if (isStereoTake && trimmedRawR) {
-        if (recordInternalGain && recordInternalGain.checked) {
-          const stereoProc = processStereoInternalGainAndNoiseSuppression(trimmedRawL, trimmedRawR, sampleRate, 0.75);
-          takePCM = stereoProc.left;
-          takePCMR = stereoProc.right;
+        // Non-sync mode: single-pass 4-beep count-in using calibrated or system+input round-trip latency (M13)
+        const ctx = audio.getOrCreateAudioContext() || ctxSnap;
+        const sysLatency = estimateRoundTripAudioLatencySec(ctx, inputLatencySecSnap, deviceLabelSnap);
+        let projectedDownbeatSample = 0;
+        if (scheduledDownbeatTime && streamStartTime && scheduledDownbeatTime > streamStartTime) {
+          projectedDownbeatSample = Math.round((scheduledDownbeatTime - streamStartTime + sysLatency) * sampleRateSnap);
         } else {
-          takePCM = suppressAudioGlitches(trimmedRawL, sampleRate);
-          takePCMR = suppressAudioGlitches(trimmedRawR, sampleRate);
+          projectedDownbeatSample = Math.round((0.35 + 4 * dtSnap + sysLatency) * sampleRateSnap);
         }
-      } else {
-        takePCM = suppressAudioGlitches(trimmedRawL, sampleRate);
-        if (recordInternalGain && recordInternalGain.checked) {
-          takePCM = processInternalGainAndNoiseSuppression(takePCM, sampleRate, 0.75);
+
+        const trimSamples = Math.max(0, projectedDownbeatSample);
+        const materialized = materializeRecordedTakeChunksFromStores({
+          ctx,
+          storeL: pass2AudioStore,
+          storeR: pass2AudioStoreR,
+          trimSamples,
+          isStereoTake,
+          sampleRate: sampleRateSnap,
+          useInternalGain: useInternalGainSnap,
+          streamAnomalies: streamAnomaliesSnap
+        });
+
+        if (!materialized) {
+          logRecSessionEnd('too_short', { capturedSamples: pass2AudioStore.totalSamples });
+          audio.seek(startPlayheadSnap, { allowDuringRecording: true });
+          showToast('Recording was too short to save.', 'info', 3500);
+          return;
         }
-      }
 
-      const ctx = audio.getOrCreateAudioContext() || recAudioCtx;
-      const takeBuffer = buildRecordedTakeAudioBuffer(ctx, takePCM, takePCMR, isStereoTake, sampleRate);
+        recordedTakesCount++;
+        const takeName = `Recorded Take ${recordedTakesCount}`;
+        audio.addRecordedTrackChunks(takeName, materialized.chunks, materialized.duration, startPlayheadSnap, '#ef4444');
 
-      recordedTakesCount++;
-      const takeName = `Recorded Take ${recordedTakesCount}`;
-      audio.addRecordedTrack(takeName, takeBuffer, recordingStartPlayhead, '#ef4444');
-
-      const totalStopDur = Number((performance.now() - stopStartPerf).toFixed(2));
-      const takeDurationSec = Number((takeBuffer.length / sampleRate).toFixed(3));
-      recDiag('REC_STOP_COMPLETE', {
-        takeName,
-        takeDurationSec,
-        channels: takeBuffer.numberOfChannels,
-        channelConfig: recChCfg,
-        sampleRate,
-        offsetSec: recordingStartPlayhead,
-        stopProcessingMs: totalStopDur
-      }, {
-        stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_STOP_COMPLETE : undefined,
-        duration: totalStopDur,
-        forcePersist: true
-      });
-      if (window.zoomProfiler && typeof window.zoomProfiler.endRecSession === 'function') {
-        window.zoomProfiler.endRecSession('completed', {
+        const totalStopDur = Number((performance.now() - stopStartPerf).toFixed(2));
+        const takeDurationSec = Number(materialized.duration.toFixed(3));
+        recDiag('REC_STOP_COMPLETE', {
           takeName,
           takeDurationSec,
-          channels: takeBuffer.numberOfChannels,
-          sampleRate,
+          channels: materialized.channels,
+          channelConfig: recChCfg,
+          sampleRate: sampleRateSnap,
+          offsetSec: startPlayheadSnap,
+          sysLatencyMs: Math.round(sysLatency * 1000),
+          stopProcessingMs: totalStopDur
+        }, {
+          stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_STOP_COMPLETE : undefined,
+          duration: totalStopDur,
+          forcePersist: true
+        });
+        logRecSessionEnd('completed', {
+          takeName,
+          takeDurationSec,
+          channels: materialized.channels,
+          sampleRate: sampleRateSnap,
           stopProcessingMs: totalStopDur
         });
-      }
 
-      const chTag = takeBuffer.numberOfChannels === 2 ? ' · Stereo' : '';
-      showToast(`Added "${takeName}" (${(takeBuffer.length / sampleRate).toFixed(1)}s${chTag}) to project!`, 'success', 4000);
-      audio.seek(recordingStartPlayhead);
-      timeline.render();
-      timeline.renderWaveforms();
-      timeline.updateInspectorPane();
-      if (timeline.scrollToStart) timeline.scrollToStart();
-    } else {
+        const chTag = materialized.channels === 2 ? ' · Stereo' : '';
+        showToast(`Added "${takeName}" (${materialized.duration.toFixed(1)}s${chTag}) to project!`, 'success', 4000);
+        audio.seek(startPlayheadSnap, { allowDuringRecording: true });
+        timeline.render();
+        timeline.renderWaveforms();
+        timeline.updateInspectorPane();
+        if (timeline.scrollToStart) timeline.scrollToStart();
+      } else {
+        logRecSessionEnd('empty_capture', { capturedSamples: 0 });
+      }
+    } catch (procErr) {
+      console.error('Error finalizing recorded take:', procErr);
+      recDiag('REC_STOP_PROCESSING_ERROR', {
+        message: procErr && procErr.message ? procErr.message : String(procErr),
+        remainingSamples: pass2AudioStore.totalSamples
+      }, { level: 'error', forcePersist: true });
+
+      let salvaged = false;
+      try {
+        if (pass2AudioStore.totalSamples >= Math.round(sampleRateSnap * 0.1)) {
+          const ctx = audio.getOrCreateAudioContext() || ctxSnap;
+          const rawMat = materializeRecordedTakeChunksFromStores({
+            ctx,
+            storeL: pass2AudioStore,
+            storeR: pass2AudioStoreR,
+            trimSamples: 0,
+            isStereoTake,
+            sampleRate: sampleRateSnap,
+            useInternalGain: false,
+            streamAnomalies: false
+          });
+          if (rawMat) {
+            recordedTakesCount++;
+            const salvageName = `Recorded Take ${recordedTakesCount} (Raw)`;
+            audio.addRecordedTrackChunks(salvageName, rawMat.chunks, rawMat.duration, startPlayheadSnap, '#ef4444');
+            timeline.render();
+            timeline.renderWaveforms();
+            timeline.updateInspectorPane();
+            salvaged = true;
+            logRecSessionEnd('salvaged_raw_after_error', { takeName: salvageName, error: String(procErr) });
+            showToast(`⚠️ Sync/DSP failed (${procErr.message}) — saved raw take "${salvageName}".`, 'warning', 6000);
+          }
+        }
+      } catch (_) {}
+
+      if (!salvaged) {
+        logRecSessionEnd('processing_error', { error: procErr && procErr.message ? procErr.message : String(procErr) });
+        showToast(`Error processing recording: ${procErr && procErr.message ? procErr.message : procErr}`, 'error', 5500);
+      }
+    } finally {
+      pass2AudioStore.reset(4);
+      pass2AudioStoreR.reset(4);
       if (typeof audio.resetLiveRecordingHorizon === 'function') {
         audio.resetLiveRecordingHorizon();
+      }
+      isProcessingTake = false;
+      syncRecordingBusyFlag();
+      syncStartRecordingButtonState();
+      if (!endSessionLogged) {
+        logRecSessionEnd('completed_cleanup');
+      }
+      if (!audio.isPlaying && !isRecording && !isRecordingStarting) {
+        releaseWakeLock();
       }
       timeline.render();
     }
@@ -8250,25 +9224,37 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   /**
    * Unified Single-Pass NANOdaw Sync Take Alignment & Post-Processing.
-   * Shared by BOTH:
-   *  - Option 1 ('track'): Backing Track / Metronome Sync
-   *  - Option 2 ('synth'): Metronome Synth Beats (discards synchronization samples prior to beat F + N downbeat,
-   *    filing the synchronized recording starting at beat F + N right onto recordingStartPlayhead)
+   * Extracts ONLY the short sync-search prefix (~4-8s) for peak detection, then streams 20-second
+   * AudioBuffer chunks directly from BatchedAudioStore segments without flattening the full take.
    */
-  async function processNanodawSyncTake(syncSession, fullRawL, fullRawR, isStereoTake, sampleRate, stopStartPerf = performance.now()) {
-    const { mode, guideTrackIdx, firstBeat, numBeats, preTakeBeats } = syncSession;
+  async function processNanodawSyncTake(syncSession, stopCtx) {
+    const { mode, firstBeat, numBeats, preTakeBeats } = syncSession;
+    const {
+      startPlayheadSnap,
+      useInternalGainSnap,
+      sampleRateSnap: sampleRate,
+      ctxSnap,
+      deviceLabelSnap,
+      inputLatencySecSnap,
+      isStereoTake,
+      streamAnomaliesSnap,
+      stopStartPerf,
+      logRecSessionEnd
+    } = stopCtx;
     const isTrackMode = (mode === 'track');
+    const totalRawSamplesL = pass2AudioStore.totalSamples;
 
-    if (fullRawL.length < Math.round(sampleRate * 0.1)) {
-      if (isTrackMode) {
-        fallbackAddTrack(fullRawL, fullRawR, isStereoTake, sampleRate, guideTrackIdx);
-      } else {
-        if (typeof audio.resetLiveRecordingHorizon === 'function') {
-          audio.resetLiveRecordingHorizon();
-        }
-        timeline.render();
-        showToast('Recording was too short to save.', 'info', 3500);
-      }
+    let resolvedGuideIdx = syncSession.guideTrackIdx;
+    if (isTrackMode && syncSession.guideTrackId && Array.isArray(audio.tracks)) {
+      const byId = audio.tracks.findIndex(t => t && t.trackId === syncSession.guideTrackId);
+      if (byId >= 0) resolvedGuideIdx = byId;
+    }
+
+    if (totalRawSamplesL < Math.round(sampleRate * 0.1)) {
+      pass2AudioStore.reset(4);
+      pass2AudioStoreR.reset(4);
+      logRecSessionEnd('too_short', { totalRawSamplesL });
+      showToast('Recording was too short to save.', 'info', 3500);
       return;
     }
 
@@ -8279,36 +9265,36 @@ document.addEventListener('DOMContentLoaded', async () => {
     let guideOk = true;
 
     if (isTrackMode) {
-      const guideRes = await resolveGuideSyncTimelinePeaks(guideTrackIdx, firstBeat, numBeats, tempo, recordingStartPlayhead);
+      const guideRes = await resolveGuideSyncTimelinePeaks(resolvedGuideIdx, firstBeat, numBeats, tempo, startPlayheadSnap);
       tempo = guideRes.tempo;
       dt = guideRes.dt;
       guideName = guideRes.guideName;
       refTimelineSec = guideRes.peaksTimelineSec;
       guideOk = guideRes.ok;
     } else {
-      // Option 2 ('synth'): beat F + N is anchored at recordingStartPlayhead,
-      // so sync beat k (0..N-1) sits at recordingStartPlayhead - (N - k) * dt on the timeline.
       for (let k = 0; k < numBeats; k++) {
-        refTimelineSec.push(recordingStartPlayhead - (numBeats - k) * dt);
+        refTimelineSec.push(startPlayheadSnap - (numBeats - k) * dt);
       }
     }
 
     const expFirstTakeSec = isTrackMode
-      ? (refTimelineSec.length > 0 ? Math.max(0, refTimelineSec[0] - recordingStartPlayhead) : ((firstBeat - 1) * dt))
+      ? (refTimelineSec.length > 0 ? Math.max(0, refTimelineSec[0] - startPlayheadSnap) : ((firstBeat - 1) * dt))
       : (syncSession.expSyncBufferSec && syncSession.expSyncBufferSec.length > 0
           ? syncSession.expSyncBufferSec[0]
           : (0.35 + (firstBeat - 1) * dt));
 
-    // Combine stereo channels via max-signed-amplitude so tapping into EITHER mic triggers peak lock,
-    // and bound the sync search slice to the sync window so later musical transients never interfere.
-    const combinedRaw = (isStereoTake && fullRawR && fullRawR.length > 0)
-      ? combineStereoForPeakDetection(fullRawL, fullRawR)
-      : fullRawL;
+    // Extract ONLY the bounded sync-search window (~4-8s) instead of flattening the entire multi-minute take!
     const maxSyncSearchSamples = Math.min(
-      combinedRaw.length,
+      totalRawSamplesL,
       Math.round((expFirstTakeSec + (numBeats + 1.95) * dt) * sampleRate)
     );
-    const detectSlicePCM = combinedRaw.subarray(0, maxSyncSearchSamples);
+    const searchSliceL = pass2AudioStore.toFlatArray(0, maxSyncSearchSamples);
+    const searchSliceR = (isStereoTake && pass2AudioStoreR.totalSamples > 0)
+      ? pass2AudioStoreR.toFlatArray(0, Math.min(maxSyncSearchSamples, pass2AudioStoreR.totalSamples))
+      : null;
+    const detectSlicePCM = (searchSliceR && searchSliceR.length > 0)
+      ? combineStereoForPeakDetection(searchSliceL, searchSliceR)
+      : searchSliceL;
     const userThreshLinear = getPeakThresholdLinear();
 
     const detRes = detectSyncTapPeaks(detectSlicePCM, sampleRate, expFirstTakeSec, dt, numBeats, userThreshLinear);
@@ -8331,6 +9317,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       takePeaksSec: takePeaksSec.map(v => Number(v.toFixed(4)))
     }, { forcePersist: true });
 
+    const ctx = audio.getOrCreateAudioContext() || ctxSnap;
+
     // Failure Handling if N distinct sync peaks were not detected
     if (!guideOk || !takeOk) {
       let reason = '';
@@ -8343,37 +9331,51 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       if (isTrackMode) {
-        const alertMsg = `NANOdaw Sync Notice:\n\n${reason}\n\nThe track has been added directly below "${guideName}" at playhead (${recordingStartPlayhead.toFixed(2)}s) without alignment shift.`;
-        fallbackAddTrack(fullRawL, fullRawR, isStereoTake, sampleRate, guideTrackIdx);
-        setTimeout(() => { alert(alertMsg); }, 50);
-        showToast('Sync incomplete: track placed without shift', 'warning', 6000);
+        const added = fallbackAddTrackFromStores(0, resolvedGuideIdx, stopCtx);
+        if (added) {
+          const alertMsg = `NANOdaw Sync Notice:\n\n${reason}\n\nThe track has been added directly below "${guideName}" at playhead (${startPlayheadSnap.toFixed(2)}s) without alignment shift.`;
+          setTimeout(() => { alert(alertMsg); }, 50);
+          showToast('Sync incomplete: track placed without shift', 'warning', 6000);
+        } else {
+          logRecSessionEnd('too_short_fallback', { totalRawSamplesL });
+          showToast('Recording was too short to save.', 'info', 3500);
+        }
       } else {
-        // Option 2 ('synth'): discard pre-take beats up to nominal beat F + N using system latency fallback
-        const sysLatency = (recAudioCtx?.baseLatency || 0.010) + (recAudioCtx?.outputLatency || 0.040);
+        const sysLatency = estimateRoundTripAudioLatencySec(ctx, inputLatencySecSnap, deviceLabelSnap);
         const nominalDownbeatSec = (syncSession.downbeatCtxTime && syncSession.streamStartTime !== null)
           ? Math.max(0, (syncSession.downbeatCtxTime - syncSession.streamStartTime) + sysLatency)
           : ((0.35 + preTakeBeats * dt) + sysLatency);
-        const fbTrim = Math.min(fullRawL.length, Math.max(0, Math.round(nominalDownbeatSec * sampleRate)));
-        if (fullRawL.length <= fbTrim + Math.round(0.05 * sampleRate)) {
-          if (typeof audio.resetLiveRecordingHorizon === 'function') {
-            audio.resetLiveRecordingHorizon();
-          }
-          timeline.render();
+        const fbTrim = Math.min(totalRawSamplesL, Math.max(0, Math.round(nominalDownbeatSec * sampleRate)));
+        if (totalRawSamplesL <= fbTrim + Math.round(0.1 * sampleRate)) {
+          pass2AudioStore.reset(4);
+          pass2AudioStoreR.reset(4);
+          logRecSessionEnd('sync_missed_no_take_audio', { foundPeaks: takePeaksSec.length, numBeats });
           showToast(`Sync missed (${takePeaksSec.length}/${numBeats}) and no audio recorded after beat ${preTakeBeats + 1}.`, 'warning', 5500);
           return;
         }
-        const fbL = fullRawL.slice(fbTrim);
-        const fbR = (isStereoTake && fullRawR) ? fullRawR.slice(Math.min(fbTrim, fullRawR.length)) : null;
-        const alertMsg = `NANOdaw Sync Notice:\n\n${reason}\n\nPre-roll beats 1–${preTakeBeats} were trimmed using system latency and the take (from beat ${preTakeBeats + 1}) was placed at playhead (${recordingStartPlayhead.toFixed(2)}s).`;
-        fallbackAddTrack(fbL, fbR, isStereoTake, sampleRate, null);
-        setTimeout(() => { alert(alertMsg); }, 50);
-        showToast('Sync incomplete: placed using system-latency fallback', 'warning', 6000);
+        const added = fallbackAddTrackFromStores(fbTrim, null, stopCtx);
+        if (added) {
+          const alertMsg = `NANOdaw Sync Notice:\n\n${reason}\n\nPre-roll beats 1–${preTakeBeats} were trimmed using round-trip audio latency and the take (from beat ${preTakeBeats + 1}) was placed at playhead (${startPlayheadSnap.toFixed(2)}s).`;
+          setTimeout(() => { alert(alertMsg); }, 50);
+          showToast('Sync incomplete: placed using round-trip latency fallback', 'warning', 6000);
+        }
       }
       return;
     }
 
-    // Unified Success Alignment across ALL N detected sync beats:
-    // targetOffset slides sample 0 of the raw recording onto the timeline so all N sync taps align with refTimelineSec[0..N-1].
+    // Save measured per-device round-trip latency from clean NANOdaw Sync lock (M13)
+    if (!isTrackMode && syncSession.expSyncBufferSec && syncSession.expSyncBufferSec.length === numBeats) {
+      let latSum = 0;
+      for (let k = 0; k < numBeats; k++) {
+        latSum += (takePeaksSec[k] - syncSession.expSyncBufferSec[k]);
+      }
+      const meanMeasuredLatSec = latSum / numBeats;
+      if (meanMeasuredLatSec > 0.005 && meanMeasuredLatSec < 1.25) {
+        saveCalibratedDeviceLatencySec(deviceLabelSnap, meanMeasuredLatSec);
+      }
+    }
+
+    // Unified Success Alignment across ALL N detected sync beats
     let offsetSum = 0;
     for (let k = 0; k < numBeats; k++) {
       offsetSum += (refTimelineSec[k] - takePeaksSec[k]);
@@ -8385,83 +9387,70 @@ document.addEventListener('DOMContentLoaded', async () => {
     let finalOffset = 0;
 
     if (isTrackMode) {
-      // Option 1 ('track'): trim prelude sync taps + brief decay margin so taps don't pollute the track
       const lastTapSec = takePeaksSec[numBeats - 1];
       const tapDecayMargin = Math.min(0.20, 0.35 * dt);
       const calibEndSec = lastTapSec + tapDecayMargin;
-      if (fullRawL.length / sampleRate > calibEndSec + 0.1) {
+      if (totalRawSamplesL / sampleRate > calibEndSec + 0.1) {
         trimSamples = Math.round(calibEndSec * sampleRate);
       }
       trimmedSec = trimSamples / sampleRate;
       finalOffset = targetOffset + trimmedSec;
     } else {
-      // Option 2 ('synth'): throw away all synchronization samples prior to the synchronized downbeat of beat F + N!
-      // Because refTimelineSec[k] = recordingStartPlayhead - (N - k) * dt,
-      // downbeatTakeSec = recordingStartPlayhead - targetOffset = mean_k(takePeaksSec[k] + (N - k) * dt).
-      const downbeatTakeSec = recordingStartPlayhead - targetOffset;
+      const downbeatTakeSec = startPlayheadSnap - targetOffset;
       trimSamples = Math.max(0, Math.round(downbeatTakeSec * sampleRate));
-      if (fullRawL.length <= trimSamples + Math.round(0.05 * sampleRate)) {
-        if (typeof audio.resetLiveRecordingHorizon === 'function') {
-          audio.resetLiveRecordingHorizon();
-        }
-        audio.seek(recordingStartPlayhead);
-        timeline.render();
+      if (totalRawSamplesL <= trimSamples + Math.round(0.1 * sampleRate)) {
+        pass2AudioStore.reset(4);
+        pass2AudioStoreR.reset(4);
+        logRecSessionEnd('stopped_before_downbeat_audio', { preTakeBeats });
+        audio.seek(startPlayheadSnap, { allowDuringRecording: true });
         showToast(`Stopped before recording past beat ${preTakeBeats + 1} downbeat — nothing saved.`, 'info', 4000);
         return;
       }
       trimmedSec = trimSamples / sampleRate;
       finalOffset = targetOffset + trimmedSec;
-      if (Math.abs(finalOffset - recordingStartPlayhead) < (1.5 / sampleRate)) {
-        finalOffset = recordingStartPlayhead;
+      if (Math.abs(finalOffset - startPlayheadSnap) < (1.5 / sampleRate)) {
+        finalOffset = startPlayheadSnap;
       }
     }
 
-    let finalPCML = trimSamples > 0 ? fullRawL.slice(trimSamples) : fullRawL.slice();
-    let finalPCMR = (isStereoTake && fullRawR)
-      ? (trimSamples > 0 ? fullRawR.slice(Math.min(trimSamples, fullRawR.length)) : fullRawR.slice())
-      : null;
-
     if (finalOffset < 0) {
-      const extraTrim = Math.min(finalPCML.length, Math.round(-finalOffset * sampleRate));
-      finalPCML = finalPCML.slice(extraTrim);
-      if (finalPCMR) finalPCMR = finalPCMR.slice(Math.min(extraTrim, finalPCMR.length));
+      const extraTrim = Math.min(Math.max(0, totalRawSamplesL - trimSamples), Math.round(-finalOffset * sampleRate));
+      trimSamples += extraTrim;
       trimmedSec += extraTrim / sampleRate;
       finalOffset = 0;
     }
 
-    // Apply glitch suppression & optional internal gain ONLY after sync peaks have been detected & trimmed
-    if (isStereoTake && finalPCMR) {
-      if (recordInternalGain && recordInternalGain.checked) {
-        const stereoProc = processStereoInternalGainAndNoiseSuppression(finalPCML, finalPCMR, sampleRate, 0.75);
-        finalPCML = stereoProc.left;
-        finalPCMR = stereoProc.right;
-      } else {
-        finalPCML = suppressAudioGlitches(finalPCML, sampleRate);
-        finalPCMR = suppressAudioGlitches(finalPCMR, sampleRate);
-      }
-    } else {
-      finalPCML = suppressAudioGlitches(finalPCML, sampleRate);
-      if (recordInternalGain && recordInternalGain.checked) {
-        finalPCML = processInternalGainAndNoiseSuppression(finalPCML, sampleRate, 0.75);
-      }
-    }
+    const materialized = materializeRecordedTakeChunksFromStores({
+      ctx,
+      storeL: pass2AudioStore,
+      storeR: pass2AudioStoreR,
+      trimSamples,
+      isStereoTake,
+      sampleRate,
+      useInternalGain: useInternalGainSnap,
+      streamAnomalies: streamAnomaliesSnap
+    });
 
-    const ctx = audio.getOrCreateAudioContext() || recAudioCtx;
-    const takeBuffer = buildRecordedTakeAudioBuffer(ctx, finalPCML, finalPCMR, isStereoTake, sampleRate);
+    if (!materialized) {
+      logRecSessionEnd('too_short_after_trim', { totalRawSamplesL, trimSamples });
+      audio.seek(startPlayheadSnap, { allowDuringRecording: true });
+      showToast('Recording was too short to save.', 'info', 3500);
+      return;
+    }
 
     recordedTakesCount++;
     const takeName = `Recorded Take ${recordedTakesCount}`;
-    const insertIdx = isTrackMode ? (guideTrackIdx + 1) : null;
-    audio.addRecordedTrack(takeName, takeBuffer, finalOffset, '#ef4444', insertIdx);
+    const insertIdx = (isTrackMode && resolvedGuideIdx !== null && resolvedGuideIdx >= 0) ? (resolvedGuideIdx + 1) : null;
+    audio.addRecordedTrackChunks(takeName, materialized.chunks, materialized.duration, finalOffset, '#ef4444', insertIdx);
 
-    audio.seek(recordingStartPlayhead);
+    audio.seek(startPlayheadSnap, { allowDuringRecording: true });
     timeline.render();
     timeline.renderWaveforms();
 
-    if (isTrackMode) {
+    if (isTrackMode && resolvedGuideIdx !== null && resolvedGuideIdx >= 0) {
       const recPeaksTimelineSec = takePeaksSec.map(tSec => finalOffset + (tSec - trimmedSec));
       timeline.setSyncLines({
-        metroTrackIndex: guideTrackIdx,
+        metroTrackIndex: resolvedGuideIdx,
         recTrackIndex: insertIdx,
         metroPeaksTimelineSec: refTimelineSec,
         recPeaksTimelineSec
@@ -8473,20 +9462,20 @@ document.addEventListener('DOMContentLoaded', async () => {
     timeline.updateInspectorPane();
     if (timeline.scrollToStart) timeline.scrollToStart();
 
-    const chTag = takeBuffer.numberOfChannels === 2 ? ' (Stereo)' : '';
+    const chTag = materialized.channels === 2 ? ' (Stereo)' : '';
     if (isTrackMode) {
       showToast(`Sync locked! "${takeName}"${chTag} aligned with "${guideName}" (${numBeats} beats)!`, 'success', 5000);
     } else {
       showToast(`Sync locked! "${takeName}"${chTag} synchronized at beat ${preTakeBeats + 1} downbeat!`, 'success', 5000);
     }
 
-    const takeDurationSec = Number((takeBuffer.length / sampleRate).toFixed(3));
+    const takeDurationSec = Number(materialized.duration.toFixed(3));
     const totalStopDur = Number((performance.now() - stopStartPerf).toFixed(2));
     recDiag('REC_NANODAW_SYNC_COMPLETE', {
       mode,
       takeName,
       takeDurationSec,
-      channels: takeBuffer.numberOfChannels,
+      channels: materialized.channels,
       sampleRate,
       finalOffset: Number(finalOffset.toFixed(4)),
       trimmedSec: Number(trimmedSec.toFixed(4)),
@@ -8497,48 +9486,48 @@ document.addEventListener('DOMContentLoaded', async () => {
       duration: totalStopDur,
       forcePersist: true
     });
-    if (window.zoomProfiler && typeof window.zoomProfiler.endRecSession === 'function') {
-      window.zoomProfiler.endRecSession(`completed_${mode}_sync`, {
-        takeName,
-        takeDurationSec,
-        channels: takeBuffer.numberOfChannels,
-        sampleRate,
-        finalOffset: Number(finalOffset.toFixed(4))
-      });
-    }
+    logRecSessionEnd(`completed_${mode}_sync`, {
+      takeName,
+      takeDurationSec,
+      channels: materialized.channels,
+      sampleRate,
+      finalOffset: Number(finalOffset.toFixed(4))
+    });
   }
 
-  function fallbackAddTrack(rawTakePCML, rawTakePCMR, isStereoTake, sampleRate, guideIdx) {
-    let pcmL = null;
-    let pcmR = null;
-    if (isStereoTake && rawTakePCMR && rawTakePCMR.length > 0) {
-      if (recordInternalGain && recordInternalGain.checked) {
-        const stereoProc = processStereoInternalGainAndNoiseSuppression(rawTakePCML.slice(), rawTakePCMR.slice(), sampleRate, 0.75);
-        pcmL = stereoProc.left;
-        pcmR = stereoProc.right;
-      } else {
-        pcmL = suppressAudioGlitches(rawTakePCML.slice(), sampleRate);
-        pcmR = suppressAudioGlitches(rawTakePCMR.slice(), sampleRate);
-      }
-    } else {
-      pcmL = suppressAudioGlitches(rawTakePCML.slice(), sampleRate);
-      if (recordInternalGain && recordInternalGain.checked) {
-        pcmL = processInternalGainAndNoiseSuppression(pcmL, sampleRate, 0.75);
-      }
-    }
-    const ctx = audio.getOrCreateAudioContext() || recAudioCtx;
-    const takeBuffer = buildRecordedTakeAudioBuffer(ctx, pcmL, pcmR, isStereoTake, sampleRate);
+  function fallbackAddTrackFromStores(trimSamples, guideIdx, stopCtx) {
+    const {
+      startPlayheadSnap,
+      useInternalGainSnap,
+      sampleRateSnap: sampleRate,
+      ctxSnap,
+      isStereoTake,
+      streamAnomaliesSnap,
+      logRecSessionEnd
+    } = stopCtx;
+    const ctx = audio.getOrCreateAudioContext() || ctxSnap;
+    const materialized = materializeRecordedTakeChunksFromStores({
+      ctx,
+      storeL: pass2AudioStore,
+      storeR: pass2AudioStoreR,
+      trimSamples,
+      isStereoTake,
+      sampleRate,
+      useInternalGain: useInternalGainSnap,
+      streamAnomalies: streamAnomaliesSnap
+    });
+    if (!materialized) return false;
 
     recordedTakesCount++;
     const takeName = `Recorded Take ${recordedTakesCount}`;
-    const insertIdx = (guideIdx !== null && guideIdx !== undefined) ? guideIdx + 1 : audio.tracks.length;
-    audio.addRecordedTrack(takeName, takeBuffer, recordingStartPlayhead, '#ef4444', insertIdx);
+    const insertIdx = (guideIdx !== null && guideIdx !== undefined && guideIdx >= 0) ? guideIdx + 1 : audio.tracks.length;
+    audio.addRecordedTrackChunks(takeName, materialized.chunks, materialized.duration, startPlayheadSnap, '#ef4444', insertIdx);
 
-    const takeDurationSec = Number((takeBuffer.length / sampleRate).toFixed(3));
+    const takeDurationSec = Number(materialized.duration.toFixed(3));
     recDiag('REC_NANODAW_SYNC_FALLBACK_ADDED', {
       takeName,
       takeDurationSec,
-      channels: takeBuffer.numberOfChannels,
+      channels: materialized.channels,
       sampleRate,
       guideIdx
     }, {
@@ -8546,27 +9535,39 @@ document.addEventListener('DOMContentLoaded', async () => {
       stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_STOP_COMPLETE : undefined,
       forcePersist: true
     });
-    if (window.zoomProfiler && typeof window.zoomProfiler.endRecSession === 'function') {
-      window.zoomProfiler.endRecSession('completed_fallback_unshifted', {
-        takeName,
-        takeDurationSec,
-        channels: takeBuffer.numberOfChannels,
-        sampleRate
-      });
-    }
+    logRecSessionEnd('completed_fallback_unshifted', {
+      takeName,
+      takeDurationSec,
+      channels: materialized.channels,
+      sampleRate
+    });
 
     timeline.clearSyncLines();
-    audio.seek(recordingStartPlayhead);
+    audio.seek(startPlayheadSnap, { allowDuringRecording: true });
     timeline.render();
     timeline.renderWaveforms();
     timeline.updateInspectorPane();
+    return true;
   }
 
   if (btnRecord) {
     btnRecord.addEventListener('click', () => {
       if (isRecording) {
         stopRecording();
-      } else {
+        return;
+      }
+      if (isRecordingStarting) {
+        cancelRecording('record_btn_during_start');
+        return;
+      }
+      if (isProcessingTake) {
+        showToast('Finalizing previous recording — please wait a moment.', 'info', 2500);
+        return;
+      }
+      if (isRecordSetupModalOpen()) {
+        return;
+      }
+      {
         recDiag('REC_MODAL_OPEN', {
           playhead: Number((audio.playheadPosition || 0).toFixed(3)),
           trackCount: audio.tracks ? audio.tracks.length : 0,
@@ -8680,6 +9681,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   if (btnStartRecordingAction) {
     btnStartRecordingAction.addEventListener('click', () => {
+      if (isPlayheadAtMaxRecordingLimit()) {
+        const maxMins = Math.round(getMaxRecordingTimelineSec() / 60);
+        showToast(`Playhead is at the maximum ${maxMins}:00 project length. Rewind or seek earlier to record.`, 'warning', 4500);
+        syncStartRecordingButtonState();
+        return;
+      }
       // Guard: Strictly block starting until play(silence), record capture, and mic permissions are all ready (plus Option 1 Guide Track)
       if (!canStartRecordingFromModal()) {
         if (isRecordDialogEngineReady() && !isGuideTrackRequirementMet() && hasOnlyNoneGuideOption()) {
@@ -8690,6 +9697,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       isRecordingStarting = true;
+      syncRecordingBusyFlag();
       hideGuideTrackEmptyHintPopup(true);
       disarmVuPermBanner();
       invalidateDialogEngineReady();
@@ -8702,10 +9710,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       btnStartRecordingAction.textContent = '⏳ Initializing...';
       btnStartRecordingAction.disabled = true;
 
-      // 2. Transfer active VU stream to recStream if it already satisfies the selected channel count!
+      // 2. Transfer active VU stream to recStream ONLY if it matches selected device AND satisfies selected channel count! (M3)
       const sel = parseChannelSelection(recordChannelSelect ? recordChannelSelect.value : 'mono:0');
+      const selectedDevId = recordDeviceSelect ? recordDeviceSelect.value : '';
       const vuStreamLive = Boolean(vuStream && vuStream.active && vuStream.getAudioTracks().length > 0 && vuStream.getAudioTracks()[0].readyState === 'live');
-      const canTransferVuStream = vuStreamLive && (getStreamActualChannels(vuStream) >= sel.neededChannels);
+      const vuTrackDevId = vuStreamLive ? (vuStream.getAudioTracks()[0].getSettings?.()?.deviceId || '') : '';
+      const vuMatchesDevice = !selectedDevId || !vuTrackDevId || selectedDevId === 'default' || vuTrackDevId === selectedDevId;
+      const canTransferVuStream = vuStreamLive && vuMatchesDevice && (getStreamActualChannels(vuStream) >= sel.neededChannels);
       recDiag('REC_START_BTN_CLICK', {
         channelSelection: sel,
         transferredVuStream: canTransferVuStream,
@@ -9085,6 +10096,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function openFileDialog(initialTab = 'open', reopenPromptMessage = '', promptOptions = {}) {
     if (!fileDialog) return;
+    if (isRecordingBusy()) {
+      showToast('Stop recording before opening the File menu.', 'warning', 3000);
+      return;
+    }
     populateAudioExportTargets();
     exportNameFieldTouched = false;
     clearExportNameError();
@@ -9349,6 +10364,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       if (choice === 'delete' && idx !== null && idx >= 0 && idx < audio.tracks.length) {
+        if (isRecordingBusy()) {
+          showToast('Stop recording before deleting a track.', 'warning', 3000);
+          return;
+        }
         const removed = audio.deleteTrack(idx);
         const removedName = removed?.name || `Track ${idx + 1}`;
         showToast(`Deleted "${removedName}"`, 'info', 2500);
@@ -9357,7 +10376,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   timeline.onRequestDeleteTrack = (trackIndex) => {
-    if (isRecording) {
+    if (isRecordingBusy()) {
       showToast('Stop recording before deleting a track.', 'warning', 3000);
       return;
     }
@@ -10421,8 +11440,40 @@ document.addEventListener('DOMContentLoaded', async () => {
   window.addEventListener('keydown', (e) => {
     // Allow native modal <dialog> controls (Esc, Enter, Space) to work without interference
     if (document.querySelector('dialog[open]')) return;
+
+    // Treat div-based modals (#recordSetupModal, #toolsOverlay, #shareModal) as full modals for keyboard shortcuts (H3)
+    if (isRecordSetupModalOpen()) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        closeRecordSetupModalCleanly('escape_key');
+      }
+      return;
+    }
+    const toolsOverlayEl = document.getElementById('toolsOverlay');
+    if (toolsOverlayEl && !toolsOverlayEl.classList.contains('hidden') && toolsOverlayEl.style.display !== 'none') {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        document.getElementById('btnCloseToolsOverlay')?.click();
+      }
+      return;
+    }
+    if (shareModal && !shareModal.classList.contains('hidden') && shareModal.style.display !== 'none') {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        btnCloseShareModal?.click();
+      }
+      return;
+    }
+
     // Ignore when typing inside an input
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+
+    if (isProcessingTake) {
+      if (['Space', 'KeyR', 'Escape', 'Enter', 'Home', 'KeyL', 'BracketLeft', 'BracketRight', 'KeyM'].includes(e.code)) {
+        e.preventDefault();
+      }
+      return;
+    }
 
     if (isWaveEditActive) {
       if (e.code === 'Space') {
@@ -10465,6 +11516,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         e.preventDefault();
         if (isRecording) {
           stopRecording();
+        } else if (isRecordingStarting || transportRecModeActive) {
+          cancelRecording('space_during_start');
         } else {
           audio.togglePlay();
         }
@@ -10473,19 +11526,35 @@ document.addEventListener('DOMContentLoaded', async () => {
         e.preventDefault();
         if (isRecording) {
           stopRecording();
+        } else if (isRecordingStarting || transportRecModeActive) {
+          cancelRecording('key_r_during_start');
         } else {
           if (btnRecord) btnRecord.click();
         }
         break;
       case 'Escape':
         e.preventDefault();
+        if (isRecordingStarting || (transportRecModeActive && !isRecording)) {
+          cancelRecording('escape_during_start');
+          break;
+        }
         if (isRecording) {
-          cancelRecording();
+          // Require 2nd Escape press within 3s to discard an active live take (M15); allow single-press cancel during pre-take count-in
+          if (recordingState === 'recording_take' && performance.now() > escapeDiscardArmedUntil) {
+            escapeDiscardArmedUntil = performance.now() + 3000;
+            showToast('⚠️ Press Esc again within 3s to discard take (or press Space to stop & save).', 'warning', 3200);
+          } else {
+            escapeDiscardArmedUntil = 0;
+            cancelRecording('escape_confirmed');
+          }
           break;
         }
         if (!audio.isPlaying) {
-          audio.hardReset();
-          showToast('Audio Engine Reset', 'info', 1500);
+          if (!isRecordingBusy() && !isRecordSetupModalOpen() && !audio.isRecordingMode) {
+            if (audio.hardReset()) {
+              showToast('Audio Engine Reset', 'info', 1500);
+            }
+          }
         } else {
           audio.stop();
         }
@@ -10493,22 +11562,24 @@ document.addEventListener('DOMContentLoaded', async () => {
       case 'Enter':
       case 'Home':
         e.preventDefault();
-        handleRewind();
+        if (!isRecordingBusy()) {
+          handleRewind();
+        }
         break;
       case 'KeyL':
         e.preventDefault();
-        if (btnLoop) btnLoop.click();
+        if (!isRecordingBusy() && btnLoop) btnLoop.click();
         break;
       case 'BracketLeft':
         e.preventDefault();
-        jumpToRelativeMarker(-1);
+        if (!isRecordingBusy()) jumpToRelativeMarker(-1);
         break;
       case 'BracketRight':
         e.preventDefault();
-        jumpToRelativeMarker(1);
+        if (!isRecordingBusy()) jumpToRelativeMarker(1);
         break;
       case 'KeyM':
-        if (e.shiftKey) {
+        if (e.shiftKey && !isRecordingBusy()) {
           e.preventDefault();
           openEditLauncherDialog({ focusMarkerInput: true });
         }

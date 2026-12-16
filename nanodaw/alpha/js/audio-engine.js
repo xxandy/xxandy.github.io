@@ -161,6 +161,7 @@ class AudioEngine {
     this.isPlaying = false;
     this.isRecording = false;
     this.isRecordingMode = false;
+    this.isRecordingBusy = false;
     this.maxSupportedDurationSec = 3600; // 60:00 maximum project & single-take timeline length supported by NANOdaw
     this.liveRecordingHorizonSec = 0;    // Dynamic timeline runway horizon while recording past existing tracks
     this._maxRecordingDurationEmitted = false;
@@ -184,6 +185,8 @@ class AudioEngine {
     this.editPreviewTimerId = null;
 
     this.rafId = null;
+    this.playheadHeartbeatId = null;
+    this._lastTrackerStepMs = 0;
     this.drainTimerId = null;
     this.isDrainingRecordSession = false;
     this._drainSilenceBaselineCtxTime = 0;
@@ -528,7 +531,7 @@ class AudioEngine {
         } else {
           this.setPlaybackAudioSession();
         }
-        if (this.audioCtx && this.isPlaying) {
+        if (this.audioCtx && (this.isPlaying || this.isRecording || this.isDialogSilencePlaying)) {
           if (this.audioCtx.state === 'suspended' || this.audioCtx.state === 'interrupted') {
             this.audioCtx.resume().catch(() => {});
           }
@@ -697,9 +700,12 @@ class AudioEngine {
               forcePersist: this.isRecording || this.isRecordingMode
             });
           }
+          this.emit('audio_context_statechange', {
+            state: ctxRef.state,
+            currentTime: Number((ctxRef.currentTime || 0).toFixed(4))
+          });
           if (
-            this.isDialogSilencePlaying &&
-            (this.isRecordingMode || this.isRecording) &&
+            (this.isRecording || (this.isDialogSilencePlaying && (this.isRecordingMode || this.isRecording))) &&
             (ctxRef.state === 'suspended' || ctxRef.state === 'interrupted') &&
             (typeof document === 'undefined' || document.visibilityState === 'visible')
           ) {
@@ -1149,11 +1155,34 @@ class AudioEngine {
    * Load project tracks using fixed 20-second streaming blocks, minimp3.wasm, and optional preloaded bundle assets
    */
   async loadProjectTracks(project, baseUrl, preloadedAssetsByIndex = null) {
+    const wasPlaying = this.isPlaying;
+    if (this.isEditPreviewPlaying) {
+      this.stopEditPreviewLoop();
+    }
+    this.cancelPendingDrain();
     this.isPlaying = false;
+    this.playbackEpoch++;
     this.resetLiveRecordingHorizon();
     this.stopAllSources();
     this.stopPlayheadTracker();
+    if (Array.isArray(this.tracks)) {
+      this.tracks.forEach((oldTrack) => {
+        if (!oldTrack) return;
+        oldTrack._deleted = true;
+        if (oldTrack.gainNode) {
+          try { oldTrack.gainNode.disconnect(); } catch (_) {}
+          oldTrack.gainNode = null;
+        }
+        if (oldTrack.analyserNode) {
+          try { oldTrack.analyserNode.disconnect(); } catch (_) {}
+          oldTrack.analyserNode = null;
+        }
+      });
+    }
     this.tracks = [];
+    if (wasPlaying) {
+      this.emit('playback_stopped', { time: 0 });
+    }
     const targetPlayhead = (this.state && this.state.currentTime > 0) ? this.state.currentTime : 0;
 
     // Ensure minimp3 WebAssembly decoder is initialized
@@ -1265,7 +1294,12 @@ class AudioEngine {
         analyserNode: null,
         sourceNode: null,
         color: t.color || '#00f2fe',
-        ...(t.isGeneratedMetronome ? { isGeneratedMetronome: true, tempo: t.tempo } : {})
+        ...((t.isMetronome || t.isGeneratedMetronome) ? {
+          isMetronome: true,
+          isGeneratedMetronome: true,
+          tempo: t.tempo,
+          ...(t.beatsPerMeasure ? { beatsPerMeasure: t.beatsPerMeasure } : {})
+        } : {})
       };
 
       this.tracks[index] = trackData;
@@ -1791,6 +1825,69 @@ class AudioEngine {
     });
   }
 
+  /**
+   * Check synchronously whether all audible backing-track chunks overlapping [targetTime, targetTime + 6s] are decoded
+   */
+  arePlayheadChunksDecoded(targetTime = 0) {
+    if (!this.tracks || this.tracks.length === 0) return true;
+    const states = this.state ? this.state.tracksState : null;
+    const hasSolo = Array.isArray(states) && states.some(s => s && s.solo);
+    for (let i = 0; i < this.tracks.length; i++) {
+      const track = this.tracks[i];
+      if (!track || track._deleted || !track.chunks || track.chunks.length === 0) continue;
+      const st = states && states[i] ? states[i] : null;
+      if (st && (st.mute || (hasSolo && !st.solo))) continue;
+      const offset = Number(track.offset) || 0;
+      const end = offset + (Number(track.duration) || 0);
+      if (targetTime >= end - 0.02 || targetTime + 8.0 < offset) continue;
+      const rel = Math.max(0, targetTime - offset);
+      const idx = this.getTrackChunkIndexAtTime(track, rel);
+      const c0 = track.chunks[idx];
+      if (c0 && c0.status !== 'decoded' && c0.status !== 'error') return false;
+      if (c0 && (rel > (c0.startTime + c0.duration - 6.0))) {
+        const c1 = track.chunks[idx + 1];
+        if (c1 && c1.status !== 'decoded' && c1.status !== 'error') return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Ensure initial backing-track chunks around targetTime are decoded before scheduling a recording downbeat
+   */
+  async ensurePlayheadChunksReady(targetTime = 0, timeoutMs = 1800) {
+    if (!this.tracks || this.tracks.length === 0) return true;
+    const states = this.state ? this.state.tracksState : null;
+    const hasSolo = Array.isArray(states) && states.some(s => s && s.solo);
+    const pending = [];
+
+    for (let i = 0; i < this.tracks.length; i++) {
+      const track = this.tracks[i];
+      if (!track || track._deleted || !track.chunks || track.chunks.length === 0) continue;
+      const st = states && states[i] ? states[i] : null;
+      if (st && (st.mute || (hasSolo && !st.solo))) continue;
+      const offset = Number(track.offset) || 0;
+      const end = offset + (Number(track.duration) || 0);
+      if (targetTime >= end - 0.02 || targetTime + 12.0 < offset) continue;
+
+      const rel = Math.max(0, targetTime - offset);
+      const idx = this.getTrackChunkIndexAtTime(track, rel);
+      for (const k of [idx, idx + 1]) {
+        const ch = track.chunks[k];
+        if (!ch || ch.status === 'decoded' || ch.status === 'error') continue;
+        if (k === idx + 1 && rel <= (track.chunks[idx].startTime + track.chunks[idx].duration - 6.0)) continue;
+        pending.push(this.decodeTrackChunk(i, k));
+      }
+    }
+
+    if (pending.length === 0) return true;
+    await Promise.race([
+      Promise.allSettled(pending),
+      new Promise(resolve => setTimeout(resolve, Math.max(100, timeoutMs)))
+    ]);
+    return this.arePlayheadChunksDecoded(targetTime);
+  }
+
   getTrackContentEnd() {
     let maxEnd = 0;
     this.tracks.forEach(t => {
@@ -1885,6 +1982,11 @@ class AudioEngine {
     const clamped = Math.max(0, Math.min(2.0, vol));
     this.masterVolume = clamped;
     if (this.masterGain) {
+      if (this.audioCtx) {
+        try {
+          this.masterGain.gain.cancelScheduledValues(this.audioCtx.currentTime);
+        } catch (_) {}
+      }
       this.masterGain.gain.value = clamped;
     }
     if (typeof window !== 'undefined' && window.zoomProfiler && window.zoomProfiler.logEvent && window.PROFILER_STEP) {
@@ -2032,10 +2134,12 @@ class AudioEngine {
   /**
    * Schedule track sources using bounded lookahead (current chunk + immediate next chunk)
    */
-  scheduleTrackSources() {
+  scheduleTrackSources(options = {}) {
     if (!this.audioCtx) return;
     this.reconnectAllTrackNodes();
-    this.stopAllSources();
+    if (!(options && options.skipStopAll)) {
+      this.stopAllSources();
+    }
 
     const currentPos = this.playheadPosition;
     const CHUNK_DURATION = 20.0;
@@ -2264,13 +2368,22 @@ class AudioEngine {
    * Hard reset: complete teardown of AudioContext and graph
    * Called when Stop button is clicked while stopped or on double-tap
    */
-  hardReset() {
+  hardReset(force = false) {
+    if (!force && (this.isRecording || this.isRecordingMode || this.isRecordingBusy)) {
+      return false;
+    }
     if (this.isEditPreviewPlaying) {
       this.stopEditPreviewLoop();
     }
     this.isDrainingRecordSession = false;
     this.resetLiveRecordingHorizon();
     this.cancelPendingDrain();
+    this.stopDialogSilenceLoop();
+    this._stopDrainSilencePump();
+    this.dialogSilenceBuffer = null;
+    this.dialogSilenceBufferSampleRate = 0;
+    this.drainSilenceZeroBuffer = null;
+    this.drainSilenceZeroSr = 0;
     this.stop();
 
     if (this.audioCtx) {
@@ -2298,6 +2411,7 @@ class AudioEngine {
     });
 
     this.emit('engine_reset');
+    return true;
   }
 
   stopAllSources(stopTime = 0) {
@@ -2364,7 +2478,10 @@ class AudioEngine {
     });
   }
 
-  seek(timeInSeconds) {
+  seek(timeInSeconds, options = {}) {
+    if ((this.isRecording || this.isRecordingBusy) && !(options && options.allowDuringRecording)) {
+      return;
+    }
     const totalDur = this.getTotalDuration();
     const targetTime = Math.max(0, Math.min(totalDur, timeInSeconds));
 
@@ -2383,12 +2500,70 @@ class AudioEngine {
 
     if (this.isPlaying && this.audioCtx) {
       this.playbackEpoch++;
-      this.playbackStartTime = this.audioCtx.currentTime + this.getPlaybackScheduleLeadSec();
-      this.playbackStartOffset = this.playheadPosition;
       if (typeof window !== 'undefined' && window.zoomProfiler && typeof window.zoomProfiler.resetStreamWindow === 'function') {
         window.zoomProfiler.resetStreamWindow();
       }
-      this.scheduleTrackSources();
+      if (this.audioCtx.state === 'running' && this.masterGain) {
+        try {
+          const now = this.audioCtx.currentTime;
+          const fadeOutEnd = now + 0.007;
+          const detachAndFadeStop = (source) => {
+            if (!source) return;
+            try {
+              if (typeof source._scheduledStartTime === 'number' && source._scheduledStartTime > now + 0.002) {
+                source.onended = null;
+                source.stop(0);
+                source.disconnect();
+              } else {
+                source.onended = () => {
+                  try { source.disconnect(); } catch (_) {}
+                };
+                source.stop(fadeOutEnd + 0.002);
+              }
+            } catch (_) {}
+          };
+
+          if (this.activeSources) {
+            for (const src of Array.from(this.activeSources)) {
+              detachAndFadeStop(src);
+            }
+            this.activeSources.clear();
+          }
+          this.tracks.forEach((track) => {
+            if (!track) return;
+            if (track.sourceNodes) {
+              for (const [, src] of track.sourceNodes) {
+                detachAndFadeStop(src);
+              }
+              track.sourceNodes.clear();
+            }
+            if (track.sourceNode) {
+              detachAndFadeStop(track.sourceNode);
+              track.sourceNode = null;
+            }
+          });
+
+          this.masterGain.gain.cancelScheduledValues(now);
+          this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now);
+          this.masterGain.gain.linearRampToValueAtTime(0.0001, fadeOutEnd);
+
+          this.playbackStartTime = now + Math.max(0.012, this.getPlaybackScheduleLeadSec());
+          this.playbackStartOffset = this.playheadPosition;
+          this.scheduleTrackSources({ skipStopAll: true });
+
+          const fadeInStart = Math.max(fadeOutEnd, this.playbackStartTime - 0.001);
+          this.masterGain.gain.setValueAtTime(0.0001, fadeInStart);
+          this.masterGain.gain.linearRampToValueAtTime(this.masterVolume, this.playbackStartTime + 0.006);
+        } catch (_) {
+          this.playbackStartTime = this.audioCtx.currentTime + this.getPlaybackScheduleLeadSec();
+          this.playbackStartOffset = this.playheadPosition;
+          this.scheduleTrackSources();
+        }
+      } else {
+        this.playbackStartTime = this.audioCtx.currentTime + this.getPlaybackScheduleLeadSec();
+        this.playbackStartOffset = this.playheadPosition;
+        this.scheduleTrackSources();
+      }
     }
 
     this.emit('time_update', { time: targetTime });
@@ -2423,26 +2598,36 @@ class AudioEngine {
 
     const loopStart = this.loopStart || 0;
     const now = this.audioCtx.currentTime;
-    const CHUNK_DURATION = 20.0;
-    const targetChunkIdx = Math.floor(loopStart / CHUNK_DURATION);
 
-    // 1. Gently stop tail source nodes with a 20ms tail-off so there is no abrupt DC drop
-    this.tracks.forEach(track => {
-      if (!track || !track.sourceNodes) return;
-      for (const [idx, source] of track.sourceNodes) {
-        if (idx !== targetChunkIdx) {
-          try {
-            source.onended = null;
-            source.stop(now + 0.02);
-          } catch (e) {}
+    // 1. Gently stop ALL active tail source nodes (including any source from targetChunkIdx) with a 20ms tail-off
+    //    and detach them from activeSources/sourceNodes so zero nodes are ever orphaned or doubled on wrap
+    const stopLoopTailSource = (source) => {
+      if (!source) return;
+      if (this.activeSources) this.activeSources.delete(source);
+      try {
+        if (typeof source._scheduledStartTime === 'number' && source._scheduledStartTime > now + 0.002) {
+          source.onended = null;
+          source.stop(0);
+          source.disconnect();
+        } else {
+          source.onended = () => {
+            try { source.disconnect(); } catch (_) {}
+          };
+          source.stop(now + 0.02);
         }
+      } catch (e) {}
+    };
+
+    this.tracks.forEach(track => {
+      if (!track) return;
+      if (track.sourceNodes) {
+        for (const [, source] of track.sourceNodes) {
+          stopLoopTailSource(source);
+        }
+        track.sourceNodes.clear();
       }
-      track.sourceNodes.clear();
       if (track.sourceNode) {
-        try {
-          track.sourceNode.onended = null;
-          track.sourceNode.stop(now + 0.02);
-        } catch (e) {}
+        stopLoopTailSource(track.sourceNode);
         track.sourceNode = null;
       }
     });
@@ -2453,26 +2638,41 @@ class AudioEngine {
     this.playbackStartOffset = loopStart;
     this.playheadPosition = loopStart;
 
-    // 3. Schedule target head chunk immediately starting seamlessly at 'now'
+    // 3. Schedule target head chunk (honoring per-track offset) immediately starting seamlessly at 'now'
     this.tracks.forEach(track => {
       if (!track || !track.gainNode) return;
+      const trackOffset = Number(track.offset) || 0;
       if (track.chunks && track.chunks.length > 0) {
-        const headChunk = track.chunks[targetChunkIdx];
-        if (headChunk && headChunk.status === 'decoded' && headChunk.buffer) {
-          this.scheduleSingleChunk(track, headChunk);
+        const relLoop = Math.max(0, loopStart - trackOffset);
+        const trackTargetChunkIdx = this.getTrackChunkIndexAtTime(track, relLoop);
+        for (const k of [trackTargetChunkIdx, trackTargetChunkIdx + 1]) {
+          const headChunk = track.chunks[k];
+          if (headChunk && headChunk.status === 'decoded' && headChunk.buffer) {
+            this.scheduleSingleChunk(track, headChunk);
+          }
         }
       } else if (track.buffer) {
-        const source = this.audioCtx.createBufferSource();
-        source.buffer = track.buffer;
-        source.connect(track.gainNode);
-        track.sourceNode = source;
-        if (this.activeSources) this.activeSources.add(source);
-        source.onended = () => {
-          if (this.activeSources) this.activeSources.delete(source);
-          try { source.disconnect(); } catch (e) {}
-          if (track.sourceNode === source) track.sourceNode = null;
-        };
-        source.start(now, loopStart);
+        const dur = Number(track.duration) || track.buffer.duration || 0;
+        if (loopStart < trackOffset + dur) {
+          const source = this.audioCtx.createBufferSource();
+          source.buffer = track.buffer;
+          source.connect(track.gainNode);
+          track.sourceNode = source;
+          if (this.activeSources) this.activeSources.add(source);
+          source.onended = () => {
+            if (this.activeSources) this.activeSources.delete(source);
+            try { source.disconnect(); } catch (e) {}
+            if (track.sourceNode === source) track.sourceNode = null;
+          };
+          if (loopStart < trackOffset) {
+            const startAt = now + (trackOffset - loopStart);
+            source._scheduledStartTime = startAt;
+            source.start(startAt, 0);
+          } else {
+            source._scheduledStartTime = now;
+            source.start(now, loopStart - trackOffset);
+          }
+        }
       }
     });
 
@@ -2481,15 +2681,20 @@ class AudioEngine {
 
   /**
    * High frequency loop to update playhead position and handle end of playback / loop
+   * Backed by a low-rate setInterval heartbeat so background/throttled tabs never stall chunk lookahead,
+   * loop wrap, end-of-song drain, or live recording timeline runway extension.
    */
   startPlayheadTracker() {
     this._lastRafPerfMs = performance.now();
+    this._lastTrackerStepMs = this._lastRafPerfMs;
     this._telemetryFrameCounter = 0;
-    const tick = () => {
-      if (!this.isPlaying || !this.audioCtx) return;
 
-      if (window.zoomProfiler && typeof window.zoomProfiler.isRealtimeTracing === 'function' && window.zoomProfiler.isRealtimeTracing()) {
-        const nowPerf = performance.now();
+    const stepPlayhead = (fromRaf = true) => {
+      if (!this.isPlaying || !this.audioCtx) return false;
+      const nowPerf = performance.now();
+      this._lastTrackerStepMs = nowPerf;
+
+      if (fromRaf && window.zoomProfiler && typeof window.zoomProfiler.isRealtimeTracing === 'function' && window.zoomProfiler.isRealtimeTracing()) {
         const rafGapMs = this._lastRafPerfMs > 0 ? Math.max(0, nowPerf - this._lastRafPerfMs) : 0;
         this._lastRafPerfMs = nowPerf;
         this._telemetryFrameCounter++;
@@ -2517,7 +2722,7 @@ class AudioEngine {
             this._maxRecordingDurationEmitted = true;
             this.emit('max_recording_duration_reached', { maxDurationSec: maxDur, time: maxDur });
           }
-          return;
+          return false;
         }
 
         this.playheadPosition = audiblePos;
@@ -2530,8 +2735,7 @@ class AudioEngine {
         }
 
         this.emit('time_update', { time: this.playheadPosition });
-        this.rafId = requestAnimationFrame(tick);
-        return;
+        return true;
       }
 
       const totalDur = this.getTotalDuration();
@@ -2540,14 +2744,13 @@ class AudioEngine {
       if (this.isLooping) {
         if (renderPos >= endThreshold) {
           this.performSeamlessLoop();
-          this.rafId = requestAnimationFrame(tick);
-          return;
+          return true;
         }
         this.playheadPosition = Math.min(endThreshold, audiblePos);
       } else {
         if (audiblePos >= endThreshold) {
           this.finishPlaybackAtEnd(totalDur);
-          return;
+          return false;
         }
         this.playheadPosition = Math.min(totalDur, audiblePos);
       }
@@ -2559,11 +2762,27 @@ class AudioEngine {
       }
 
       this.emit('time_update', { time: this.playheadPosition });
-      this.rafId = requestAnimationFrame(tick);
+      return true;
+    };
+
+    const rafTick = () => {
+      if (stepPlayhead(true) && this.isPlaying) {
+        this.rafId = requestAnimationFrame(rafTick);
+      }
     };
 
     if (this.rafId) cancelAnimationFrame(this.rafId);
-    this.rafId = requestAnimationFrame(tick);
+    if (this.playheadHeartbeatId) {
+      clearInterval(this.playheadHeartbeatId);
+      this.playheadHeartbeatId = null;
+    }
+    this.rafId = requestAnimationFrame(rafTick);
+    this.playheadHeartbeatId = setInterval(() => {
+      if (!this.isPlaying || !this.audioCtx) return;
+      if (performance.now() - this._lastTrackerStepMs >= 165) {
+        stepPlayhead(false);
+      }
+    }, 180);
   }
 
   stopPlayheadTracker() {
@@ -2571,7 +2790,12 @@ class AudioEngine {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    if (this.playheadHeartbeatId) {
+      clearInterval(this.playheadHeartbeatId);
+      this.playheadHeartbeatId = null;
+    }
     this._lastRafPerfMs = 0;
+    this._lastTrackerStepMs = 0;
     if (typeof window !== 'undefined' && window.zoomProfiler && typeof window.zoomProfiler.resetStreamWindow === 'function') {
       window.zoomProfiler.resetStreamWindow();
     }
@@ -2635,7 +2859,10 @@ class AudioEngine {
       const chunkSamples = Math.max(1, endSample - startSample);
 
       let chunkBuffer = null;
-      if (chunkSamples > 0) {
+      if (numChunks === 1 && startSample === 0 && endSample === audioBuffer.length) {
+        // Single-chunk take (<= 20s): reuse audioBuffer directly with zero duplicate allocation
+        chunkBuffer = audioBuffer;
+      } else if (chunkSamples > 0) {
         chunkBuffer = this._allocateAudioBuffer(audioBuffer.numberOfChannels, chunkSamples, sampleRate);
         for (let ch = 0; ch < audioBuffer.numberOfChannels; ch++) {
           chunkBuffer.getChannelData(ch).set(audioBuffer.getChannelData(ch).subarray(startSample, endSample));
@@ -2656,11 +2883,26 @@ class AudioEngine {
       });
     }
 
+    return this.addRecordedTrackChunks(name, chunks, duration, offset, color, insertIndex, {
+      ...extraMetadata,
+      ...(numChunks === 1 ? { _singleChunkAudioBuffer: audioBuffer } : {})
+    });
+  }
+
+  /**
+   * Add a recorded track directly from pre-sliced 20-second AudioBuffer chunks (zero duplicate monolithic fullAudioBuffer)
+   */
+  addRecordedTrackChunks(name, chunks, duration, offset = 0, color = '#ef4444', insertIndex = null, extraMetadata = {}) {
+    this.resetLiveRecordingHorizon();
+    const cleanMeta = { ...(extraMetadata || {}) };
+    const singleBuf = cleanMeta._singleChunkAudioBuffer || null;
+    delete cleanMeta._singleChunkAudioBuffer;
+
     const idx = (insertIndex !== null && insertIndex !== undefined && insertIndex >= 0 && insertIndex <= this.tracks.length)
       ? insertIndex
       : this.tracks.length;
 
-    const trackId = extraMetadata.trackId ||
+    const trackId = cleanMeta.trackId ||
       (this.state && this.state._makeShortId ? this.state._makeShortId(4) : Math.random().toString(36).slice(2, 6));
 
     const trackData = {
@@ -2675,8 +2917,8 @@ class AudioEngine {
       chunks,
       loader: null,
       mp3Decoder: null,
-      fullAudioBuffer: audioBuffer,
-      fullAudioPromise: Promise.resolve(audioBuffer),
+      fullAudioBuffer: singleBuf,
+      fullAudioPromise: singleBuf ? Promise.resolve(singleBuf) : null,
       sourceBytes: null,
       sourceFormat: null,
       sourceBitDepth: null,
@@ -2686,7 +2928,7 @@ class AudioEngine {
       analyserNode: null,
       sourceNode: null,
       color: color || '#ef4444',
-      ...extraMetadata
+      ...cleanMeta
     };
 
     this.tracks.splice(idx, 0, trackData);
@@ -2704,7 +2946,7 @@ class AudioEngine {
         offset: trackData.offset,
         duration,
         color: trackData.color,
-        ...extraMetadata
+        ...cleanMeta
       }, { volume: 1.0, mute: false, solo: false }, idx);
     }
 
@@ -3065,7 +3307,9 @@ class AudioEngine {
         }
         frameOffset += chunk.buffer.length;
       }
-      track.fullAudioBuffer = stitched;
+      if (stitched.duration <= 45) {
+        track.fullAudioBuffer = stitched;
+      }
       return stitched;
     }
 
