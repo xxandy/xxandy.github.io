@@ -6704,7 +6704,130 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  function cleanupRecordingNodes() {
+  let pendingPostRecordRelease = null;
+
+  function flushPendingPostRecordReleaseImmediate(opts = {}) {
+    const forRecordModal = Boolean(opts && opts.forRecordModal);
+    if (!pendingPostRecordRelease) {
+      if (forRecordModal) {
+        audio.isDrainingRecordSession = false;
+      }
+      return;
+    }
+    const pending = pendingPostRecordRelease;
+    pendingPostRecordRelease = null;
+    if (pending.timerId) {
+      clearTimeout(pending.timerId);
+    }
+    if (pending.stream) {
+      try {
+        pending.stream.getTracks().forEach(t => t.stop());
+      } catch (_) {}
+    }
+    const ctxRef = audio.audioCtx || recAudioCtx;
+    const curCtx = ctxRef ? (ctxRef.currentTime || 0) : 0;
+    const renderedSec = Math.max(0, curCtx - pending.startCtxTime);
+    const wallMs = Math.round(performance.now() - pending.startPerfMs);
+
+    audio.isDrainingRecordSession = false;
+    recDiag('REC_POST_STOP_SESSION_RELEASED', {
+      reason: pending.reason,
+      earlyFlush: true,
+      forRecordModal,
+      wallMs,
+      preSwitchSilenceSec: Number(renderedSec.toFixed(3)),
+      targetSilenceSec: Number(pending.targetSilenceSec.toFixed(3)),
+      ctxTime: Number(curCtx.toFixed(4))
+    });
+
+    if (!forRecordModal && !isRecording && !isRecordingStarting && !isRecordSetupModalOpen()) {
+      audio.isRecording = false;
+      audio.isRecordingMode = false;
+      if (typeof audio.setRecordingMonitorCompensation === 'function') {
+        audio.setRecordingMonitorCompensation(false);
+      }
+      audio.setPlaybackAudioSession();
+      if (typeof audio.notifyAudioSessionSwitchedDuringDrain === 'function') {
+        audio.notifyAudioSessionSwitchedDuringDrain(0.45);
+      }
+    }
+  }
+
+  audio.onBeforePlaybackStart = () => {
+    flushPendingPostRecordReleaseImmediate({ forRecordModal: false });
+  };
+
+  function schedulePostRecordSessionRelease(streamToRelease, reason = 'rec_stop') {
+    if (pendingPostRecordRelease) {
+      flushPendingPostRecordReleaseImmediate({ forRecordModal: true });
+    }
+    const ctxRef = audio.audioCtx || recAudioCtx;
+    const estLatSec = (typeof audio.getEstimatedOutputLatencySec === 'function')
+      ? audio.getEstimatedOutputLatencySec()
+      : 0.16;
+    // Pump pure 0.0 silence across the full PlayAndRecord output latency + CARingBuffer cushion
+    // BEFORE stopping the mic MediaStreamTrack or switching iOS AVAudioSession back to 'playback'.
+    const targetSilenceSec = Math.max(0.55, Math.min(1.05, estLatSec + 0.30));
+    const startPerfMs = performance.now();
+    const startCtxTime = ctxRef ? (ctxRef.currentTime || 0) : 0;
+    audio.isDrainingRecordSession = true;
+
+    const recordState = {
+      timerId: null,
+      stream: streamToRelease || null,
+      startPerfMs,
+      startCtxTime,
+      targetSilenceSec,
+      reason
+    };
+    pendingPostRecordRelease = recordState;
+
+    const pollRelease = () => {
+      if (pendingPostRecordRelease !== recordState) return;
+      const curCtx = ctxRef ? (ctxRef.currentTime || 0) : 0;
+      const renderedSec = Math.max(0, curCtx - startCtxTime);
+      const wallMs = performance.now() - startPerfMs;
+
+      if (ctxRef && ctxRef.state === 'running' && renderedSec < targetSilenceSec && wallMs < 1150) {
+        recordState.timerId = setTimeout(pollRelease, 85);
+        return;
+      }
+
+      pendingPostRecordRelease = null;
+      if (recordState.stream) {
+        try {
+          recordState.stream.getTracks().forEach(t => t.stop());
+        } catch (_) {}
+      }
+
+      audio.isDrainingRecordSession = false;
+      recDiag('REC_POST_STOP_SESSION_RELEASED', {
+        reason,
+        earlyFlush: false,
+        wallMs: Math.round(wallMs),
+        preSwitchSilenceSec: Number(renderedSec.toFixed(3)),
+        targetSilenceSec: Number(targetSilenceSec.toFixed(3)),
+        ctxTime: Number(curCtx.toFixed(4))
+      });
+
+      if (!isRecording && !isRecordingStarting && !isRecordSetupModalOpen()) {
+        audio.isRecording = false;
+        audio.isRecordingMode = false;
+        if (typeof audio.setRecordingMonitorCompensation === 'function') {
+          audio.setRecordingMonitorCompensation(false);
+        }
+        audio.setPlaybackAudioSession();
+        if (typeof audio.notifyAudioSessionSwitchedDuringDrain === 'function') {
+          audio.notifyAudioSessionSwitchedDuringDrain(0.48);
+        }
+      }
+    };
+
+    recordState.timerId = setTimeout(pollRelease, 90);
+  }
+
+  function cleanupRecordingNodes(options = {}) {
+    const deferSessionAndStreamRelease = Boolean(options && options.deferSessionAndStreamRelease);
     stopRecordingWatchdog();
     stopLiveMetronome();
     clearActiveSyncTimers();
@@ -6745,12 +6868,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       recMicSource = null;
     }
 
-    if (recStream) {
+    const deferredStream = deferSessionAndStreamRelease ? recStream : null;
+    if (!deferSessionAndStreamRelease && recStream) {
       try {
         recStream.getTracks().forEach(t => t.stop());
       } catch (_) {}
-      recStream = null;
     }
+    recStream = null;
 
     window.__nanodaw_processor = null;
     window.__nanodaw_stream = null;
@@ -6780,15 +6904,23 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     audio.isRecording = false;
     audio.isRecordingMode = false;
-    if (typeof audio.setRecordingMonitorCompensation === 'function') {
-      audio.setRecordingMonitorCompensation(false);
+
+    if (deferSessionAndStreamRelease) {
+      schedulePostRecordSessionRelease(deferredStream, options.releaseReason || 'rec_stop');
+    } else {
+      flushPendingPostRecordReleaseImmediate({ forRecordModal: false });
+      audio.isDrainingRecordSession = false;
+      if (typeof audio.setRecordingMonitorCompensation === 'function') {
+        audio.setRecordingMonitorCompensation(false);
+      }
+      audio.setPlaybackAudioSession();
     }
-    audio.setPlaybackAudioSession();
   }
 
   function cancelRecording(reason = 'user_cancelled') {
     recordingFlowEpoch++;
     isRecordingStarting = false;
+    isRecording = false;
     recDiag('REC_CANCELLED', {
       reason,
       recordingState,
@@ -6798,11 +6930,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (window.zoomProfiler && typeof window.zoomProfiler.endRecSession === 'function') {
       window.zoomProfiler.endRecSession('cancelled', { reason, capturedSamples: totalPass2Samples });
     }
+    stopLiveMetronome();
+    clearActiveSyncTimers();
+    audio.isDrainingRecordSession = true;
     audio.isRecording = false;
     audio.isRecordingMode = false;
-    audio.setPlaybackAudioSession();
     audio.stop();
-    cleanupRecordingNodes();
+    cleanupRecordingNodes({ deferSessionAndStreamRelease: true, releaseReason: 'cancel_recording' });
     showToast('Recording cancelled', 'info');
   }
 
@@ -7522,7 +7656,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     const isFlowCancelled = () => (myFlowEpoch !== recordingFlowEpoch);
 
     try {
-      // 1. Enter recording mode and switch iOS AudioSession to play-and-record
+      // 1. Flush any lingering post-stop session release and enter recording mode ('play-and-record')
+      flushPendingPostRecordReleaseImmediate({ forRecordModal: true });
+      audio.isDrainingRecordSession = false;
       audio.isRecordingMode = true;
       audio.isRecording = true;
       audio.setPlayAndRecordAudioSession();
@@ -7841,12 +7977,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     isRecordingStarting = false;
     isRecording = false; // Immediately disable to prevent re-entrant calls
     setTransportRecordingUI(false);
+
+    // CRITICAL: Keep iOS AVAudioSession in 'play-and-record' while stopping & draining backing-track playback FIRST!
+    // Switching navigator.audioSession.type to 'playback' before CARingBuffer drains causes CoreAudio to freeze
+    // ctx.currentTime for ~1.9s mid-route-switch, trapping ~300-600ms of music in the output FIFO!
+    audio.isDrainingRecordSession = true;
     audio.isRecording = false;
     audio.isRecordingMode = false;
-    audio.setPlaybackAudioSession();
 
     stopLiveMetronome();
     clearActiveSyncTimers();
+    audio.stop();
 
     // 1. Immediately hide all recording overlays and stop timer
     if (recordingHUD) {
@@ -7886,11 +8027,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       lastWorkletDiag: lastWorkletDiagReport
     }, { forcePersist: true });
 
-    // 3. Stop mic stream and processing nodes cleanly
-    cleanupRecordingNodes();
-
-    // 4. Stop audio playback
-    audio.stop();
+    // 3. Disconnect capture graph nodes immediately while deferring MediaStreamTrack.stop() & 'playback' session switch
+    //    until CARingBuffer & Bluetooth FIFO finish flushing pure 0.0 silence
+    cleanupRecordingNodes({ deferSessionAndStreamRelease: true, releaseReason: 'stop_recording' });
 
     // If user stopped during Option 2's pre-take count-in/sync beats (before Beat F + N downbeat), discard cleanly
     if (syncSessionSnapshot && syncSessionSnapshot.mode === 'synth' && stateAtStop === 'sync_preroll') {
@@ -8317,6 +8456,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (audio.isPlaying) {
           audio.pause();
         }
+        flushPendingPostRecordReleaseImmediate({ forRecordModal: true });
         invalidateDialogEngineReady();
         disposeReusableEnumeratedStream();
         if (micPermissionState === 'denied') {

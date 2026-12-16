@@ -182,6 +182,14 @@ class AudioEngine {
 
     this.rafId = null;
     this.drainTimerId = null;
+    this.isDrainingRecordSession = false;
+    this._drainSilenceBaselineCtxTime = 0;
+    this._drainRequiredSilenceSec = 0.75;
+    this.drainSilenceZeroBuffer = null;
+    this.drainSilenceZeroSr = 0;
+    this.drainSilenceSource = null;
+    this.drainSilenceGain = null;
+    this.onBeforePlaybackStart = null;
     this.eventListeners = new Map();
     this.activeSources = new Set();
     this.playbackEpoch = 0;
@@ -213,6 +221,11 @@ class AudioEngine {
   setPlaybackAudioSession() {
     if (this.isRecording || this.isRecordingMode) {
       this.setPlayAndRecordAudioSession();
+      return;
+    }
+    if (this.isDrainingRecordSession) {
+      // Defer switching iOS AVAudioSession from 'play-and-record' to 'playback' until CARingBuffer & Bluetooth FIFO
+      // finish flushing with 0.0 silence (preventing CoreAudio's ~1.9s route-switch stall from freezing music in FIFO).
       return;
     }
     if (typeof navigator !== 'undefined' && navigator.audioSession) {
@@ -270,11 +283,152 @@ class AudioEngine {
     }
   }
 
+  _startDrainSilencePump() {
+    const ctx = this.audioCtx;
+    if (!ctx || ctx.state !== 'running') return;
+    if (this.drainSilenceSource && this.drainSilenceGain) return;
+    this._stopDrainSilencePump();
+    try {
+      const sr = ctx.sampleRate || 48000;
+      if (!this.drainSilenceZeroBuffer || this.drainSilenceZeroSr !== sr) {
+        this.drainSilenceZeroBuffer = ctx.createBuffer(1, Math.max(128, Math.round(sr * 0.25)), sr);
+        this.drainSilenceZeroSr = sr;
+      }
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      g.connect(ctx.destination);
+      const src = ctx.createBufferSource();
+      src.buffer = this.drainSilenceZeroBuffer;
+      src.loop = true;
+      src.connect(g);
+      src.start(0);
+      this.drainSilenceGain = g;
+      this.drainSilenceSource = src;
+    } catch (_) {
+      this._stopDrainSilencePump();
+    }
+  }
+
+  _stopDrainSilencePump() {
+    if (this.drainSilenceSource) {
+      try { this.drainSilenceSource.stop(0); } catch (_) {}
+      try { this.drainSilenceSource.disconnect(); } catch (_) {}
+      this.drainSilenceSource = null;
+    }
+    if (this.drainSilenceGain) {
+      try { this.drainSilenceGain.disconnect(); } catch (_) {}
+      this.drainSilenceGain = null;
+    }
+  }
+
   cancelPendingDrain() {
     if (this.drainTimerId) {
       clearTimeout(this.drainTimerId);
       this.drainTimerId = null;
     }
+    this._stopDrainSilencePump();
+  }
+
+  notifyAudioSessionSwitchedDuringDrain(postSwitchSilenceSec = 0.48) {
+    if (this.audioCtx) {
+      this._drainSilenceBaselineCtxTime = this.audioCtx.currentTime || 0;
+      this._drainRequiredSilenceSec = Math.max(0.35, Number(postSwitchSilenceSec) || 0.48);
+      if (this.drainTimerId && this.audioCtx.state === 'running') {
+        this._startDrainSilencePump();
+      }
+    }
+  }
+
+  _scheduleAudioClockVerifiedDrain(currentEpoch, estLatSec = 0, reason = 'stop') {
+    const requiredSilenceSec = Math.max(0.75, Math.min(1.85, (Number(estLatSec) || 0) + 0.50));
+    const wallStartMs = performance.now();
+    this._drainSilenceBaselineCtxTime = this.audioCtx ? (this.audioCtx.currentTime || 0) : 0;
+    this._drainRequiredSilenceSec = requiredSilenceSec;
+    let polls = 0;
+
+    if (this.audioCtx && this.audioCtx.state === 'running') {
+      this._startDrainSilencePump();
+    }
+
+    const disconnectIdleTrackNodes = () => {
+      this.tracks.forEach((track) => {
+        if (track) {
+          if (track.gainNode) {
+            try { track.gainNode.disconnect(); } catch (_) {}
+            track.gainNode = null;
+          }
+          if (track.analyserNode) {
+            try { track.analyserNode.disconnect(); } catch (_) {}
+            track.analyserNode = null;
+          }
+        }
+      });
+    };
+
+    const checkDrain = () => {
+      this.drainTimerId = null;
+      if (this.isPlaying || this.isEditPreviewPlaying || this.playbackEpoch !== currentEpoch) {
+        this._stopDrainSilencePump();
+        return;
+      }
+      if (this.isDialogSilencePlaying) {
+        this._stopDrainSilencePump();
+        return;
+      }
+
+      polls++;
+      const wallMs = performance.now() - wallStartMs;
+
+      // Wait while recording or pre-session-switch silence flush is still active (up to 4.8s safety cap)
+      if ((this.isRecording || this.isRecordingMode || this.isDrainingRecordSession) && wallMs < 4800) {
+        this.drainTimerId = setTimeout(checkDrain, 110);
+        return;
+      }
+
+      const ctx = this.audioCtx;
+      if (!ctx || (ctx.state !== 'running' && ctx.state !== 'interrupted')) {
+        this._stopDrainSilencePump();
+        disconnectIdleTrackNodes();
+        return;
+      }
+
+      const curCtxTime = ctx.currentTime || 0;
+      const baseline = this._drainSilenceBaselineCtxTime || 0;
+      const renderedSilenceSec = Math.max(0, curCtxTime - baseline);
+      const neededSec = this._drainRequiredSilenceSec || requiredSilenceSec;
+
+      // CRITICAL: Never suspend AudioContext on a wall-clock timeout while iOS CoreAudio has ctx.currentTime
+      // stalled mid-route-switch! Wait until ctx.currentTime has ACTUALLY rendered neededSec of 0.0 silence.
+      if (ctx.state === 'running' && renderedSilenceSec < neededSec && wallMs < 4800) {
+        this._startDrainSilencePump();
+        this.drainTimerId = setTimeout(checkDrain, 120);
+        return;
+      }
+
+      this._stopDrainSilencePump();
+      disconnectIdleTrackNodes();
+
+      if (typeof window !== 'undefined' && window.zoomProfiler && typeof window.zoomProfiler.logDiag === 'function') {
+        window.zoomProfiler.logDiag('AUDIO_DRAIN_COMPLETE', {
+          reason,
+          wallMs: Math.round(wallMs),
+          renderedSilenceSec: Number(renderedSilenceSec.toFixed(3)),
+          requiredSilenceSec: Number(neededSec.toFixed(3)),
+          polls,
+          ctxStateBeforeSuspend: ctx.state,
+          ctxTime: Number(curCtxTime.toFixed(4))
+        });
+      }
+
+      if (!this.isRecording && !this.isRecordingMode && !this.isDrainingRecordSession && (ctx.state === 'running' || ctx.state === 'interrupted')) {
+        try {
+          ctx.suspend().catch(() => {});
+        } catch (_) {}
+      }
+    };
+
+    const initialWaitMs = Math.round(Math.max(420, Math.min(1100, requiredSilenceSec * 900)));
+    this.drainTimerId = setTimeout(checkDrain, initialWaitMs);
   }
 
   /**
@@ -658,6 +812,7 @@ class AudioEngine {
    * record-time playback volume in the dialog and avoids cold-starting the engine on Record.
    */
   startDialogSilenceLoop() {
+    this.cancelPendingDrain();
     const ctx = this.getOrCreateAudioContext();
     if (!ctx || !this.masterGain) return false;
 
@@ -1707,6 +1862,9 @@ class AudioEngine {
    * Start multitrack playback from current playhead position
    */
   play(when = null) {
+    if (typeof this.onBeforePlaybackStart === 'function') {
+      try { this.onBeforePlaybackStart(); } catch (_) {}
+    }
     if (this.isEditPreviewPlaying) {
       this.stopEditPreviewLoop();
     }
@@ -1945,35 +2103,17 @@ class AudioEngine {
     this.emit('playback_stopped', { time: totalDur });
     this.emit('time_update', { time: totalDur });
 
-    // Keep AudioContext running (while finished sources naturally emit 0.0 silence) long enough for even
-    // unreported 400–600ms Bluetooth A2DP buffers to completely drain and flush with zeros before suspending!
+    // Keep AudioContext running (while finished sources naturally emit 0.0 silence) until audioCtx.currentTime
+    // has demonstrably rendered enough silent frames to flush OS / WebKit CARingBuffer / Bluetooth A2DP buffers.
     const estLatSec = this.getEstimatedOutputLatencySec();
-    const drainMs = Math.round(Math.max(850, (estLatSec + 0.50) * 1000));
-
-    this.drainTimerId = setTimeout(() => {
-      this.drainTimerId = null;
+    setTimeout(() => {
       if (this.isPlaying || this.isEditPreviewPlaying || this.playbackEpoch !== currentEpoch) return;
-
       this.stopAllSources(0);
-      this.tracks.forEach(track => {
-        if (track) {
-          if (track.gainNode) {
-            try { track.gainNode.disconnect(); } catch (e) {}
-            track.gainNode = null;
-          }
-          if (track.analyserNode) {
-            try { track.analyserNode.disconnect(); } catch (e) {}
-            track.analyserNode = null;
-          }
-        }
-      });
-
-      if (!this.isRecording && !this.isRecordingMode && this.audioCtx && (this.audioCtx.state === 'running' || this.audioCtx.state === 'interrupted')) {
-        try {
-          this.audioCtx.suspend().catch(() => {});
-        } catch (e) {}
+      if (!this.isDialogSilencePlaying && this.masterGain) {
+        try { this.masterGain.gain.value = 0; } catch (_) {}
       }
-    }, drainMs);
+      this._scheduleAudioClockVerifiedDrain(currentEpoch, estLatSec, 'natural_end');
+    }, 24);
   }
 
   /**
@@ -2050,17 +2190,19 @@ class AudioEngine {
       this.stopAllSources(0);
     }
 
-    // 4a. Disconnect all Web Audio source nodes right after the 20ms anti-click ramp so output is pure 0.0 silence
+    // 4. Disconnect all Web Audio source nodes right after the 20ms anti-click ramp so output is pure 0.0 silence,
+    //    then pump verified audio-clock silence through CARingBuffer / Bluetooth FIFO before suspending AudioContext!
     setTimeout(() => {
       if (this.isPlaying || this.isEditPreviewPlaying || this.playbackEpoch !== currentEpoch) return;
       this.stopAllSources(0);
-      if (!this.isRecording && !this.isRecordingMode && !this.isDialogSilencePlaying) {
+      if (!this.isDialogSilencePlaying) {
         if (this.masterGain) {
           try { this.masterGain.gain.value = 0; } catch (_) {}
         }
-        if (this.recMonitorCompensationActive) {
+        if (!this.isRecording && !this.isRecordingMode && !this.isDrainingRecordSession && this.recMonitorCompensationActive) {
           this.setRecordingMonitorCompensation(false);
         }
+        this._scheduleAudioClockVerifiedDrain(currentEpoch, estLatSec, 'manual_stop');
       } else if (this.masterGain && this.audioCtx) {
         try {
           this.masterGain.gain.cancelScheduledValues(0);
@@ -2071,33 +2213,6 @@ class AudioEngine {
         } catch (_) {}
       }
     }, 28);
-
-    // 4b. Keep AudioContext running pure digital silence until all un-recallable OS / Bluetooth FIFO buffers
-    //     have completely drained out to speakers, THEN disconnect idle track nodes and suspend AudioContext!
-    const drainMs = Math.round(Math.max(850, (estLatSec + 0.50) * 1000));
-    this.drainTimerId = setTimeout(() => {
-      this.drainTimerId = null;
-      if (this.isPlaying || this.isEditPreviewPlaying || this.playbackEpoch !== currentEpoch) return;
-
-      this.tracks.forEach(track => {
-        if (track) {
-          if (track.gainNode) {
-            try { track.gainNode.disconnect(); } catch (e) {}
-            track.gainNode = null;
-          }
-          if (track.analyserNode) {
-            try { track.analyserNode.disconnect(); } catch (e) {}
-            track.analyserNode = null;
-          }
-        }
-      });
-
-      if (!this.isRecording && !this.isRecordingMode && this.audioCtx && (this.audioCtx.state === 'running' || this.audioCtx.state === 'interrupted')) {
-        try {
-          this.audioCtx.suspend().catch(() => {});
-        } catch (e) {}
-      }
-    }, drainMs);
   }
 
   /**
@@ -2108,6 +2223,8 @@ class AudioEngine {
     if (this.isEditPreviewPlaying) {
       this.stopEditPreviewLoop();
     }
+    this.isDrainingRecordSession = false;
+    this.cancelPendingDrain();
     this.stop();
 
     if (this.audioCtx) {
@@ -3933,6 +4050,9 @@ class AudioEngine {
   // =========================================================================
 
   startEditPreviewLoop(t1, t2, selectedTrackIndices) {
+    if (typeof this.onBeforePlaybackStart === 'function') {
+      try { this.onBeforePlaybackStart(); } catch (_) {}
+    }
     const startSec = Math.max(0, Number(t1) || 0);
     const endSec = Math.max(startSec, Number(t2) || 0);
     const dur = endSec - startSec;
@@ -4266,32 +4386,10 @@ class AudioEngine {
     setTimeout(() => {
       if (this.isPlaying || this.isEditPreviewPlaying || this.playbackEpoch !== currentEpoch) return;
       this.stopAllSources(0);
-      if (!this.isRecording && !this.isRecordingMode && !this.isDialogSilencePlaying && this.masterGain) {
+      if (!this.isDialogSilencePlaying && this.masterGain) {
         try { this.masterGain.gain.value = 0; } catch (_) {}
       }
+      this._scheduleAudioClockVerifiedDrain(currentEpoch, estLatSec, 'edit_preview_stop');
     }, 28);
-
-    const drainMs = Math.round(Math.max(850, (estLatSec + 0.50) * 1000));
-    this.drainTimerId = setTimeout(() => {
-      this.drainTimerId = null;
-      if (this.isPlaying || this.isEditPreviewPlaying || this.playbackEpoch !== currentEpoch) return;
-      this.tracks.forEach((track) => {
-        if (track) {
-          if (track.gainNode) {
-            try { track.gainNode.disconnect(); } catch (_) {}
-            track.gainNode = null;
-          }
-          if (track.analyserNode) {
-            try { track.analyserNode.disconnect(); } catch (_) {}
-            track.analyserNode = null;
-          }
-        }
-      });
-      if (!this.isRecording && !this.isRecordingMode && this.audioCtx && (this.audioCtx.state === 'running' || this.audioCtx.state === 'interrupted')) {
-        try {
-          this.audioCtx.suspend().catch(() => {});
-        } catch (_) {}
-      }
-    }, drainMs);
   }
 }
