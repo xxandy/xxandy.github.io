@@ -360,6 +360,14 @@ class TimelineUI {
     this.audio.on('playback_started', () => this.updatePlayheadPosition());
     this.audio.on('playback_paused', () => this.updatePlayheadPosition());
     this.audio.on('playback_stopped', () => this.updatePlayheadPosition());
+    this.audio.on('recording_horizon_extended', () => {
+      this.updateTimelineDimensions();
+      this.updateViewportWindow();
+      this.renderRuler();
+      this.renderWaveforms();
+      this.renderMarkerElements();
+      this.updatePlayheadPosition();
+    });
 
     // In-Edit Selection Loop Preview playhead events (isolated from regular playhead)
     this.audio.on('edit_preview_started', ({ time }) => {
@@ -692,13 +700,15 @@ class TimelineUI {
     this.maxZoom = this.computeProjectMaxZoom();
     this.minZoom = this.computeProjectMinZoom();
 
-    // Safety clamp zoom level within dynamic bounds
-    if (this.pixelsPerSecond > this.maxZoom) {
-      this.pixelsPerSecond = this.maxZoom;
-      this.state.setZoom(this.pixelsPerSecond);
-    } else if (this.pixelsPerSecond < this.minZoom) {
-      this.pixelsPerSecond = this.minZoom;
-      this.state.setZoom(this.pixelsPerSecond);
+    // Safety clamp zoom level within dynamic bounds (preserve active zoom scale without jump while live recording)
+    if (!this.audio.isRecording) {
+      if (this.pixelsPerSecond > this.maxZoom) {
+        this.pixelsPerSecond = this.maxZoom;
+        this.state.setZoom(this.pixelsPerSecond);
+      } else if (this.pixelsPerSecond < this.minZoom) {
+        this.pixelsPerSecond = this.minZoom;
+        this.state.setZoom(this.pixelsPerSecond);
+      }
     }
 
     const headerWidth = this.getTrackHeaderWidth();

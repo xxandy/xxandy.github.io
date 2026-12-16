@@ -161,6 +161,9 @@ class AudioEngine {
     this.isPlaying = false;
     this.isRecording = false;
     this.isRecordingMode = false;
+    this.maxSupportedDurationSec = 3600; // 60:00 maximum project & single-take timeline length supported by NANOdaw
+    this.liveRecordingHorizonSec = 0;    // Dynamic timeline runway horizon while recording past existing tracks
+    this._maxRecordingDurationEmitted = false;
     this.playheadPosition = 0; // In seconds
     this.playbackStartTime = 0; // audioCtx.currentTime when playback started
     this.playbackStartOffset = 0; // Playhead position when playback started
@@ -371,7 +374,7 @@ class AudioEngine {
         this._stopDrainSilencePump();
         return;
       }
-      if (this.isDialogSilencePlaying) {
+      if (this.isDialogSilencePlaying || this.isRecording || this.isRecordingMode) {
         this._stopDrainSilencePump();
         return;
       }
@@ -379,8 +382,8 @@ class AudioEngine {
       polls++;
       const wallMs = performance.now() - wallStartMs;
 
-      // Wait while recording or pre-session-switch silence flush is still active (up to 4.8s safety cap)
-      if ((this.isRecording || this.isRecordingMode || this.isDrainingRecordSession) && wallMs < 4800) {
+      // Wait while pre-session-switch silence flush is still active (up to 4.8s safety cap)
+      if (this.isDrainingRecordSession && wallMs < 4800) {
         this.drainTimerId = setTimeout(checkDrain, 110);
         return;
       }
@@ -1147,6 +1150,7 @@ class AudioEngine {
    */
   async loadProjectTracks(project, baseUrl, preloadedAssetsByIndex = null) {
     this.isPlaying = false;
+    this.resetLiveRecordingHorizon();
     this.stopAllSources();
     this.stopPlayheadTracker();
     this.tracks = [];
@@ -1787,7 +1791,7 @@ class AudioEngine {
     });
   }
 
-  getTotalDuration() {
+  getTrackContentEnd() {
     let maxEnd = 0;
     this.tracks.forEach(t => {
       if (t) {
@@ -1797,6 +1801,39 @@ class AudioEngine {
     });
     if (maxEnd === 0 && this.state) {
       maxEnd = this.state.getProjectDuration();
+    }
+    return maxEnd;
+  }
+
+  resetLiveRecordingHorizon() {
+    this.liveRecordingHorizonSec = 0;
+    this._maxRecordingDurationEmitted = false;
+  }
+
+  extendLiveRecordingHorizon(playheadSec = 0) {
+    const maxDur = this.maxSupportedDurationSec || 3600;
+    const currentTotal = this.getTotalDuration();
+    if (playheadSec >= currentTotal - 8 && currentTotal < maxDur) {
+      const nextHorizon = Math.min(
+        maxDur,
+        Math.max(currentTotal + 30, Math.ceil((playheadSec + 30) / 30) * 30)
+      );
+      if (nextHorizon > this.liveRecordingHorizonSec) {
+        this.liveRecordingHorizonSec = nextHorizon;
+        this.emit('recording_horizon_extended', {
+          totalDuration: this.getTotalDuration(),
+          playhead: playheadSec
+        });
+        return true;
+      }
+    }
+    return false;
+  }
+
+  getTotalDuration() {
+    let maxEnd = this.getTrackContentEnd();
+    if ((this.isRecording || this.liveRecordingHorizonSec > 0) && this.liveRecordingHorizonSec > maxEnd) {
+      maxEnd = Math.min(this.maxSupportedDurationSec || 3600, this.liveRecordingHorizonSec);
     }
     return Math.max(maxEnd, 5);
   }
@@ -1889,9 +1926,17 @@ class AudioEngine {
       } catch (e) {}
     }
 
-    const totalDur = this.getTotalDuration();
-    if (this.playheadPosition >= totalDur) {
-      this.playheadPosition = 0;
+    if (this.isRecording) {
+      const maxDur = this.maxSupportedDurationSec || 3600;
+      this._maxRecordingDurationEmitted = false;
+      this.playheadPosition = Math.max(0, Math.min(maxDur - 0.05, this.playheadPosition));
+      this.extendLiveRecordingHorizon(this.playheadPosition);
+    } else {
+      this.resetLiveRecordingHorizon();
+      const totalDur = this.getTotalDuration();
+      if (this.playheadPosition >= totalDur) {
+        this.playheadPosition = 0;
+      }
     }
 
     this.playbackEpoch++;
@@ -2224,6 +2269,7 @@ class AudioEngine {
       this.stopEditPreviewLoop();
     }
     this.isDrainingRecordSession = false;
+    this.resetLiveRecordingHorizon();
     this.cancelPendingDrain();
     this.stop();
 
@@ -2460,6 +2506,34 @@ class AudioEngine {
       const audibleElapsed = Math.max(0, rawElapsed - outputLatSec);
       const audiblePos = this.playbackStartOffset + audibleElapsed;
 
+      if (this.isRecording) {
+        const maxDur = this.maxSupportedDurationSec || 3600;
+        const trackContentEnd = this.getTrackContentEnd();
+
+        if (audiblePos >= maxDur) {
+          this.playheadPosition = maxDur;
+          this.emit('time_update', { time: this.playheadPosition });
+          if (!this._maxRecordingDurationEmitted) {
+            this._maxRecordingDurationEmitted = true;
+            this.emit('max_recording_duration_reached', { maxDurationSec: maxDur, time: maxDur });
+          }
+          return;
+        }
+
+        this.playheadPosition = audiblePos;
+        this.extendLiveRecordingHorizon(audiblePos);
+
+        // Schedule lookahead chunks only while Web Audio render head is still within existing tracks' content duration
+        if (renderPos < trackContentEnd) {
+          this.checkScheduleLookahead();
+          this.prioritizeSeek(renderPos + 24.0);
+        }
+
+        this.emit('time_update', { time: this.playheadPosition });
+        this.rafId = requestAnimationFrame(tick);
+        return;
+      }
+
       const totalDur = this.getTotalDuration();
       const endThreshold = this.isLooping ? this.loopEnd : totalDur;
 
@@ -2546,6 +2620,7 @@ class AudioEngine {
    * Add a recorded audio buffer as a new track
    */
   addRecordedTrack(name, audioBuffer, offset = 0, color = '#ef4444', insertIndex = null, extraMetadata = {}) {
+    this.resetLiveRecordingHorizon();
     const CHUNK_DURATION = 20.0;
     const duration = audioBuffer.duration;
     const numChunks = Math.max(1, Math.ceil(duration / CHUNK_DURATION));

@@ -2848,7 +2848,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return buf;
   }
 
-  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=b2';
+  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=b6';
   let workletInitPromise = null;
   let workletInitCtx = null;
 
@@ -3746,13 +3746,27 @@ document.addEventListener('DOMContentLoaded', async () => {
             dur = 0.060;
           }
           const osc = playSynthBeep(nextBeatTime, freq, dur, null, 0.80);
-          if (osc) liveMetronomeScheduledOscs.push(osc);
+          if (osc) {
+            osc.onended = () => {
+              const idx = liveMetronomeScheduledOscs.indexOf(osc);
+              if (idx >= 0) liveMetronomeScheduledOscs.splice(idx, 1);
+              try { osc.disconnect(); } catch (_) {}
+            };
+            liveMetronomeScheduledOscs.push(osc);
+          }
         } else if (takeEnabled && liveMetronomeGainNode) {
           // Take beats (from beat F + N onwards): accent every 4 beats starting on the F + N downbeat
           const takeBeatIdx = beatIndex - preTakeBeats;
           const freq = (takeBeatIdx % 4 === 0) ? 1600 : 1100;
           const osc = playSynthBeep(nextBeatTime, freq, 0.045, liveMetronomeGainNode, 0.80);
-          if (osc) liveMetronomeScheduledOscs.push(osc);
+          if (osc) {
+            osc.onended = () => {
+              const idx = liveMetronomeScheduledOscs.indexOf(osc);
+              if (idx >= 0) liveMetronomeScheduledOscs.splice(idx, 1);
+              try { osc.disconnect(); } catch (_) {}
+            };
+            liveMetronomeScheduledOscs.push(osc);
+          }
         } else {
           // Metronome OFF during take: all early sync beats have been scheduled, stop polling without cutting off scheduled clicks
           if (liveMetronomeIntervalId) {
@@ -6680,6 +6694,30 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
+  let maxDurationAutoStopTriggered = false;
+
+  function getMaxRecordingTimelineSec() {
+    return (audio && Number(audio.maxSupportedDurationSec) > 0)
+      ? Number(audio.maxSupportedDurationSec)
+      : 3600;
+  }
+
+  function triggerMaxRecordingDurationAutoStop(source = 'playhead') {
+    if (!isRecording || maxDurationAutoStopTriggered) return;
+    maxDurationAutoStopTriggered = true;
+    const maxSec = getMaxRecordingTimelineSec();
+    const maxMins = Math.round(maxSec / 60);
+    recDiag('REC_MAX_DURATION_AUTO_STOP', {
+      source,
+      maxDurationSec: maxSec,
+      recordingStartPlayhead: Number((recordingStartPlayhead || 0).toFixed(3)),
+      playheadPosition: Number((audio.playheadPosition || 0).toFixed(3)),
+      capturedSamples: pass2AudioStore.totalSamples
+    }, { level: 'info', forcePersist: true });
+    showToast(`Reached maximum NANOdaw length (${maxMins}:00) — stopping and saving recording.`, 'info', 5500);
+    stopRecording();
+  }
+
   function startHudTimer() {
     if (hudTimerIntervalId) clearInterval(hudTimerIntervalId);
     if (hudTimer) hudTimer.textContent = '00:00.0';
@@ -6691,6 +6729,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       const tenths = Math.floor((elapsedSec * 10) % 10);
       if (hudTimer) {
         hudTimer.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
+      }
+      if (isRecording && !maxDurationAutoStopTriggered && (recordingStartPlayhead + elapsedSec) >= getMaxRecordingTimelineSec()) {
+        triggerMaxRecordingDurationAutoStop('hud_timer');
       }
     }, 100);
   }
@@ -6935,8 +6976,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     audio.isDrainingRecordSession = true;
     audio.isRecording = false;
     audio.isRecordingMode = false;
+    if (typeof audio.resetLiveRecordingHorizon === 'function') {
+      audio.resetLiveRecordingHorizon();
+    }
     audio.stop();
     cleanupRecordingNodes({ deferSessionAndStreamRelease: true, releaseReason: 'cancel_recording' });
+    audio.seek(Math.min(recordingStartPlayhead, audio.getTotalDuration()));
+    timeline.render();
     showToast('Recording cancelled', 'info');
   }
 
@@ -7616,6 +7662,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
 
+    const maxTimelineSec = getMaxRecordingTimelineSec();
+    if ((audio.playheadPosition || 0) >= maxTimelineSec - 0.5) {
+      const maxMins = Math.round(maxTimelineSec / 60);
+      showToast(`Playhead is at the maximum ${maxMins}:00 project length. Rewind or seek earlier to record.`, 'warning', 4500);
+      return;
+    }
+    maxDurationAutoStopTriggered = false;
+
     const deviceId = recordDeviceSelect ? recordDeviceSelect.value : '';
     const rawDeviceLabel = getSelectedDeviceRawLabel();
     const selectedOptionText = (recordDeviceSelect && recordDeviceSelect.selectedOptions && recordDeviceSelect.selectedOptions[0])
@@ -7817,6 +7871,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             audio.isRecording = false;
             audio.isRecordingMode = false;
+            if (typeof audio.resetLiveRecordingHorizon === 'function') {
+              audio.resetLiveRecordingHorizon();
+            }
             audio.setPlaybackAudioSession();
             cleanupRecordingNodes();
             showToast('Please select a guide track, generate a Metronome track, or choose Metronome Synth Beats.', 'warning', 4500);
@@ -7845,6 +7902,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       audio.isRecording = false;
       audio.isRecordingMode = false;
+      if (typeof audio.resetLiveRecordingHorizon === 'function') {
+        audio.resetLiveRecordingHorizon();
+      }
       audio.setPlaybackAudioSession();
       cleanupRecordingNodes();
       showToast(`Microphone error: ${err.message}`, 'error', 4500);
@@ -8041,7 +8101,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (window.zoomProfiler && typeof window.zoomProfiler.endRecSession === 'function') {
         window.zoomProfiler.endRecSession('stopped_during_preroll', { takeStartBeat: startBeatNum });
       }
+      if (typeof audio.resetLiveRecordingHorizon === 'function') {
+        audio.resetLiveRecordingHorizon();
+      }
       audio.seek(recordingStartPlayhead);
+      timeline.render();
       showToast(`Stopped before beat ${startBeatNum} downbeat — take discarded.`, 'info', 3500);
       return;
     }
@@ -8135,6 +8199,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       timeline.renderWaveforms();
       timeline.updateInspectorPane();
       if (timeline.scrollToStart) timeline.scrollToStart();
+    } else {
+      if (typeof audio.resetLiveRecordingHorizon === 'function') {
+        audio.resetLiveRecordingHorizon();
+      }
+      timeline.render();
     }
   }
 
@@ -8153,6 +8222,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (isTrackMode) {
         fallbackAddTrack(fullRawL, fullRawR, isStereoTake, sampleRate, guideTrackIdx);
       } else {
+        if (typeof audio.resetLiveRecordingHorizon === 'function') {
+          audio.resetLiveRecordingHorizon();
+        }
+        timeline.render();
         showToast('Recording was too short to save.', 'info', 3500);
       }
       return;
@@ -8241,6 +8314,10 @@ document.addEventListener('DOMContentLoaded', async () => {
           : ((0.35 + preTakeBeats * dt) + sysLatency);
         const fbTrim = Math.min(fullRawL.length, Math.max(0, Math.round(nominalDownbeatSec * sampleRate)));
         if (fullRawL.length <= fbTrim + Math.round(0.05 * sampleRate)) {
+          if (typeof audio.resetLiveRecordingHorizon === 'function') {
+            audio.resetLiveRecordingHorizon();
+          }
+          timeline.render();
           showToast(`Sync missed (${takePeaksSec.length}/${numBeats}) and no audio recorded after beat ${preTakeBeats + 1}.`, 'warning', 5500);
           return;
         }
@@ -8283,7 +8360,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       const downbeatTakeSec = recordingStartPlayhead - targetOffset;
       trimSamples = Math.max(0, Math.round(downbeatTakeSec * sampleRate));
       if (fullRawL.length <= trimSamples + Math.round(0.05 * sampleRate)) {
+        if (typeof audio.resetLiveRecordingHorizon === 'function') {
+          audio.resetLiveRecordingHorizon();
+        }
         audio.seek(recordingStartPlayhead);
+        timeline.render();
         showToast(`Stopped before recording past beat ${preTakeBeats + 1} downbeat — nothing saved.`, 'info', 4000);
         return;
       }
@@ -8638,13 +8719,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // Auto-finish take when backing audio reaches the end (except in synth-metronome mode, where take length is unconstrained)
-  audio.on('playback_stopped', () => {
-    if (isRecording && recordingState === 'recording_take') {
-      if (activeSyncSession && activeSyncSession.mode === 'synth') {
-        return;
-      }
-      stopRecording();
+  // Auto-finish take ONLY when reaching the maximum project length supported by NANOdaw (recording past existing tracks extends the project)
+  audio.on('max_recording_duration_reached', () => {
+    if (isRecording) {
+      triggerMaxRecordingDurationAutoStop('audio_engine');
     }
   });
 
