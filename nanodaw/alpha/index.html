@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex">
   <meta name="googlebot" content="noindex, nofollow, noarchive, nosnippet, noimageindex">
-  <title>NANOdaw - Browser Multitrack Player</title>
+  <title>NANOdaw Alpha - Browser Multitrack Studio</title>
   <meta name="description" content="NANOdaw - Instant in-browser multitrack audio playback, custom mix sharing, and marker navigation.">
   <meta name="theme-color" content="#0e121a">
   <meta name="mobile-web-app-capable" content="yes">
@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=b9">
+  <link rel="stylesheet" href="styles.css?v=a1">
 </head>
 <body>
   <!-- Top App Navigation -->
@@ -29,13 +29,22 @@
           <img src="nanodaw_logo.svg" alt="NANOdaw" class="app-logo-img">
         </div>
         <span class="app-title">NANOdaw</span>
-        <span class="version-badge" id="appVersionBadge">b9</span>
+        <span class="version-badge version-badge-alpha" id="appVersionBadge" title="NANOdaw Alpha Channel (a1)">a1</span>
       </div>
       <button type="button" class="project-title-badge" id="projectTitle" title="Rename Project">Loading...</button>
       <span class="wave-edit-mode-pill" id="waveEditModeBadge" hidden>WAVE EDIT MODE</span>
     </div>
 
     <div class="header-actions">
+      <!-- Quick + New Empty Project Action (Protected by Unsaved-Edits Guard) -->
+      <button type="button" class="btn btn-secondary btn-header-action btn-header-new" id="btnHeaderNew" title="Start Over — New Empty Project">
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="12" y1="5" x2="12" y2="19"></line>
+          <line x1="5" y1="12" x2="19" y2="12"></line>
+        </svg>
+        <span class="btn-label-desktop">New</span>
+      </button>
+
       <!-- Unified File button (Open / Save Project .nanodaw or Audio Mixdown) -->
       <button type="button" class="btn btn-secondary btn-header-action" id="btnFile" title="File — Open or Save Project">
         <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
@@ -50,6 +59,11 @@
           <path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92 1.61 0 2.92-1.31 2.92-2.92s-1.31-2.92-2.92-2.92z"/>
         </svg>
         <span class="btn-label-desktop">Share</span>
+      </button>
+
+      <!-- Quick ? Recording & Sync Guide Launcher -->
+      <button type="button" class="btn btn-secondary btn-header-action btn-header-guide" id="btnHeaderGuide" title="How NANOdaw Recording &amp; Sync Works" aria-label="Open Quick Recording and Sync Guide">
+        <span aria-hidden="true" class="header-guide-glyph">?</span>
       </button>
 
       <!-- Mobile / Extra Tools & Account Menu Toggle -->
@@ -295,8 +309,31 @@
     </div>
   </nav>
 
-  <!-- Selected Track Inspector Pane (Mobile & Desktop Inspector) -->
-  <section class="selected-track-pane" id="selectedTrackPane">
+  <!-- Post-Take Quick Review & 1-Tap Re-Record Bar (Shown right after completing a take) -->
+  <section class="post-take-review-bar" id="postTakeReviewBar" role="region" aria-label="Recorded take review" hidden>
+    <div class="post-take-meta">
+      <span class="post-take-dot" aria-hidden="true"></span>
+      <span class="post-take-label" id="postTakeLabel">Recorded Take 1</span>
+    </div>
+    <div class="post-take-actions">
+      <button type="button" class="btn btn-secondary post-take-btn post-take-btn-play" id="btnPostTakePlayReview" title="Play mix from 1 second before this take">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <polygon points="6 4 20 12 6 20 6 4"/>
+        </svg>
+        <span id="postTakePlayBtnText">Play Review</span>
+      </button>
+      <button type="button" class="btn btn-secondary post-take-btn post-take-btn-retake" id="btnPostTakeRetake" title="Discard this take, return to take start, and record again">
+        <span aria-hidden="true">&#8635;</span>
+        <span>Re-record</span>
+      </button>
+      <button type="button" class="btn btn-primary post-take-btn post-take-btn-keep" id="btnPostTakeKeep" title="Keep this take and dismiss bar">
+        <span>Keep</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- Selected Track Inspector Pane (Hidden automatically when project has 0 tracks) -->
+  <section class="selected-track-pane" id="selectedTrackPane" hidden>
     <div class="pane-track-identity">
       <div class="pane-track-badge">
         <span class="pane-track-dot" id="paneTrackDot"></span>
@@ -316,16 +353,29 @@
 
     <div class="pane-track-controls">
       <div class="btn-group">
-        <button class="btn-ctrl btn-mute" id="paneBtnMute" title="Mute Track (M)">M</button>
-        <button class="btn-ctrl btn-solo" id="paneBtnSolo" title="Solo Track (S)">S</button>
+        <button type="button" class="btn-ctrl btn-mute" id="paneBtnMute" title="Mute Track (M)">M</button>
+        <button type="button" class="btn-ctrl btn-solo" id="paneBtnSolo" title="Solo Track (S)">S</button>
+        <button type="button" class="btn-ctrl btn-pane-retake" id="paneBtnRerecord" title="Re-record &amp; replace this track (auto-mutes old take while you record)">
+          <span aria-hidden="true">&#8635;</span>
+          <span class="pane-retake-text">Retake</span>
+        </button>
+        <button type="button" class="btn-ctrl btn-pane-delete" id="paneBtnDeleteTrack" title="Delete Selected Track" aria-label="Delete selected track">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="3 6 5 6 21 6"></polyline>
+            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+            <path d="M10 11v6"></path>
+            <path d="M14 11v6"></path>
+            <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+          </svg>
+        </button>
       </div>
       <div class="pane-fader-group">
         <input type="range" class="track-vol-slider" id="paneVolSlider" min="0" max="1.5" step="0.01" value="1.0">
         <span class="vol-label" id="paneVolLabel">0.0 dB</span>
       </div>
       <div class="pane-nav-btns">
-        <button class="pane-nav-btn" id="panePrevTrack" title="Select Previous Track">&lsaquo;</button>
-        <button class="pane-nav-btn" id="paneNextTrack" title="Select Next Track">&rsaquo;</button>
+        <button type="button" class="pane-nav-btn" id="panePrevTrack" title="Select Previous Track">&lsaquo;</button>
+        <button type="button" class="pane-nav-btn" id="paneNextTrack" title="Select Next Track">&rsaquo;</button>
       </div>
     </div>
   </section>
@@ -442,6 +492,100 @@
         </div>
       </div>
     </div>
+
+    <!-- Single-Glance Empty-Track Studio Launchpad (Visible automatically whenever tracks.length === 0; zero swipe cards) -->
+    <section class="studio-launchpad" id="studioLaunchpad" aria-labelledby="launchpadHeading">
+      <div class="studio-launchpad-inner">
+        <div class="launchpad-hero">
+          <h2 id="launchpadHeading" class="launchpad-title">Start Your Multitrack Session</h2>
+          <p class="launchpad-subtitle">Record tightly aligned audio layers right in your browser &mdash; even over Bluetooth headphones.</p>
+        </div>
+
+        <div class="launchpad-cta-row">
+          <button type="button" class="btn launchpad-btn-primary" id="btnLaunchpadRecord">
+            <span class="launchpad-rec-dot" aria-hidden="true"></span>
+            <span>Record First Track</span>
+          </button>
+          <button type="button" class="btn btn-secondary launchpad-btn-secondary" id="btnLaunchpadPracticeSync" title="Practice listening 4 beats and tapping 4 beats without creating a track">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"></circle>
+              <circle cx="12" cy="12" r="5"></circle>
+              <circle cx="12" cy="12" r="1.5" fill="currentColor"></circle>
+            </svg>
+            <span>Practice Sync Taps</span>
+          </button>
+          <button type="button" class="btn btn-secondary launchpad-btn-secondary" id="btnLaunchpadOpen">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
+            </svg>
+            <span>Open / Import Audio&middot;Video</span>
+          </button>
+        </div>
+
+        <!-- Single-Glance 3-Panel Visual Mini-Tutorial (All 3 steps visible together — no swipe deck) -->
+        <div class="launchpad-steps-grid" role="list" aria-label="Three steps to record in sync">
+          <div class="launchpad-step-card" role="listitem">
+            <div class="launchpad-step-head">
+              <span class="launchpad-step-num">1</span>
+              <span class="launchpad-step-title">Plug In Headphones</span>
+            </div>
+            <svg class="launchpad-step-art" viewBox="0 0 180 42" aria-hidden="true">
+              <path d="M24 29v-5a12 12 0 0 1 24 0v5" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round"/>
+              <rect x="20" y="25" width="6" height="10" rx="3" fill="#38bdf8"/>
+              <rect x="46" y="25" width="6" height="10" rx="3" fill="#38bdf8"/>
+              <text x="64" y="21" fill="#e2e8f0" font-size="9.5" font-weight="700" font-family="Inter, sans-serif">Click stays in ears</text>
+              <text x="64" y="33" fill="#34d399" font-size="9" font-weight="600" font-family="JetBrains Mono, monospace">0% speaker bleed</text>
+            </svg>
+            <p class="launchpad-step-desc">Prevents metronome clicks &amp; backing tracks from leaking into your mic. Wired, USB, or Bluetooth headphones all work.</p>
+          </div>
+
+          <div class="launchpad-step-card" role="listitem">
+            <div class="launchpad-step-head">
+              <span class="launchpad-step-num">2</span>
+              <span class="launchpad-step-title">Listen 4 &rarr; Tap 4 &rarr; Play</span>
+            </div>
+            <svg class="launchpad-step-art" viewBox="0 0 180 42" aria-hidden="true">
+              <line x1="14" y1="21" x2="112" y2="21" stroke="rgba(148,163,184,0.32)" stroke-width="1.5" stroke-dasharray="3 3"/>
+              <circle cx="24" cy="21" r="2.3" fill="#38bdf8"/>
+              <circle cx="46" cy="21" r="2.3" fill="#38bdf8"/>
+              <circle cx="68" cy="21" r="2.3" fill="#38bdf8"/>
+              <circle cx="90" cy="21" r="2.3" fill="#38bdf8"/>
+              <path d="M88 21h22m-6-4.5 6.5 4.5-6.5 4.5" fill="none" stroke="#fbbf24" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle cx="132" cy="21" r="13" fill="none" stroke="rgba(52,211,153,0.45)" stroke-width="1.5"/>
+              <circle cx="132" cy="21" r="7.5" fill="none" stroke="#34d399" stroke-width="1.8"/>
+              <circle cx="132" cy="21" r="3" fill="#fbbf24"/>
+              <circle cx="163" cy="21" r="5.5" fill="#ef4444"/>
+            </svg>
+            <p class="launchpad-step-desc">Listen to Beats 1&ndash;4 as the arrow approaches the bullseye, tap/clap 4 beats near the mic on Beats 5&ndash;8, then play on Beat 9!</p>
+          </div>
+
+          <div class="launchpad-step-card" role="listitem">
+            <div class="launchpad-step-head">
+              <span class="launchpad-step-num">3</span>
+              <span class="launchpad-step-title">Layer &amp; 1-Tap Retake</span>
+            </div>
+            <svg class="launchpad-step-art" viewBox="0 0 180 42" aria-hidden="true">
+              <rect x="14" y="8" width="112" height="10" rx="3" fill="rgba(56,189,248,0.18)" stroke="#38bdf8" stroke-width="1.2"/>
+              <path d="M20 13q8-5 16 0t16 0 16 0 16 0 16 0" fill="none" stroke="#38bdf8" stroke-width="1.4"/>
+              <rect x="14" y="24" width="112" height="10" rx="3" fill="rgba(239,68,68,0.18)" stroke="#ef4444" stroke-width="1.2"/>
+              <path d="M20 29q6-4 12 0t12 0 12 0 12 0 12 0 12 0" fill="none" stroke="#f87171" stroke-width="1.4"/>
+              <rect x="134" y="13" width="36" height="16" rx="8" fill="rgba(251,191,36,0.16)" stroke="#fbbf24" stroke-width="1.2"/>
+              <text x="152" y="24" text-anchor="middle" fill="#fde68a" font-size="8.5" font-weight="700" font-family="Inter, sans-serif">&#8635; Redo</text>
+            </svg>
+            <p class="launchpad-step-desc">Press Record again to overdub while existing tracks play in your headphones. Missed a take? Hit <strong>&#8635; Re-record</strong> to replace it.</p>
+          </div>
+        </div>
+
+        <div class="launchpad-sub-actions">
+          <button type="button" class="launchpad-pill-link" id="btnLaunchpadDemo" title="Load the 5-track Midnight Groove demo session to explore mixing &amp; Wave Edit">
+            <span>&#9835; No mic right now? Try the 5-Track Demo Song</span>
+          </button>
+          <button type="button" class="launchpad-pill-link launchpad-cloud-pill" id="btnLaunchpadResumeCloud" hidden>
+            <span id="launchpadResumeCloudText">&#9729; Resume latest cloud project &rarr;</span>
+          </button>
+        </div>
+      </div>
+    </section>
   </main>
 
   <!-- Stackable Tools & Master Controls Overlay (Default Tab: Account | Controls) -->
@@ -1282,55 +1426,157 @@
       </div>
       <div class="modal-body" style="display:flex; flex-direction:column; gap:16px;">
         <!-- Tab 1: Audio Record Content -->
-        <div id="tabContentRecord" style="display:flex; flex-direction:column; gap:14px;">
+        <div id="tabContentRecord" style="display:flex; flex-direction:column; gap:12px;">
+          <!-- Retake In-Place Banner (Shown ONLY when user triggered ↻ Re-record on an existing track) -->
+          <div id="recordRetakeBanner" class="record-retake-banner" hidden>
+            <div class="record-retake-banner-main">
+              <span class="record-retake-icon" aria-hidden="true">&#8635;</span>
+              <span id="recordRetakeBannerText">Re-recording Track 1 — old take is muted while you record and will be replaced on completion.</span>
+            </div>
+            <button type="button" class="btn-link-subtle record-retake-cancel-link" id="btnCancelRetakeTarget">Record as new track instead</button>
+          </div>
+
+          <!-- Smart Headphones / Anti-Bleed Assistant & Bluetooth Input Quality Hint -->
+          <div id="recordHeadphoneBanner" class="record-headphone-banner is-warning" role="status">
+            <div class="record-hp-main">
+              <span class="record-hp-icon" id="recordHpIcon" aria-hidden="true">&#127911;</span>
+              <div class="record-hp-copy">
+                <strong id="recordHpTitle">Connect headphones before recording</strong>
+                <span id="recordHpDesc">Speaker clicks &amp; backing tracks leaking into your mic can disrupt beat sync.</span>
+              </div>
+            </div>
+            <div class="record-hp-actions">
+              <button type="button" class="btn btn-secondary record-hp-action-btn" id="btnSwitchToBuiltInMic" hidden>Use Built-in Mic</button>
+              <button type="button" class="btn btn-secondary record-hp-action-btn" id="btnAckHeadphones">Headphones On &#10003;</button>
+            </div>
+          </div>
+
+          <!-- Overdub Monitoring Clarity Strip (Visible whenever project already has >= 1 track) -->
+          <div id="recordOverdubStrip" class="record-overdub-strip" hidden>
+            <div class="record-overdub-summary">
+              <span class="record-overdub-badge" id="recordOverdubSummaryText">&#127911; Playing 1 track in headphones while you record</span>
+            </div>
+            <label class="record-overdub-mute-toggle" for="recordMuteBackingTracks">
+              <input type="checkbox" id="recordMuteBackingTracks">
+              <span>Mute existing tracks for this take</span>
+            </label>
+          </div>
+
           <div class="record-device-group">
-            <label for="recordDeviceSelect" class="record-field-label">Input Device:</label>
+            <label for="recordDeviceSelect" class="record-field-label">Microphone Input:</label>
             <select class="input-styled record-select-control" id="recordDeviceSelect" name="recordDeviceSelect">
               <option value="">Default Microphone</option>
             </select>
           </div>
 
-          <div class="record-channel-row" id="recordChannelRow">
-            <div class="record-channel-label-row">
-              <label for="recordChannelSelect" class="record-field-label" style="margin-bottom:0;">Input Channel / Pair:</label>
-              <span id="recordChannelStatusBadge" class="record-channel-badge" role="status" aria-live="polite">1 ch active</span>
-            </div>
-            <select class="input-styled record-select-control" id="recordChannelSelect" name="recordChannelSelect">
-              <option value="mono:0">Input 1 (Mono)</option>
-            </select>
-          </div>
-
-          <!-- Controls + Vertical VU Meter Flex Row (aligns top of Mic Preamp Boost to bottom of NANOdaw sync) -->
+          <!-- Controls + Vertical VU Meter Flex Row -->
           <div style="display:flex; gap:12px; align-items:stretch;">
             <!-- Left Side: Controls Column -->
             <div style="flex:1; display:flex; flex-direction:column; gap:10px; min-width:0;">
-              
-              <!-- Hardware/System Preamp Auto Gain Toggle -->
-              <div style="background:rgba(255,255,255,0.03); border:1px solid var(--border-color); border-radius:8px; padding:8px 12px; display:flex; align-items:center;">
-                <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:12.5px; font-weight:600; color:#fff; margin:0;">
-                  <input type="checkbox" id="recordAutoGain" style="width:16px; height:16px; accent-color:var(--accent-cyan); cursor:pointer;">
-                  <span>Mic Preamp Boost (Auto Gain)</span>
-                </label>
-              </div>
 
-              <!-- NANOdaw Internal Gain Control & Noise Filter Toggle (OFF by default, ON/OFF label removed) -->
-              <div style="background:rgba(255,255,255,0.03); border:1px solid var(--border-color); border-radius:8px; padding:8px 12px; display:flex; align-items:center;">
-                <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:12.5px; font-weight:600; color:#fff; margin:0;">
-                  <input type="checkbox" id="recordInternalGain" style="width:16px; height:16px; accent-color:var(--accent-cyan); cursor:pointer;">
-                  <span>NANOdaw Internal Gain & Noise Filter</span>
-                </label>
-              </div>
-
-              <!-- NANOdaw sync Container -->
-              <div style="background:rgba(239, 68, 68, 0.08); border:1px solid rgba(239, 68, 68, 0.25); border-radius:8px; padding:11px 12px;">
-                <div style="display:flex; align-items:center; gap:10px; font-weight:600; font-size:13px; color:#fff;">
-                  <input type="checkbox" id="record2PassSync" name="recordNanodawSync" checked style="width:16px; height:16px; accent-color:#ef4444; cursor:pointer; margin:0;">
-                  <label for="record2PassSync" style="cursor:pointer; margin:0;">NANOdaw sync</label>
+              <!-- NANOdaw Auto-Sync Container -->
+              <div class="record-sync-card">
+                <div class="record-sync-header-row">
+                  <div style="display:flex; align-items:center; gap:9px; font-weight:700; font-size:13px; color:#fff;">
+                    <input type="checkbox" id="record2PassSync" name="recordNanodawSync" checked style="width:16px; height:16px; accent-color:#ef4444; cursor:pointer; margin:0;">
+                    <label for="record2PassSync" style="cursor:pointer; margin:0;">NANOdaw Beat Sync</label>
+                  </div>
+                  <span class="record-sync-tag" id="recordSyncModeBadge">Auto Latency Erase</span>
                 </div>
 
                 <!-- Unified Single-Pass NANOdaw Sync Options (visible when record2PassSync is checked) -->
-                <div id="container2PassSync" style="margin-top:10px; margin-left:24px; display:flex; flex-direction:column; gap:9px;">
-                  <!-- Common Sync Beat Parameters (shared by both NANOdaw sync modes) -->
+                <div id="container2PassSync" style="margin-top:9px; display:flex; flex-direction:column; gap:9px;">
+                  <!-- Visual 3-Step Beat Sequence Pill (Dynamically computed from First Beat F & Num Beats N) -->
+                  <div class="sync-sequence-preview" id="syncSequencePreview" aria-live="polite">
+                    <span class="sync-seq-step is-listen" id="syncSeqListenStep">&#128066; Beats 1&ndash;4: Listen</span>
+                    <span class="sync-seq-arrow" aria-hidden="true">&rarr;</span>
+                    <span class="sync-seq-step is-tap" id="syncSeqTapStep">&#127919; Beats 5&ndash;8: Tap mic 4&times;</span>
+                    <span class="sync-seq-arrow" aria-hidden="true">&rarr;</span>
+                    <span class="sync-seq-step is-play" id="syncSeqPlayStep">&#128308; Beat 9: Play!</span>
+                  </div>
+
+                  <fieldset class="sync-mode-fieldset">
+                    <legend class="visually-hidden">NANOdaw sync reference mode</legend>
+
+                    <!-- Default Option: Count-in Click + Tap Sync (Metronome Synth Beats — No Guide Track Needed) -->
+                    <div class="sync-mode-option-box">
+                      <div style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; color:#fff;">
+                        <input type="radio" name="pass1GuideMode" id="guideModeSynth" value="synth" checked style="accent-color:#ef4444; cursor:pointer; margin:0;">
+                        <label for="guideModeSynth" style="cursor:pointer; margin:0;">Count-in Click + Tap Sync <small class="sync-mode-subnote">(trims out your taps)</small></label>
+                      </div>
+                      <div id="guideSynthSubOptions" style="margin-left:22px; display:flex; flex-direction:column; gap:7px; font-size:11.5px; color:var(--text-secondary);">
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                          <label for="syncSynthTempo" style="margin:0;">Tempo:</label>
+                          <input type="number" id="syncSynthTempo" name="syncSynthTempo" class="input-styled" value="120" min="30" max="260" style="width:64px; padding:3px 6px; font-size:12px;">
+                          <span>BPM</span>
+                          <button type="button" class="btn btn-secondary btn-inline-tap-tempo" id="btnRecordTapTempo" title="Tap 3+ times to set project &amp; count-in tempo">Tap Tempo</button>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:6px; color:#fff;">
+                          <input type="checkbox" id="syncMetronomeOn" name="syncMetronomeOn" checked style="accent-color:#ef4444; cursor:pointer; margin:0;">
+                          <label for="syncMetronomeOn" style="cursor:pointer; margin:0;">Keep click playing during take</label>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- Option: Sync to Existing Guide Track -->
+                    <div class="sync-mode-option-box">
+                      <div style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; color:#fff;">
+                        <input type="radio" name="pass1GuideMode" id="guideModeTrack" value="track" style="accent-color:#ef4444; cursor:pointer; margin:0;">
+                        <label for="guideModeTrack" style="cursor:pointer; margin:0;">Sync to Existing Guide Track</label>
+                      </div>
+                      <div id="guideTrackSubOptions" style="margin-left:22px; display:none; flex-direction:column; gap:6px; font-size:11.5px; color:var(--text-secondary);">
+                        <div id="syncGuideTrackRow" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                          <label for="syncGuideTrackSelect" id="syncGuideTrackLabel" style="margin:0;">Guide Track:</label>
+                          <select id="syncGuideTrackSelect" name="syncGuideTrackSelect" class="input-styled" style="padding:3px 8px; font-size:12px; max-width:240px;">
+                            <option value="">None</option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+                  </fieldset>
+
+                  <div class="vu-tap-test-hint" id="vuTapTestHint">
+                    <span>&#128079; Tap near your mic now to verify the <strong>PEAK</strong> badge flashes on the right &rarr;</span>
+                  </div>
+                </div>
+
+                <!-- System-Latency Fallback (visible when record2PassSync is unchecked) -->
+                <div id="containerSinglePass" style="margin-top:10px; display:none; flex-direction:column; gap:9px;">
+                  <div style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; color:#fff;">
+                    <input type="checkbox" id="singleMetronomeOn" name="singleMetronomeOn" style="accent-color:#ef4444; cursor:pointer; margin:0;">
+                    <label for="singleMetronomeOn" style="cursor:pointer; margin:0;">Metronome click during recording</label>
+                  </div>
+                  <div id="singleMetronomeSubOptions" style="margin-left:22px; display:none; align-items:center; gap:10px; flex-wrap:wrap; font-size:11.5px; color:var(--text-secondary);">
+                    <div style="display:flex; align-items:center; gap:6px;">
+                      <label for="singleMetronomeTempo" style="margin:0;">Tempo:</label>
+                      <input type="number" id="singleMetronomeTempo" name="singleMetronomeTempo" class="input-styled" value="120" min="30" max="260" style="width:65px; padding:3px 6px; font-size:12px;">
+                      <span>BPM</span>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:4px;">
+                      <label for="singleMetronomeVolume" style="margin:0;">Volume:</label>
+                      <input type="text" id="singleMetronomeVolume" name="singleMetronomeVolume" class="input-styled" value="0dB" style="width:55px; padding:3px 6px; font-size:12px;" placeholder="0dB">
+                    </div>
+                  </div>
+                  <p style="margin:2px 0 0 0; font-size:11px; color:rgba(255,255,255,0.55); line-height:1.4;">
+                    Free Record skips the 4 sync taps and places your take after 4 count-in clicks using estimated device audio latency.
+                  </p>
+                </div>
+              </div>
+
+              <!-- Progressive Disclosure Drawer for Multi-Channel, Sync Beat Counts & Gain/Filter Knobs -->
+              <details class="record-advanced-details" id="recordAdvancedDetails">
+                <summary class="record-advanced-summary">Advanced Input &amp; Sync Settings</summary>
+                <div class="record-advanced-body">
+                  <div class="record-channel-row" id="recordChannelRow">
+                    <div class="record-channel-label-row">
+                      <label for="recordChannelSelect" class="record-field-label" style="margin-bottom:0;">Input Channel / Pair:</label>
+                      <span id="recordChannelStatusBadge" class="record-channel-badge" role="status" aria-live="polite">1 ch active</span>
+                    </div>
+                    <select class="input-styled record-select-control" id="recordChannelSelect" name="recordChannelSelect">
+                      <option value="mono:0">Input 1 (Mono)</option>
+                    </select>
+                  </div>
+
                   <div class="sync-common-beats-row">
                     <div class="sync-inline-field">
                       <label for="syncTrackFirstBeat">First beat to sync:</label>
@@ -1342,74 +1588,28 @@
                     </div>
                   </div>
 
-                  <fieldset class="sync-mode-fieldset">
-                    <legend class="visually-hidden">NANOdaw sync reference mode</legend>
-
-                    <!-- Option 1: Backing Track / Metronome Sync -->
-                    <div style="display:flex; flex-direction:column; gap:6px;">
-                      <div style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; color:#fff;">
-                        <input type="radio" name="pass1GuideMode" id="guideModeTrack" value="track" style="accent-color:#ef4444; cursor:pointer; margin:0;">
-                        <label for="guideModeTrack" style="cursor:pointer; margin:0;">Backing Track / Metronome Sync</label>
-                      </div>
-                      <div id="guideTrackSubOptions" style="margin-left:22px; display:none; flex-direction:column; gap:6px; font-size:11.5px; color:var(--text-secondary);">
-                        <div id="syncGuideTrackRow" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                          <label for="syncGuideTrackSelect" id="syncGuideTrackLabel" style="margin:0;">Guide Track:</label>
-                          <select id="syncGuideTrackSelect" name="syncGuideTrackSelect" class="input-styled" style="padding:3px 8px; font-size:12px; max-width:240px;">
-                            <option value="">None</option>
-                          </select>
-                        </div>
-                      </div>
-                    </div>
-
-                    <!-- Option 2: Metronome Synth Beats (Default — Just-In-Time Metronome, No Guide Track Needed) -->
-                    <div style="display:flex; flex-direction:column; gap:6px;">
-                      <div style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; color:#fff;">
-                        <input type="radio" name="pass1GuideMode" id="guideModeSynth" value="synth" checked style="accent-color:#ef4444; cursor:pointer; margin:0;">
-                        <label for="guideModeSynth" style="cursor:pointer; margin:0;">Metronome Synth Beats</label>
-                      </div>
-                      <div id="guideSynthSubOptions" style="margin-left:22px; display:flex; flex-direction:column; gap:6px; font-size:11.5px; color:var(--text-secondary);">
-                        <div style="display:flex; align-items:center; gap:6px;">
-                          <label for="syncSynthTempo" style="margin:0;">Tempo:</label>
-                          <input type="number" id="syncSynthTempo" name="syncSynthTempo" class="input-styled" value="120" min="30" max="260" style="width:65px; padding:3px 6px; font-size:12px;">
-                          <span>BPM</span>
-                        </div>
-                        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-                          <div style="display:flex; align-items:center; gap:6px; color:#fff;">
-                            <input type="checkbox" id="syncMetronomeOn" name="syncMetronomeOn" checked style="accent-color:#ef4444; cursor:pointer; margin:0;">
-                            <label for="syncMetronomeOn" style="cursor:pointer; margin:0;">Metronome ON during take</label>
-                          </div>
-                          <div id="syncMetronomeVolWrap" style="display:flex; align-items:center; gap:4px; transition:opacity 0.15s ease;">
-                            <label for="syncMetronomeVolume" style="margin:0;">Volume:</label>
-                            <input type="text" id="syncMetronomeVolume" name="syncMetronomeVolume" class="input-styled" value="0dB" style="width:55px; padding:3px 6px; font-size:12px;" placeholder="0dB">
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </fieldset>
-                </div>
-
-                <!-- System-Latency Fallback (visible when record2PassSync is unchecked) -->
-                <div id="containerSinglePass" style="margin-top:10px; margin-left:24px; display:none; flex-direction:column; gap:9px;">
-                  <div style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; color:#fff;">
-                    <input type="checkbox" id="singleMetronomeOn" name="singleMetronomeOn" style="accent-color:#ef4444; cursor:pointer; margin:0;">
-                    <label for="singleMetronomeOn" style="cursor:pointer; margin:0;">Metronome ON (realtime click during recording)</label>
+                  <div id="syncMetronomeVolWrap" class="record-adv-inline-row">
+                    <label for="syncMetronomeVolume" style="margin:0;">Count-in / Click Volume:</label>
+                    <input type="text" id="syncMetronomeVolume" name="syncMetronomeVolume" class="input-styled" value="0dB" style="width:62px; padding:3px 6px; font-size:12px;" placeholder="0dB">
                   </div>
-                  <div id="singleMetronomeSubOptions" style="margin-left:22px; display:none; align-items:center; gap:12px; font-size:11.5px; color:var(--text-secondary);">
-                    <div style="display:flex; align-items:center; gap:6px;">
-                      <label for="singleMetronomeTempo" style="margin:0;">Tempo:</label>
-                      <input type="number" id="singleMetronomeTempo" name="singleMetronomeTempo" class="input-styled" value="120" min="30" max="260" style="width:65px; padding:3px 6px; font-size:12px;">
-                      <span>BPM</span>
-                    </div>
-                    <div style="display:flex; align-items:center; gap:4px;">
-                      <label for="singleMetronomeVolume" style="margin:0;">Volume:</label>
-                      <input type="text" id="singleMetronomeVolume" name="singleMetronomeVolume" class="input-styled" value="0dB" style="width:55px; padding:3px 6px; font-size:12px;" placeholder="0dB">
-                    </div>
+
+                  <!-- Hardware/System Preamp Auto Gain Toggle -->
+                  <div class="record-adv-check-row">
+                    <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:12px; font-weight:600; color:#e2e8f0; margin:0;">
+                      <input type="checkbox" id="recordAutoGain" style="width:15px; height:15px; accent-color:var(--accent-cyan); cursor:pointer;">
+                      <span>Mic Preamp Boost (OS Auto Gain)</span>
+                    </label>
                   </div>
-                  <p style="margin:2px 0 0 0; font-size:11px; color:rgba(255,255,255,0.45); line-height:1.4;">
-                    Without NANOdaw sync, track placement relies on system-reported audio latency.
-                  </p>
+
+                  <!-- NANOdaw Internal Gain Control & Noise Filter Toggle -->
+                  <div class="record-adv-check-row">
+                    <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:12px; font-weight:600; color:#e2e8f0; margin:0;">
+                      <input type="checkbox" id="recordInternalGain" style="width:15px; height:15px; accent-color:var(--accent-cyan); cursor:pointer;">
+                      <span>NANOdaw Internal Gain &amp; Noise Filter</span>
+                    </label>
+                  </div>
                 </div>
-              </div>
+              </details>
             </div>
 
             <!-- Right Side: Vertical VU Meter Strip + Superimposed Peak Sensitivity Slider -->
@@ -1551,6 +1751,9 @@
         <!-- Unified Bottom Row: Tab Action Buttons -->
         <div class="record-modal-footer-row">
           <div id="recordTabFooterActions" class="record-modal-footer-actions">
+            <button type="button" class="btn btn-secondary btn-practice-sync" id="btnPracticeSyncDryRun" title="8-beat dry run: practice listening 4 beats &amp; tapping 4 beats without adding a track" disabled>
+              &#127919; Practice Sync
+            </button>
             <button type="button" class="btn btn-secondary" id="btnCancelRecordSetup">Cancel</button>
             <span id="startRecBtnWrap" class="start-rec-btn-wrap">
               <button type="button" class="btn btn-primary btn-start-record" id="btnStartRecordingAction" disabled>
@@ -1570,25 +1773,100 @@
     </div>
   </div>
 
-  <!-- Active Recording Floating HUD -->
+  <!-- Active Recording Floating HUD (with Live Beat-Synced Arrow-to-Target & Concentric Ripple Stage Coach) -->
   <div class="recording-hud hidden" id="recordingHUD" style="display: none;">
-    <div class="hud-left">
-      <span class="hud-rec-badge" id="hudRecBadge">
-        <span class="hud-rec-dot"></span>
-        <span id="hudRecStatusText">SYNC</span>
-      </span>
-      <span class="hud-timer" id="hudTimer">00:00.0</span>
+    <div class="hud-top-bar">
+      <div class="hud-left">
+        <span class="hud-rec-badge" id="hudRecBadge">
+          <span class="hud-rec-dot"></span>
+          <span id="hudRecStatusText">SYNC</span>
+        </span>
+        <span class="hud-timer" id="hudTimer">00:00.0</span>
+      </div>
+
+      <div class="hud-triangles-strip" id="hudSyncTriangles" aria-hidden="true"></div>
+      <span id="hudLiveAlert" class="visually-hidden" role="alert" aria-atomic="true"></span>
+
+      <div class="hud-right">
+        <button type="button" class="btn btn-secondary btn-hud-log" id="btnHudGetLog" title="Download Realtime Diagnostic Log" aria-label="Download diagnostic log">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
+          </svg>
+        </button>
+      </div>
     </div>
 
-    <div class="hud-triangles-strip" id="hudSyncTriangles" aria-hidden="true"></div>
-    <span id="hudLiveAlert" class="visually-hidden" role="alert" aria-atomic="true"></span>
+    <!-- Live Beat-Synced Stage Coach (Arrow -> Bullseye on Beat 5 -> Expanding Concentric Circles on Beat 6+ -> Play!) -->
+    <div class="hud-stage-coach" id="hudStageCoach" data-coach-phase="listen">
+      <div class="hud-coach-header">
+        <span class="hud-coach-phase-pill" id="hudCoachPhasePill">1 &middot; LISTEN</span>
+        <span class="hud-coach-headline" id="hudCoachHeadline">Feel the beat &mdash; arrow hits on Beat 5</span>
+        <span class="hud-coach-count-badge" id="hudCoachCountBadge">4</span>
+      </div>
 
-    <div class="hud-right">
-      <button type="button" class="btn btn-secondary btn-hud-log" id="btnHudGetLog" title="Download Realtime Diagnostic Log" aria-label="Download diagnostic log">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
+      <div class="hud-target-arena-wrap" id="hudTargetArenaWrap" aria-hidden="true">
+        <svg class="hud-target-arena-svg" id="hudTargetArenaSvg" viewBox="0 0 280 58" preserveAspectRatio="xMidYMid meet">
+          <defs>
+            <linearGradient id="hudArrowShaftGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.25"/>
+              <stop offset="55%" stop-color="#38bdf8" stop-opacity="0.95"/>
+              <stop offset="100%" stop-color="#fbbf24" stop-opacity="1"/>
+            </linearGradient>
+            <radialGradient id="hudBullseyeGlow" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#34d399" stop-opacity="0.55"/>
+              <stop offset="70%" stop-color="#38bdf8" stop-opacity="0.16"/>
+              <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+            </radialGradient>
+          </defs>
+
+          <!-- Flight Rail from x=36 (Beat 1) to x=222 (Beat 5 Target Bullseye) -->
+          <line id="hudFlightRailBg" x1="36" y1="29" x2="222" y2="29" stroke="rgba(148, 163, 184, 0.24)" stroke-width="2" stroke-dasharray="4 4" stroke-linecap="round"/>
+          <line id="hudFlightTrailActive" x1="36" y1="29" x2="36" y2="29" stroke="url(#hudArrowShaftGrad)" stroke-width="2.6" stroke-linecap="round"/>
+
+          <!-- Dynamic Pre-Sync Beat Waypoint Pips (populated for Beats 1 .. F-1) -->
+          <g id="hudFlightBeatPips"></g>
+
+          <!-- Target Bullseye & Expanding Concentric Ripple Rings centered at (222, 29) -->
+          <g id="hudTargetGroup" transform="translate(222, 29)">
+            <circle id="hudTargetAura" cx="0" cy="0" r="24" fill="url(#hudBullseyeGlow)" opacity="0.45"/>
+
+            <!-- Concentric Outward-Expanding Beat Ripples (triggered from Beat 6 onwards!) -->
+            <circle id="hudRippleRing1" class="hud-ripple-ring" cx="0" cy="0" r="8" fill="none" stroke="#34d399" stroke-width="2.2" opacity="0"/>
+            <circle id="hudRippleRing2" class="hud-ripple-ring" cx="0" cy="0" r="13" fill="none" stroke="#38bdf8" stroke-width="1.8" opacity="0"/>
+            <circle id="hudRippleRing3" class="hud-ripple-ring" cx="0" cy="0" r="18" fill="none" stroke="#fbbf24" stroke-width="1.4" opacity="0"/>
+
+            <!-- Base Concentric Target Reticle -->
+            <circle id="hudTargetOuterRing" cx="0" cy="0" r="18" fill="rgba(15, 23, 42, 0.72)" stroke="rgba(56, 189, 248, 0.62)" stroke-width="1.7"/>
+            <circle id="hudTargetMidRing" cx="0" cy="0" r="11.5" fill="none" stroke="rgba(56, 189, 248, 0.82)" stroke-width="1.6"/>
+            <circle id="hudTargetInnerRing" cx="0" cy="0" r="5.5" fill="rgba(251, 191, 36, 0.18)" stroke="#fbbf24" stroke-width="1.8"/>
+            <circle id="hudTargetCore" cx="0" cy="0" r="2.5" fill="#fbbf24"/>
+
+            <!-- Crosshair Ticks -->
+            <line x1="-23" y1="0" x2="-19" y2="0" stroke="rgba(148, 163, 184, 0.55)" stroke-width="1.3" stroke-linecap="round"/>
+            <line x1="19" y1="0" x2="23" y2="0" stroke="rgba(148, 163, 184, 0.55)" stroke-width="1.3" stroke-linecap="round"/>
+            <line x1="0" y1="-23" x2="0" y2="-19" stroke="rgba(148, 163, 184, 0.55)" stroke-width="1.3" stroke-linecap="round"/>
+            <line x1="0" y1="19" x2="0" y2="23" stroke="rgba(148, 163, 184, 0.55)" stroke-width="1.3" stroke-linecap="round"/>
+
+            <!-- Beat 5 Impact Burst Ring -->
+            <circle id="hudImpactBurst" cx="0" cy="0" r="6" fill="none" stroke="#fde047" stroke-width="2.6" opacity="0"/>
+          </g>
+
+          <!-- Flying Arrow (Arrowhead Tip is at local (0, 0), so translate(222, 29) lands tip dead-center in bullseye!) -->
+          <g id="hudFlyingArrow" transform="translate(36, 29)">
+            <!-- Fletching feathers -->
+            <path d="M -34 -5.5 L -27 -1.2 L -31 -1.2 Z" fill="#38bdf8" opacity="0.92"/>
+            <path d="M -34 5.5 L -27 1.2 L -31 1.2 Z" fill="#38bdf8" opacity="0.92"/>
+            <path d="M -29 -5 L -22 -1.2 L -26 -1.2 Z" fill="#7dd3fc" opacity="0.88"/>
+            <path d="M -29 5 L -22 1.2 L -26 1.2 Z" fill="#7dd3fc" opacity="0.88"/>
+            <!-- Shaft -->
+            <line x1="-31" y1="0" x2="-6" y2="0" stroke="url(#hudArrowShaftGrad)" stroke-width="2.8" stroke-linecap="round"/>
+            <!-- Crisp Arrowhead Tip at (0, 0) -->
+            <polygon id="hudArrowHeadPoly" points="0,0 -9.5,-5.2 -7.2,0 -9.5,5.2" fill="#fbbf24" stroke="#fef08a" stroke-width="0.7" stroke-linejoin="round"/>
+          </g>
         </svg>
-      </button>
+      </div>
+
+      <div class="hud-coach-subtext" id="hudCoachSubtext">Don&rsquo;t tap yet &mdash; get ready to tap mic right when the arrow strikes!</div>
     </div>
   </div>
 
@@ -1913,33 +2191,75 @@
     </div>
   </dialog>
 
+  <!-- Quick Recording & Sync Guide Native Light-Dismiss Dialog (Opened anytime via header ? button) -->
+  <dialog id="studioGuideDialog" class="export-dialog studio-guide-dialog" closedby="any" aria-labelledby="studioGuideDialogTitle">
+    <div class="export-dialog-card">
+      <div class="modal-header">
+        <h2 id="studioGuideDialogTitle" class="export-dialog-heading">
+          <span class="guide-dialog-badge" aria-hidden="true">?</span>
+          <span>How NANOdaw Recording &amp; Sync Works</span>
+        </h2>
+        <button type="button" class="btn-close-modal" id="btnCloseStudioGuide" aria-label="Close Quick Guide">&times;</button>
+      </div>
+      <div class="studio-guide-dialog-body">
+        <div class="studio-guide-list">
+          <div class="studio-guide-item">
+            <span class="launchpad-step-num">1</span>
+            <div>
+              <strong>Plug In Headphones (Wired, USB, or Bluetooth)</strong>
+              <p>Headphones keep the count-in click and existing tracks from bleeding out of your speaker into your microphone. Using Bluetooth headphones on iOS/Android? Keep Bluetooth for listening and select <em>Built-in Mic</em> as your input for full 44.1/48 kHz studio quality.</p>
+            </div>
+          </div>
+          <div class="studio-guide-item">
+            <span class="launchpad-step-num">2</span>
+            <div>
+              <strong>Listen 4 Beats &rarr; Tap Mic 4 Beats &rarr; Play on Beat 9</strong>
+              <p>During Beats 1&ndash;4, watch the arrow fly toward the bullseye to lock into the groove. Right as the arrow hits the target on Beat 5, tap or clap 4 beats (Beats 5&ndash;8) near your mic as the concentric circles pulse outward. NANOdaw measures your exact round-trip audio delay, trims out the 4 taps automatically, and starts your take right on Beat 9!</p>
+            </div>
+          </div>
+          <div class="studio-guide-item">
+            <span class="launchpad-step-num">3</span>
+            <div>
+              <strong>Layer Overdubs &amp; Re-Record Anytime</strong>
+              <p>Press Record again to layer vocals, guitar, or solos while hearing your existing tracks in headphones. Want another try? Tap <strong>&#8635; Re-record</strong> on the post-take review bar (or on any selected track) to mute and replace that track cleanly.</p>
+            </div>
+          </div>
+        </div>
+        <div class="export-dialog-actions">
+          <button type="button" class="btn btn-secondary" id="btnGuidePracticeSync">&#127919; Practice Sync Taps</button>
+          <button type="button" class="btn btn-primary export-submit-btn" id="btnGuideGotIt">Got It</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
   <!-- App Toast Notification -->
   <div class="app-toast" id="appToast"></div>
 
   <!-- Script Modules -->
   <script src="js/lame.min.js"></script>
-  <script src="js/flac-codec.js?v=b9"></script>
-  <script src="js/project-bundle.js?v=b9"></script>
-  <script src="js/profiler.js?v=b9"></script>
-  <script src="js/mp3-decoder.js?v=b9"></script>
-  <script src="js/state-manager.js?v=b9"></script>
-  <script src="js/waveform-cache.js?v=b9"></script>
-  <script src="js/audio-engine.js?v=b9"></script>
-  <script src="js/timeline-ui.js?v=b9"></script>
-  <script src="js/cloud-client.js?v=b9"></script>
-  <script src="js/app.js?v=b9"></script>
+  <script src="js/flac-codec.js?v=a1"></script>
+  <script src="js/project-bundle.js?v=a1"></script>
+  <script src="js/profiler.js?v=a1"></script>
+  <script src="js/mp3-decoder.js?v=a1"></script>
+  <script src="js/state-manager.js?v=a1"></script>
+  <script src="js/waveform-cache.js?v=a1"></script>
+  <script src="js/audio-engine.js?v=a1"></script>
+  <script src="js/timeline-ui.js?v=a1"></script>
+  <script src="js/cloud-client.js?v=a1"></script>
+  <script src="js/app.js?v=a1"></script>
   <script>
     (function () {
-      if (window.__NANODAW_APP_VER === 'b9') return;
+      if (window.__NANODAW_APP_VER === 'a1') return;
       try {
-        if (sessionStorage.getItem('nanodaw_sw_heal_b9')) return;
-        sessionStorage.setItem('nanodaw_sw_heal_b9', '1');
+        if (sessionStorage.getItem('nanodaw_sw_heal_a1')) return;
+        sessionStorage.setItem('nanodaw_sw_heal_a1', '1');
       } catch (_) {}
       var tasks = [];
       if ('caches' in window) {
         tasks.push(caches.keys().then(function (ks) {
           return Promise.all(ks.filter(function (k) {
-            return k.indexOf('nanodaw-shell-') === 0 && k !== 'nanodaw-shell-b9';
+            return k.indexOf('nanodaw-alpha-shell-') === 0 && k !== 'nanodaw-alpha-shell-a1';
           }).map(function (k) { return caches.delete(k); }));
         }).catch(function () {}));
       }

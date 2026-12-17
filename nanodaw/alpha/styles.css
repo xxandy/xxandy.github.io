@@ -2317,13 +2317,23 @@ body.is-middle-panning * {
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   border-radius: 12px;
-  padding: 6px 10px;
+  padding: 7px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  z-index: 1000;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: hudSlideDown 0.25s ease-out;
+  }
+}
+
+.hud-top-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  z-index: 1000;
-  animation: hudSlideDown 0.25s ease-out;
+  width: 100%;
 }
 
 .recording-hud.hidden {
@@ -5556,6 +5566,874 @@ dialog::backdrop {
   .admin-users-table td:nth-child(5)::before { content: var(--col-5) ": "; color: var(--text-muted); font-weight: 600; }
   .admin-users-table td:nth-child(6)::before { content: var(--col-6) ": "; color: var(--text-muted); font-weight: 600; }
 }
+
+/* ==========================================================================
+   NANOdaw Alpha (a1) Usability & First-Time Experience Suite
+   - Distinct Alpha badge, Header + New / ? Guide buttons & Guide Dialog
+   - Single-Glance Empty-Track Studio Launchpad (Container-Responsive)
+   - Smart Record Dialog (Headphone/BT Assistant, Overdub Strip, Beat Preview, <details> Advanced Drawer)
+   - Beat-Synced Arrow-to-Target & Concentric Ripple Stage Coach in #recordingHUD
+   - Post-Take Review Bar & Selected Track Inspector Retake / Delete Actions
+   ========================================================================== */
+
+.version-badge.version-badge-alpha {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(239, 68, 68, 0.22));
+  border: 1px solid rgba(251, 191, 36, 0.65);
+  color: #fde68a;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.18);
+}
+
+.btn-header-guide {
+  padding-inline: 9px;
+  min-width: 30px;
+  justify-content: center;
+}
+
+.header-guide-glyph {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 800;
+  color: #7dd3fc;
+  line-height: 1;
+}
+
+/* --- Post-Take Quick Review & 1-Tap Re-record Floating Bar --- */
+.post-take-review-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 6px 14px;
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.14), rgba(14, 165, 233, 0.12));
+  border-bottom: 1px solid rgba(52, 211, 153, 0.36);
+  z-index: 30;
+}
+
+.post-take-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.post-take-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.75);
+  flex-shrink: 0;
+}
+
+.post-take-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #ecfdf5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.post-take-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.post-take-btn {
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 7px;
+  min-height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.post-take-btn-play {
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #bae6fd;
+  background: rgba(14, 165, 233, 0.16);
+}
+
+.post-take-btn-retake {
+  border-color: rgba(251, 191, 36, 0.48);
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.15);
+}
+
+.post-take-btn-keep {
+  background: #10b981;
+  border-color: #059669;
+  color: #022c22;
+  font-weight: 700;
+}
+
+/* --- Selected Track Inspector Retake & Delete Buttons --- */
+.btn-pane-retake {
+  width: auto !important;
+  padding: 0 7px !important;
+  gap: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fde68a !important;
+  border-color: rgba(251, 191, 36, 0.35) !important;
+  background: rgba(245, 158, 11, 0.12) !important;
+  font-size: 11px !important;
+}
+
+.btn-pane-retake:hover:not(:disabled) {
+  background: rgba(245, 158, 11, 0.24) !important;
+  border-color: #fbbf24 !important;
+}
+
+.btn-pane-delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fca5a5 !important;
+  border-color: rgba(248, 113, 113, 0.3) !important;
+  background: rgba(239, 68, 68, 0.1) !important;
+}
+
+.btn-pane-delete:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.24) !important;
+  border-color: #ef4444 !important;
+  color: #fff !important;
+}
+
+@media (max-width: 520px) {
+  .pane-retake-text {
+    display: none;
+  }
+  .btn-pane-retake {
+    width: 26px !important;
+    padding: 0 !important;
+  }
+}
+
+/* --- Inline Empty-Track Studio Launchpad --- */
+.timeline-workspace {
+  position: relative;
+}
+
+.studio-launchpad {
+  position: absolute;
+  inset: 34px 0 0 0;
+  z-index: 12;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: clamp(14px, 3vh, 28px) clamp(12px, 3vw, 28px) 24px;
+  background: radial-gradient(circle at 50% 0%, rgba(56, 189, 248, 0.08), rgba(8, 10, 15, 0.94) 68%);
+  container-type: inline-size;
+}
+
+@media (max-width: 768px) {
+  .studio-launchpad {
+    inset: 28px 0 0 0;
+  }
+}
+
+body.is-wave-edit-mode .studio-launchpad {
+  display: none !important;
+}
+
+.studio-launchpad-inner {
+  width: min(100%, 840px);
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.launchpad-hero {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.launchpad-title {
+  margin: 0;
+  font-size: clamp(18px, 2.6vw, 23px);
+  font-weight: 700;
+  color: #f8fafc;
+  letter-spacing: -0.01em;
+}
+
+.launchpad-subtitle {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.launchpad-cta-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  width: 100%;
+}
+
+.launchpad-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 18px;
+  min-height: 42px;
+  font-size: 13.5px;
+  font-weight: 700;
+  border-radius: 10px;
+  border: 1px solid rgba(248, 113, 113, 0.65);
+  background: linear-gradient(135deg, #ef4444, #dc2626);
+  color: #ffffff;
+  box-shadow: 0 4px 18px rgba(239, 68, 68, 0.35);
+  cursor: pointer;
+}
+
+.launchpad-btn-primary:hover {
+  background: linear-gradient(135deg, #f87171, #ef4444);
+}
+
+.launchpad-rec-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 6px #ffffff;
+}
+
+.launchpad-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 14px;
+  min-height: 42px;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 10px;
+}
+
+.launchpad-steps-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 11px;
+  width: 100%;
+}
+
+@container (width < 660px) {
+  .launchpad-steps-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.launchpad-step-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px 13px;
+  border-radius: 11px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.32);
+}
+
+.launchpad-step-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.launchpad-step-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 800;
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.48);
+  color: #7dd3fc;
+  flex-shrink: 0;
+}
+
+.launchpad-step-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #f1f5f9;
+}
+
+.launchpad-step-art {
+  width: 100%;
+  height: 40px;
+  border-radius: 7px;
+  background: rgba(8, 11, 18, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.launchpad-step-desc {
+  margin: 0;
+  font-size: 11.8px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.launchpad-sub-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.launchpad-pill-link {
+  padding: 6px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(30, 41, 59, 0.55);
+  color: #cbd5e1;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.launchpad-pill-link:hover {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.48);
+  color: #ffffff;
+}
+
+.launchpad-cloud-pill {
+  border-color: rgba(56, 189, 248, 0.42);
+  background: rgba(14, 165, 233, 0.14);
+  color: #bae6fd;
+}
+
+/* --- Quick Guide Dialog --- */
+.studio-guide-dialog {
+  width: min(calc(100vw - 24px), 520px);
+  max-width: 520px;
+}
+
+.guide-dialog-badge {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  color: #7dd3fc;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.studio-guide-dialog-body {
+  padding: 14px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.studio-guide-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.studio-guide-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.6);
+  border: 1px solid var(--border-subtle);
+}
+
+.studio-guide-item strong {
+  display: block;
+  font-size: 13px;
+  color: #f1f5f9;
+  margin-bottom: 3px;
+}
+
+.studio-guide-item p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+
+/* --- Upgraded Record Dialog: Retake Banner, Headphone Check, Overdub Strip, Sequence Pill & <details> --- */
+.record-retake-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fef3c7;
+  font-size: 11.8px;
+  line-height: 1.4;
+}
+
+.record-retake-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1 1 220px;
+}
+
+.record-retake-icon {
+  font-size: 15px;
+  font-weight: 800;
+  color: #fbbf24;
+}
+
+.record-retake-cancel-link {
+  font-size: 11.5px;
+  color: #7dd3fc;
+  white-space: nowrap;
+}
+
+.record-headphone-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  background: rgba(245, 158, 11, 0.11);
+}
+
+.record-headphone-banner.is-ok {
+  border-color: rgba(52, 211, 153, 0.4);
+  background: rgba(16, 185, 129, 0.1);
+}
+
+.record-hp-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex: 1 1 210px;
+  min-width: 0;
+}
+
+.record-hp-icon {
+  font-size: 16px;
+  line-height: 1.2;
+  flex-shrink: 0;
+}
+
+.record-hp-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.record-hp-copy strong {
+  font-size: 12px;
+  color: #fef3c7;
+  line-height: 1.25;
+}
+
+.record-headphone-banner.is-ok .record-hp-copy strong {
+  color: #a7f3d0;
+}
+
+.record-hp-copy span {
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+.record-hp-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.record-hp-action-btn {
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 6px;
+  min-height: 28px;
+}
+
+.record-overdub-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.26);
+  font-size: 11.5px;
+}
+
+.record-overdub-badge {
+  color: #bae6fd;
+  font-weight: 600;
+}
+
+.record-overdub-mute-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  margin: 0;
+}
+
+.record-overdub-mute-toggle input[type="checkbox"] {
+  accent-color: var(--accent-cyan);
+  cursor: pointer;
+  margin: 0;
+}
+
+.record-sync-card {
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.26);
+  border-radius: 9px;
+  padding: 10px 11px;
+}
+
+.record-sync-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.record-sync-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(52, 211, 153, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.4);
+  color: #6ee7b7;
+}
+
+.sync-sequence-preview {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 5px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(8, 11, 18, 0.62);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  font-size: 10.8px;
+  font-weight: 600;
+}
+
+.sync-seq-step {
+  padding: 2px 6px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+
+.sync-seq-step.is-listen {
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+}
+
+.sync-seq-step.is-tap {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fde68a;
+}
+
+.sync-seq-step.is-play {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fecaca;
+}
+
+.sync-seq-arrow {
+  color: #64748b;
+  font-size: 11px;
+}
+
+.sync-mode-option-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.sync-mode-subnote {
+  font-weight: 500;
+  color: #94a3b8;
+  font-size: 11px;
+}
+
+.btn-inline-tap-tempo {
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 6px;
+  min-height: 26px;
+  color: #bae6fd;
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.vu-tap-test-hint {
+  font-size: 11px;
+  color: #94a3b8;
+  line-height: 1.35;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.vu-tap-test-hint.is-verified {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.32);
+}
+
+/* Native <details> Progressive Disclosure Drawer (per modern-web-guidance accordion spec) */
+.record-advanced-details {
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.record-advanced-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 0.55ch;
+  padding: 8px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #cbd5e1;
+  cursor: pointer;
+  user-select: none;
+}
+
+.record-advanced-summary::-webkit-details-marker {
+  display: none;
+}
+
+.record-advanced-summary::before {
+  content: "";
+  inline-size: 0.95em;
+  block-size: 0.95em;
+  flex-shrink: 0;
+  background-color: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") no-repeat center / contain;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") no-repeat center / contain;
+  rotate: -90deg;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: rotate 0.2s ease;
+  }
+}
+
+.record-advanced-details[open] > .record-advanced-summary::before {
+  rotate: 0deg;
+}
+
+.record-advanced-details::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: block-size, content-visibility, display;
+    transition-duration: 0.22s;
+    transition-timing-function: ease-in-out;
+    transition-behavior: allow-discrete;
+  }
+}
+
+.record-advanced-details:not([open])::details-content {
+  block-size: 0;
+}
+
+.record-advanced-body {
+  padding: 4px 11px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  border-top: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.record-adv-inline-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.record-adv-check-row {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 7px;
+  padding: 6px 10px;
+  display: flex;
+  align-items: center;
+}
+
+.btn-practice-sync {
+  margin-right: auto;
+  font-size: 12px;
+  font-weight: 600;
+  border-color: rgba(56, 189, 248, 0.38);
+  color: #bae6fd;
+}
+
+/* --- Live Beat-Synced Arrow-to-Target & Concentric Ripple Stage Coach in #recordingHUD --- */
+.hud-stage-coach {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px 6px;
+  border-radius: 9px;
+  background: rgba(8, 12, 20, 0.86);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+
+.hud-stage-coach[data-coach-phase="tap"] {
+  border-color: rgba(52, 211, 153, 0.62);
+  background: linear-gradient(180deg, rgba(6, 78, 59, 0.34), rgba(8, 12, 20, 0.9));
+}
+
+.hud-stage-coach[data-coach-phase="play"] {
+  border-color: rgba(239, 68, 68, 0.65);
+  background: linear-gradient(180deg, rgba(127, 29, 29, 0.36), rgba(8, 12, 20, 0.9));
+}
+
+.hud-coach-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+}
+
+.hud-coach-phase-pill {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.2);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  color: #7dd3fc;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.hud-stage-coach[data-coach-phase="tap"] .hud-coach-phase-pill {
+  background: rgba(16, 185, 129, 0.24);
+  border-color: rgba(52, 211, 153, 0.68);
+  color: #6ee7b7;
+}
+
+.hud-stage-coach[data-coach-phase="play"] .hud-coach-phase-pill {
+  background: rgba(239, 68, 68, 0.28);
+  border-color: rgba(248, 113, 113, 0.72);
+  color: #fecaca;
+}
+
+.hud-coach-headline {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #f8fafc;
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-coach-count-badge {
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 800;
+  background: rgba(251, 191, 36, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.52);
+  color: #fde047;
+  flex-shrink: 0;
+}
+
+.hud-target-arena-wrap {
+  width: 100%;
+  height: 56px;
+  border-radius: 7px;
+  background: radial-gradient(circle at 79% 50%, rgba(56, 189, 248, 0.12), rgba(2, 6, 17, 0.78) 70%);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  overflow: hidden;
+}
+
+.hud-target-arena-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.hud-coach-subtext {
+  font-size: 11px;
+  color: #94a3b8;
+  line-height: 1.3;
+  text-align: center;
+}
+
+.hud-stage-coach[data-coach-phase="tap"] .hud-coach-subtext {
+  color: #a7f3d0;
+  font-weight: 600;
+}
+
+.hud-stage-coach[data-coach-phase="play"] .hud-coach-subtext {
+  color: #fecaca;
+  font-weight: 600;
+}
+
 
 
 

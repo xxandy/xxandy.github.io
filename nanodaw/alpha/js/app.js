@@ -4,7 +4,7 @@
  * native OS sharing, and toast notifications.
  */
 
-window.__NANODAW_APP_VER = 'b9';
+window.__NANODAW_APP_VER = 'a1';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const state = new StateManager();
@@ -70,6 +70,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   let cloudController = null;
   let syncOverlayTimingUI = null;
   let openEditLauncherDialog = null;
+  let pendingRetakeTarget = null;
+  let activeRetakeSession = null;
+  let activeBackingMuteSnapshot = null;
+  let isPracticeSyncDryRun = false;
+  let lastCompletedTakeMeta = null;
+  let headphonesConfirmedSession = false;
+  let lastEnumeratedAudioOutputs = [];
+  let hudCoachRafId = null;
+  let hudCoachSession = null;
+  let dismissPostTakeReviewBar = () => {};
   const localReopenHintBanner = document.getElementById('localReopenHintBanner');
   const overlayBtnGetProfile = document.getElementById('overlayBtnGetProfile');
   const profileEventCountEl = document.getElementById('profileEventCount');
@@ -269,6 +279,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   async function initEmptyNoneProject(tempo = 90, isExplicitNew = false, extraOpts = {}) {
+    dismissPostTakeReviewBar();
     if (audio && audio.isPlaying) {
       audio.stop();
     }
@@ -345,6 +356,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       showToast('Stop recording before opening another project.', 'warning', 3200);
       return;
     }
+    dismissPostTakeReviewBar();
     const ownsFileOp = !opts._managedByParentFileOp;
     if (ownsFileOp) {
       beginAppFileOp('archive_open', {
@@ -422,6 +434,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       showToast('Stop recording before opening another project.', 'warning', 3200);
       return;
     }
+    dismissPostTakeReviewBar();
     if (audio && audio.isPlaying) {
       audio.stop();
     }
@@ -589,12 +602,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (!ok) {
         await initEmptyNoneProject(90, false);
       }
-    } else if (isNewProjectSession) {
+    } else if (isNewProjectSession || !rawStartupProject) {
       const tempo = parseInt(urlParams.get('bpm') || '90', 10) || 90;
-      await initEmptyNoneProject(tempo, isExplicitNewQuery);
+      await initEmptyNoneProject(tempo, isExplicitNewQuery, { suppressUrlUpdate: !isExplicitNewQuery && !rawStartupProject });
     } else {
-      const projectParam = rawStartupProject || 'demo.json';
-      await loadProjectFromUrl(projectParam, { preserveCurrentHash: true });
+      await loadProjectFromUrl(rawStartupProject, { preserveCurrentHash: true });
     }
   } catch (startupErr) {
     console.error('[Startup] Unhandled project startup error:', startupErr);
@@ -1739,9 +1751,21 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (typeof refreshPeakTriangleShades === 'function') {
         refreshPeakTriangleShades();
       }
+      if (typeof updateSyncSequencePreview === 'function') {
+        updateSyncSequencePreview();
+      }
     };
     syncTrackNumBeats.addEventListener('input', onBeatsChange);
     syncTrackNumBeats.addEventListener('change', onBeatsChange);
+  }
+  if (syncTrackFirstBeat) {
+    const onFirstBeatChange = () => {
+      if (typeof updateSyncSequencePreview === 'function') {
+        updateSyncSequencePreview();
+      }
+    };
+    syncTrackFirstBeat.addEventListener('input', onFirstBeatChange);
+    syncTrackFirstBeat.addEventListener('change', onFirstBeatChange);
   }
 
   const metroTrackName = document.getElementById('metroTrackName');
@@ -3300,7 +3324,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return buf;
   }
 
-  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=b9';
+  const RECORDER_WORKLET_URL = 'js/recorder-worklet.js?v=a1';
 
   // Quietly pre-warm recorder-worklet.js into browser HTTP cache at idle (creates zero AudioContext!)
   // so first-open AudioWorklet.addModule() loads from cache (~15-25ms) instead of network (~386ms).
@@ -4464,7 +4488,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     const canStart = !isProcessingTake && !atLimit && engineReady && guideOk;
     btnStartRecordingAction.disabled = !canStart;
     btnStartRecordingAction.setAttribute('aria-busy', (!engineReady || isProcessingTake) ? 'true' : 'false');
-    btnStartRecordingAction.textContent = (engineReady && !isProcessingTake) ? 'Start Recording' : '⏳ Start Recording';
+    const startLabel = pendingRetakeTarget ? `Replace "${pendingRetakeTarget.trackName}"` : 'Start Recording';
+    btnStartRecordingAction.textContent = (engineReady && !isProcessingTake) ? startLabel : `⏳ ${startLabel}`;
+    const btnPracticeEl = document.getElementById('btnPracticeSyncDryRun');
+    if (btnPracticeEl) {
+      const syncOn = record2PassSync ? record2PassSync.checked : true;
+      const canPractice = Boolean(canStart && syncOn);
+      btnPracticeEl.disabled = !canPractice;
+      btnPracticeEl.title = !syncOn
+        ? 'Enable NANOdaw Beat Sync to practice 4 sync taps'
+        : (canPractice ? '8-beat dry run: practice listening 4 beats & tapping 4 beats without adding a track' : btnStartRecordingAction.title || 'Waiting for microphone & playback engine...');
+    }
     if (canStart) {
       btnStartRecordingAction.title = '';
     } else if (isProcessingTake) {
@@ -4477,7 +4511,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     } else if (!engineReady) {
       btnStartRecordingAction.title = 'Initializing playback and recording engine...';
     } else {
-      btnStartRecordingAction.title = 'Select or generate a Guide Track first, or choose Metronome Synth Beats';
+      btnStartRecordingAction.title = 'Select or generate a Guide Track first, or choose Count-in Click + Tap Sync';
     }
   }
 
@@ -4593,6 +4627,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     if (typeof updatePeakSensitivityUI === 'function') {
       updatePeakSensitivityUI();
+    }
+    if (typeof updateSyncSequencePreview === 'function') {
+      updateSyncSequencePreview();
+    }
+    if (typeof updateRecordHeadphoneAssistant === 'function') {
+      updateRecordHeadphoneAssistant();
+    }
+    if (typeof updateRecordOverdubStrip === 'function') {
+      updateRecordOverdubStrip();
+    }
+    if (typeof updateRecordRetakeBanner === 'function') {
+      updateRecordRetakeBanner();
     }
     syncStartRecordingButtonState();
   }
@@ -4900,6 +4946,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function closeRecordSetupModalCleanly(via = 'close') {
     recDiag('REC_MODAL_CLOSED', { via });
+    restorePendingRetakeTargetOnCancel();
     hideGuideTrackEmptyHintPopup(true);
     disarmVuPermBanner();
     invalidateDialogEngineReady();
@@ -5213,6 +5260,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         devicesDirtySinceLastEnumerate = false;
       }
       const audioOutputs = devices.filter(d => d.kind === 'audiooutput');
+      lastEnumeratedAudioOutputs = audioOutputs.map(o => (o && o.label ? String(o.label).trim() : '')).filter(Boolean);
 
       if (recordDeviceSelect) {
         recordDeviceSelect.innerHTML = '';
@@ -5310,6 +5358,12 @@ document.addEventListener('DOMContentLoaded', async () => {
             deviceLabel: selRawLabel,
             preserveValue: true
           });
+          if (typeof updateRecordHeadphoneAssistant === 'function') {
+            updateRecordHeadphoneAssistant();
+          }
+          if (typeof syncRecordAdvancedDrawerForDevice === 'function') {
+            syncRecordAdvancedDrawerForDevice(selFlags, preservedMaxCapCh);
+          }
 
           const enumDur = Number((performance.now() - enumStart).toFixed(2));
           recDiag('REC_ENUMERATE_COMPLETE', {
@@ -5638,10 +5692,20 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (vuContainer) vuContainer.classList.remove('peak-hit');
     if (peakBadge) peakBadge.classList.remove('detected');
     if (sensLine) sensLine.classList.remove('detected');
+    const vuHintEl = document.getElementById('vuTapTestHint');
+    if (vuHintEl) {
+      vuHintEl.classList.remove('is-verified');
+      vuHintEl.innerHTML = '<span>&#128079; Tap near your mic now to verify the <strong>PEAK</strong> badge flashes on the right &rarr;</span>';
+    }
     hideThresholdDragLabel(true);
   }
 
   function flashPreRecPeakDetected() {
+    const vuHintEl = document.getElementById('vuTapTestHint');
+    if (vuHintEl && !vuHintEl.classList.contains('is-verified')) {
+      vuHintEl.classList.add('is-verified');
+      vuHintEl.innerHTML = '<span>&#10003; <strong>PEAK</strong> trigger verified! Your mic &amp; tap sensitivity are ready.</span>';
+    }
     const trailEl = document.getElementById('vuPeakTriangleTrail');
     if (trailEl && trailEl.hasAttribute('data-closing')) {
       vuTriangleFadeEpoch++;
@@ -6957,6 +7021,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         optionText: optText
       }, { forcePersist: true });
       resetPreRecTapTest();
+      if (typeof updateRecordHeadphoneAssistant === 'function') {
+        updateRecordHeadphoneAssistant();
+      }
+      if (typeof syncRecordAdvancedDrawerForDevice === 'function') {
+        syncRecordAdvancedDrawerForDevice(classifyInputDeviceLabel(rawLabel), classifyInputDeviceLabel(rawLabel).isUsb ? 2 : 1);
+      }
       syncRecordDialogMonitorCompensation();
       startVUMonitor(true);
     });
@@ -7721,6 +7791,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     stopRecordingWatchdog();
     stopLiveMetronome();
     clearActiveSyncTimers();
+    stopHudStageCoach();
     clearPendingWorkletFlushes('cleanup');
     clearHudSyncFeedback();
     clearHudTrianglesImmediate();
@@ -7836,6 +7907,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     audio.stop();
     cleanupRecordingNodes({ deferSessionAndStreamRelease: true, releaseReason: 'cancel_recording', closeModal: false });
+    restoreTemporaryRecordingMutes();
+    restoreActiveRetakeOnAbort();
+    isPracticeSyncDryRun = false;
     pass2AudioStore.reset(4);
     pass2AudioStoreR.reset(4);
     audio.seek(Math.min(recordingStartPlayhead, audio.getTotalDuration()), { allowDuringRecording: true });
@@ -8075,6 +8149,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       if (status === 'detected') {
         session.liveTapMatched[beatIdx] = true;
+        notifyHudStageCoachTapDetected(session.liveTapMatched.filter(Boolean).length, numBeats);
       }
 
       const prevState = session.syncSlotStates[beatIdx];
@@ -8245,6 +8320,22 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       takeStartTime = performance.now();
       startHudTimer();
+      startHudStageCoach({
+        ctx: recAudioCtx,
+        beat1CtxTime: session.beat1CtxTime,
+        dt,
+        firstBeat,
+        numBeats,
+        isSyncMode: true,
+        isPracticeDryRun: isPracticeSyncDryRun
+      });
+
+      if (isPracticeSyncDryRun) {
+        const dryRunEndSec = (session.expSyncBufferSec[numBeats - 1] || ((firstBeat - 1 + numBeats - 1) * dt)) + dt + 0.22;
+        scheduleSessionTimer(() => {
+          if (isRecording && isPracticeSyncDryRun) stopRecording();
+        }, dryRunEndSec * 1000);
+      }
 
       if (guideMissingError) {
         session.warnedMissedBeat = true;
@@ -8275,17 +8366,30 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
 
       // Start playhead timeline & any existing project tracks right at the Beat F + N downbeat (recordingStartPlayhead)!
-      // Running audio.play(downbeatCtxTime) even on 0-track takes animates the live playhead and dynamically extends the 30s timeline runway.
-      if (Math.abs((audio.playheadPosition || 0) - recordingStartPlayhead) > 0.001) {
-        audio.seek(recordingStartPlayhead, { allowDuringRecording: true });
+      // In Practice Sync dry-run mode, skip playing existing tracks and auto-finish right after the 4 sync taps!
+      if (!isPracticeSyncDryRun) {
+        if (Math.abs((audio.playheadPosition || 0) - recordingStartPlayhead) > 0.001) {
+          audio.seek(recordingStartPlayhead, { allowDuringRecording: true });
+        }
+        audio.play(downbeatCtxTime);
       }
-      audio.play(downbeatCtxTime);
 
-      if (hudRecStatusText) hudRecStatusText.textContent = 'SYNC';
+      startHudStageCoach({
+        ctx: recAudioCtx,
+        beat1CtxTime,
+        dt,
+        firstBeat,
+        numBeats,
+        isSyncMode: true,
+        isPracticeDryRun: isPracticeSyncDryRun
+      });
+
+      if (hudRecStatusText) hudRecStatusText.textContent = isPracticeSyncDryRun ? 'TEST' : 'SYNC';
       if (hudTimer) hudTimer.textContent = '00:00.0';
 
       recDiag('REC_NANODAW_SYNC_BEGIN', {
         mode: 'synth',
+        isPracticeSyncDryRun,
         tempo,
         firstBeat,
         numBeats,
@@ -8300,22 +8404,33 @@ document.addEventListener('DOMContentLoaded', async () => {
         forcePersist: true
       });
 
-      // Transition to live take recording on the downbeat of Beat F + N!
       const downbeatDelayMs = (downbeatCtxTime - (recAudioCtx ? recAudioCtx.currentTime : nowAfterAttach)) * 1000;
-      scheduleSessionTimer(() => {
-        recordingState = 'recording_take';
-        takeStartTime = performance.now();
-        startHudTimer();
-        if (!session.warnedMissedBeat && hudRecStatusText) {
-          hudRecStatusText.textContent = 'REC';
-        }
-        recDiag('REC_SYNTH_SYNC_TAKE_DOWNBEAT', {
-          takeStartBeat: preTakeBeats + 1,
-          ctxTime: recAudioCtx ? Number(recAudioCtx.currentTime.toFixed(4)) : null,
-          scheduledDownbeatTime: Number(downbeatCtxTime.toFixed(4)),
-          prerollSamples: pass2AudioStore.totalSamples
-        }, { forcePersist: true });
-      }, downbeatDelayMs);
+      if (isPracticeSyncDryRun) {
+        // Auto-stop dry run ~220ms after the Beat F+N downbeat so all N sync taps (including Bluetooth latency) are captured & scored!
+        const estRtSec = estimateRoundTripAudioLatencySec(recAudioCtx, activeRecordingInputLatencySec, activeRecordingDeviceLabel);
+        const dryRunStopDelayMs = Math.max(100, downbeatDelayMs + Math.round((Math.min(0.65, estRtSec) + 0.24) * 1000));
+        scheduleSessionTimer(() => {
+          if (isRecording && isPracticeSyncDryRun) {
+            stopRecording();
+          }
+        }, dryRunStopDelayMs);
+      } else {
+        // Transition to live take recording on the downbeat of Beat F + N!
+        scheduleSessionTimer(() => {
+          recordingState = 'recording_take';
+          takeStartTime = performance.now();
+          startHudTimer();
+          if (!session.warnedMissedBeat && hudRecStatusText) {
+            hudRecStatusText.textContent = 'REC';
+          }
+          recDiag('REC_SYNTH_SYNC_TAKE_DOWNBEAT', {
+            takeStartBeat: preTakeBeats + 1,
+            ctxTime: recAudioCtx ? Number(recAudioCtx.currentTime.toFixed(4)) : null,
+            scheduledDownbeatTime: Number(downbeatCtxTime.toFixed(4)),
+            prerollSamples: pass2AudioStore.totalSamples
+          }, { forcePersist: true });
+        }, downbeatDelayMs);
+      }
     }
 
     startRecordingWatchdog();
@@ -8848,6 +8963,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       audio.setPlaybackAudioSession();
       cleanupRecordingNodes({ closeModal: false });
+      restoreTemporaryRecordingMutes();
+      restoreActiveRetakeOnAbort();
+      isPracticeSyncDryRun = false;
       if (!audio.isPlaying) releaseWakeLock();
       showToast(`Microphone error: ${err.message}`, 'error', 4500);
     }
@@ -8900,6 +9018,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     clearActiveSyncTimers();
 
     const startPreludeTime = recAudioCtx.currentTime + 0.35;
+    startHudStageCoach({
+      ctx: recAudioCtx,
+      beat1CtxTime: startPreludeTime,
+      dt,
+      firstBeat: 5,
+      numBeats: 0,
+      isSyncMode: false,
+      isPracticeDryRun: false
+    });
     recDiag('REC_STD_PRELUDE_START', {
       tempoBpm: tempo,
       dtSec: Number(dt.toFixed(4)),
@@ -9070,6 +9197,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     };
 
+    const isDryRunSnap = Boolean(isPracticeSyncDryRun);
+    isPracticeSyncDryRun = false;
+    restoreTemporaryRecordingMutes();
+
     const stopCtx = {
       startPlayheadSnap,
       useInternalGainSnap,
@@ -9084,10 +9215,17 @@ document.addEventListener('DOMContentLoaded', async () => {
       isStereoTake,
       streamAnomaliesSnap,
       stopStartPerf,
+      isDryRunSnap,
       logRecSessionEnd
     };
 
     try {
+      // Practice Sync Dry Run: Score the N sync taps & calibrate latency without adding any track!
+      if (isDryRunSnap && syncSessionSnapshot) {
+        await evaluatePracticeSyncDryRun(syncSessionSnapshot, stopCtx);
+        return;
+      }
+
       // Discard cleanly if stopped during pre-take count-in / sync preroll before the real downbeat (M7)
       if (syncSessionSnapshot && syncSessionSnapshot.mode === 'synth' && stateAtStop === 'sync_preroll') {
         const startBeatNum = syncSessionSnapshot.preTakeBeats + 1;
@@ -9096,6 +9234,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           capturedSamples: pass2AudioStore.totalSamples
         }, { level: 'info', forcePersist: true });
         logRecSessionEnd('stopped_during_preroll', { takeStartBeat: startBeatNum });
+        restoreActiveRetakeOnAbort();
         audio.seek(startPlayheadSnap, { allowDuringRecording: true });
         showToast(`Stopped before beat ${startBeatNum} downbeat — take discarded.`, 'info', 3500);
         return;
@@ -9106,6 +9245,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           capturedSamples: pass2AudioStore.totalSamples
         }, { level: 'info', forcePersist: true });
         logRecSessionEnd('stopped_during_prelude', { capturedSamples: pass2AudioStore.totalSamples });
+        restoreActiveRetakeOnAbort();
         audio.seek(startPlayheadSnap, { allowDuringRecording: true });
         showToast('Stopped during count-in — take discarded.', 'info', 3500);
         return;
@@ -9141,14 +9281,20 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         if (!materialized) {
           logRecSessionEnd('too_short', { capturedSamples: pass2AudioStore.totalSamples });
+          restoreActiveRetakeOnAbort();
           audio.seek(startPlayheadSnap, { allowDuringRecording: true });
           showToast('Recording was too short to save.', 'info', 3500);
           return;
         }
 
-        recordedTakesCount++;
-        const takeName = `Recorded Take ${recordedTakesCount}`;
-        audio.addRecordedTrackChunks(takeName, materialized.chunks, materialized.duration, startPlayheadSnap, '#ef4444');
+        const finalized = commitRecordedTakeOrReplaceRetake({
+          defaultNamePrefix: 'Recorded Take',
+          chunks: materialized.chunks,
+          duration: materialized.duration,
+          offsetSec: startPlayheadSnap,
+          preferredInsertIdx: null
+        });
+        const takeName = finalized.takeName;
 
         const totalStopDur = Number((performance.now() - stopStartPerf).toFixed(2));
         const takeDurationSec = Number(materialized.duration.toFixed(3));
@@ -9175,13 +9321,20 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
 
         const chTag = materialized.channels === 2 ? ' · Stereo' : '';
-        showToast(`Added "${takeName}" (${materialized.duration.toFixed(1)}s${chTag}) to project!`, 'success', 4000);
+        showToast(`${finalized.wasReplaced ? 'Replaced' : 'Added'} "${takeName}" (${materialized.duration.toFixed(1)}s${chTag})!`, 'success', 4000);
         audio.seek(startPlayheadSnap, { allowDuringRecording: true });
         timeline.render();
         timeline.renderWaveforms();
         timeline.updateInspectorPane();
         if (timeline.scrollToStart) timeline.scrollToStart();
+        showPostTakeReviewBar({
+          trackId: finalized.trackId,
+          trackName,
+          offsetSec: startPlayheadSnap,
+          durationSec: materialized.duration
+        });
       } else {
+        restoreActiveRetakeOnAbort();
         logRecSessionEnd('empty_capture', { capturedSamples: 0 });
       }
     } catch (procErr) {
@@ -9220,6 +9373,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       } catch (_) {}
 
       if (!salvaged) {
+        restoreActiveRetakeOnAbort();
         logRecSessionEnd('processing_error', { error: procErr && procErr.message ? procErr.message : String(procErr) });
         showToast(`Error processing recording: ${procErr && procErr.message ? procErr.message : procErr}`, 'error', 5500);
       }
@@ -9273,6 +9427,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (totalRawSamplesL < Math.round(sampleRate * 0.1)) {
       pass2AudioStore.reset(4);
       pass2AudioStoreR.reset(4);
+      restoreActiveRetakeOnAbort();
       logRecSessionEnd('too_short', { totalRawSamplesL });
       showToast('Recording was too short to save.', 'info', 3500);
       return;
@@ -9369,6 +9524,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (totalRawSamplesL <= fbTrim + Math.round(0.1 * sampleRate)) {
           pass2AudioStore.reset(4);
           pass2AudioStoreR.reset(4);
+          restoreActiveRetakeOnAbort();
           logRecSessionEnd('sync_missed_no_take_audio', { foundPeaks: takePeaksSec.length, numBeats });
           showToast(`Sync missed (${takePeaksSec.length}/${numBeats}) and no audio recorded after beat ${preTakeBeats + 1}.`, 'warning', 5500);
           return;
@@ -9421,6 +9577,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (totalRawSamplesL <= trimSamples + Math.round(0.1 * sampleRate)) {
         pass2AudioStore.reset(4);
         pass2AudioStoreR.reset(4);
+        restoreActiveRetakeOnAbort();
         logRecSessionEnd('stopped_before_downbeat_audio', { preTakeBeats });
         audio.seek(startPlayheadSnap, { allowDuringRecording: true });
         showToast(`Stopped before recording past beat ${preTakeBeats + 1} downbeat — nothing saved.`, 'info', 4000);
@@ -9452,16 +9609,23 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     if (!materialized) {
+      restoreActiveRetakeOnAbort();
       logRecSessionEnd('too_short_after_trim', { totalRawSamplesL, trimSamples });
       audio.seek(startPlayheadSnap, { allowDuringRecording: true });
       showToast('Recording was too short to save.', 'info', 3500);
       return;
     }
 
-    recordedTakesCount++;
-    const takeName = `Recorded Take ${recordedTakesCount}`;
-    const insertIdx = (isTrackMode && resolvedGuideIdx !== null && resolvedGuideIdx >= 0) ? (resolvedGuideIdx + 1) : null;
-    audio.addRecordedTrackChunks(takeName, materialized.chunks, materialized.duration, finalOffset, '#ef4444', insertIdx);
+    const defaultInsertIdx = (isTrackMode && resolvedGuideIdx !== null && resolvedGuideIdx >= 0) ? (resolvedGuideIdx + 1) : null;
+    const finalized = commitRecordedTakeOrReplaceRetake({
+      defaultNamePrefix: 'Recorded Take',
+      chunks: materialized.chunks,
+      duration: materialized.duration,
+      offsetSec: finalOffset,
+      preferredInsertIdx: defaultInsertIdx
+    });
+    const takeName = finalized.takeName;
+    const insertIdx = finalized.insertedIndex;
 
     audio.seek(startPlayheadSnap, { allowDuringRecording: true });
     timeline.render();
@@ -9481,6 +9645,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     timeline.updateInspectorPane();
     if (timeline.scrollToStart) timeline.scrollToStart();
+    showPostTakeReviewBar({
+      trackId: finalized.trackId,
+      trackName,
+      offsetSec: finalOffset,
+      durationSec: materialized.duration
+    });
 
     const chTag = materialized.channels === 2 ? ' (Stereo)' : '';
     if (isTrackMode) {
@@ -9536,12 +9706,20 @@ document.addEventListener('DOMContentLoaded', async () => {
       useInternalGain: useInternalGainSnap,
       streamAnomalies: streamAnomaliesSnap
     });
-    if (!materialized) return false;
+    if (!materialized) {
+      restoreActiveRetakeOnAbort();
+      return false;
+    }
 
-    recordedTakesCount++;
-    const takeName = `Recorded Take ${recordedTakesCount}`;
-    const insertIdx = (guideIdx !== null && guideIdx !== undefined && guideIdx >= 0) ? guideIdx + 1 : audio.tracks.length;
-    audio.addRecordedTrackChunks(takeName, materialized.chunks, materialized.duration, startPlayheadSnap, '#ef4444', insertIdx);
+    const defaultInsertIdx = (guideIdx !== null && guideIdx !== undefined && guideIdx >= 0) ? guideIdx + 1 : audio.tracks.length;
+    const finalized = commitRecordedTakeOrReplaceRetake({
+      defaultNamePrefix: 'Recorded Take',
+      chunks: materialized.chunks,
+      duration: materialized.duration,
+      offsetSec: startPlayheadSnap,
+      preferredInsertIdx: defaultInsertIdx
+    });
+    const takeName = finalized.takeName;
 
     const takeDurationSec = Number(materialized.duration.toFixed(3));
     recDiag('REC_NANODAW_SYNC_FALLBACK_ADDED', {
@@ -9567,6 +9745,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     timeline.render();
     timeline.renderWaveforms();
     timeline.updateInspectorPane();
+    showPostTakeReviewBar({
+      trackId: finalized.trackId,
+      trackName,
+      offsetSec: startPlayheadSnap,
+      durationSec: materialized.duration
+    });
     return true;
   }
 
@@ -9716,73 +9900,1013 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
 
-      isRecordingStarting = true;
-      syncRecordingBusyFlag();
-      hideGuideTrackEmptyHintPopup(true);
-      disarmVuPermBanner();
-      invalidateDialogEngineReady();
-      disposeReusableEnumeratedStream();
-      if (typeof audio.stopDialogSilenceLoop === 'function') {
-        audio.stopDialogSilenceLoop();
-      }
-
-      // 1. Immediate visual feedback on the button
-      btnStartRecordingAction.textContent = '⏳ Initializing...';
-      btnStartRecordingAction.disabled = true;
-
-      // 2. Transfer active VU stream to recStream ONLY if it matches selected device AND satisfies selected channel count! (M3)
-      const sel = parseChannelSelection(recordChannelSelect ? recordChannelSelect.value : 'mono:0');
-      const selectedDevId = recordDeviceSelect ? recordDeviceSelect.value : '';
-      const vuStreamLive = Boolean(vuStream && vuStream.active && vuStream.getAudioTracks().length > 0 && vuStream.getAudioTracks()[0].readyState === 'live');
-      const vuTrackDevId = vuStreamLive ? (vuStream.getAudioTracks()[0].getSettings?.()?.deviceId || '') : '';
-      const vuMatchesDevice = !selectedDevId || !vuTrackDevId || selectedDevId === 'default' || vuTrackDevId === selectedDevId;
-      const canTransferVuStream = vuStreamLive && vuMatchesDevice && (getStreamActualChannels(vuStream) >= sel.neededChannels);
-      recDiag('REC_START_BTN_CLICK', {
-        channelSelection: sel,
-        transferredVuStream: canTransferVuStream,
-        vuStreamChannels: vuStreamLive ? getStreamActualChannels(vuStream) : 0,
-        vuStreamSpec: vuStreamLive ? inspectMediaStream(vuStream) : null,
-        ctx: inspectAudioCtx(audio.audioCtx)
-      }, { forcePersist: true });
-
-      if (canTransferVuStream) {
-        recStream = vuStream;
-        vuStream = null;
-        stopVUMonitor(true);
-      } else {
-        stopVUMonitor(false);
-      }
-
-      // 3. Close the modal
-      if (recordSetupModal) {
-        recordSetupModal.classList.add('hidden');
-        recordSetupModal.style.display = 'none';
-      }
-
-      // 4. Immediate visual feedback: Show recording HUD with SYNC/REC badge, initial (F - 1) green triangles & wide Stop button!
-      setTransportRecordingUI(true);
-      if (recordingHUD) {
-        recordingHUD.classList.remove('hidden');
-        recordingHUD.style.display = 'flex';
-      }
-      const isSyncEnabled = record2PassSync ? record2PassSync.checked : true;
-      if (hudRecStatusText) {
-        hudRecStatusText.textContent = isSyncEnabled ? 'SYNC' : 'REC';
-      }
-      if (hudTimer) {
-        hudTimer.textContent = '00:00.0';
-      }
-      if (isSyncEnabled) {
-        const fInit = Math.max(1, Math.min(64, parseInt(syncTrackFirstBeat?.value, 10) || 5));
-        initHudPreSyncTriangles(fInit - 1);
-      } else {
-        initHudPreSyncTriangles(4);
-      }
-
-      // 5. Kick off recording flow
-      startRecordingFlow();
+      beginModalRecordingStart({ practiceDryRun: false });
     });
   }
+
+  function beginModalRecordingStart({ practiceDryRun = false } = {}) {
+    isPracticeSyncDryRun = Boolean(practiceDryRun);
+    dismissPostTakeReviewBar();
+    activeRetakeSession = (!isPracticeSyncDryRun && pendingRetakeTarget) ? { ...pendingRetakeTarget } : null;
+    if (isPracticeSyncDryRun) {
+      restorePendingRetakeTargetOnCancel();
+    } else {
+      pendingRetakeTarget = null;
+    }
+
+    // Apply temporary "Mute existing tracks for this take" override if checked
+    const muteBackingEl = document.getElementById('recordMuteBackingTracks');
+    if (!isPracticeSyncDryRun && muteBackingEl && muteBackingEl.checked && audio.tracks && audio.tracks.length > 0) {
+      activeBackingMuteSnapshot = [];
+      for (let i = 0; i < audio.tracks.length; i++) {
+        const t = audio.tracks[i];
+        if (!t || (activeRetakeSession && t.trackId === activeRetakeSession.trackId)) continue;
+        const wasMuted = Boolean(state.tracksState[i]?.mute);
+        activeBackingMuteSnapshot.push({ trackId: t.trackId, prevMuted: wasMuted });
+        if (!wasMuted) {
+          state.toggleTrackMute(i);
+        }
+      }
+    } else {
+      activeBackingMuteSnapshot = null;
+    }
+
+    isRecordingStarting = true;
+    syncRecordingBusyFlag();
+    hideGuideTrackEmptyHintPopup(true);
+    disarmVuPermBanner();
+    invalidateDialogEngineReady();
+    disposeReusableEnumeratedStream();
+    if (typeof audio.stopDialogSilenceLoop === 'function') {
+      audio.stopDialogSilenceLoop();
+    }
+
+    // 1. Immediate visual feedback on the button
+    if (btnStartRecordingAction) {
+      btnStartRecordingAction.textContent = '⏳ Initializing...';
+      btnStartRecordingAction.disabled = true;
+    }
+    const btnPracticeEl = document.getElementById('btnPracticeSyncDryRun');
+    if (btnPracticeEl) btnPracticeEl.disabled = true;
+
+    // 2. Transfer active VU stream to recStream ONLY if it matches selected device AND satisfies selected channel count! (M3)
+    const sel = parseChannelSelection(recordChannelSelect ? recordChannelSelect.value : 'mono:0');
+    const selectedDevId = recordDeviceSelect ? recordDeviceSelect.value : '';
+    const vuStreamLive = Boolean(vuStream && vuStream.active && vuStream.getAudioTracks().length > 0 && vuStream.getAudioTracks()[0].readyState === 'live');
+    const vuTrackDevId = vuStreamLive ? (vuStream.getAudioTracks()[0].getSettings?.()?.deviceId || '') : '';
+    const vuMatchesDevice = !selectedDevId || !vuTrackDevId || selectedDevId === 'default' || vuTrackDevId === selectedDevId;
+    const canTransferVuStream = vuStreamLive && vuMatchesDevice && (getStreamActualChannels(vuStream) >= sel.neededChannels);
+    recDiag('REC_START_BTN_CLICK', {
+      practiceDryRun: isPracticeSyncDryRun,
+      channelSelection: sel,
+      transferredVuStream: canTransferVuStream,
+      vuStreamChannels: vuStreamLive ? getStreamActualChannels(vuStream) : 0,
+      vuStreamSpec: vuStreamLive ? inspectMediaStream(vuStream) : null,
+      ctx: inspectAudioCtx(audio.audioCtx)
+    }, { forcePersist: true });
+
+    if (canTransferVuStream) {
+      recStream = vuStream;
+      vuStream = null;
+      stopVUMonitor(true);
+    } else {
+      stopVUMonitor(false);
+    }
+
+    // 3. Close the modal
+    if (recordSetupModal) {
+      recordSetupModal.classList.add('hidden');
+      recordSetupModal.style.display = 'none';
+    }
+
+    // 4. Immediate visual feedback: Show recording HUD with SYNC/REC badge, initial (F - 1) green triangles & wide Stop button!
+    setTransportRecordingUI(true);
+    if (recordingHUD) {
+      recordingHUD.classList.remove('hidden');
+      recordingHUD.style.display = 'flex';
+    }
+    const isSyncEnabled = record2PassSync ? record2PassSync.checked : true;
+    if (hudRecStatusText) {
+      hudRecStatusText.textContent = isPracticeSyncDryRun ? 'TEST' : (isSyncEnabled ? 'SYNC' : 'REC');
+    }
+    if (hudTimer) {
+      hudTimer.textContent = '00:00.0';
+    }
+    if (isSyncEnabled) {
+      const fInit = Math.max(1, Math.min(64, parseInt(syncTrackFirstBeat?.value, 10) || 5));
+      initHudPreSyncTriangles(fInit - 1);
+    } else {
+      initHudPreSyncTriangles(4);
+    }
+
+    // 5. Kick off recording flow
+    startRecordingFlow();
+  }
+
+  // =========================================================================
+  // NANOdaw Alpha (a1) UX Controllers:
+  // - Empty-State Studio Launchpad, Header + New & ? Guide Light-Dismiss Dialog
+  // - Record Dialog Smart Assistants (Sequence Preview, Tap Tempo, Headphones/BT, Overdubs, <details>)
+  // - Beat-Synced Arrow-to-Target (Beat 5 Hit) & Concentric Outward Ripples (Beat 6+) Stage Coach
+  // - Practice Sync Dry Run, Post-Take Review Bar & Non-Destructive In-Place ↻ Re-record
+  // =========================================================================
+  const btnHeaderNew = document.getElementById('btnHeaderNew');
+  const btnHeaderGuide = document.getElementById('btnHeaderGuide');
+  const studioGuideDialog = document.getElementById('studioGuideDialog');
+  const btnCloseStudioGuide = document.getElementById('btnCloseStudioGuide');
+  const btnGuideGotIt = document.getElementById('btnGuideGotIt');
+  const btnGuidePracticeSync = document.getElementById('btnGuidePracticeSync');
+
+  const btnLaunchpadRecord = document.getElementById('btnLaunchpadRecord');
+  const btnLaunchpadPracticeSync = document.getElementById('btnLaunchpadPracticeSync');
+  const btnLaunchpadOpen = document.getElementById('btnLaunchpadOpen');
+  const btnLaunchpadDemo = document.getElementById('btnLaunchpadDemo');
+
+  const postTakeReviewBar = document.getElementById('postTakeReviewBar');
+  const postTakeLabel = document.getElementById('postTakeLabel');
+  const btnPostTakePlayReview = document.getElementById('btnPostTakePlayReview');
+  const postTakePlayBtnText = document.getElementById('postTakePlayBtnText');
+  const btnPostTakeRetake = document.getElementById('btnPostTakeRetake');
+  const btnPostTakeKeep = document.getElementById('btnPostTakeKeep');
+
+  const recordRetakeBanner = document.getElementById('recordRetakeBanner');
+  const recordRetakeBannerText = document.getElementById('recordRetakeBannerText');
+  const btnCancelRetakeTarget = document.getElementById('btnCancelRetakeTarget');
+  const recordHeadphoneBanner = document.getElementById('recordHeadphoneBanner');
+  const recordHpTitle = document.getElementById('recordHpTitle');
+  const recordHpDesc = document.getElementById('recordHpDesc');
+  const btnSwitchToBuiltInMic = document.getElementById('btnSwitchToBuiltInMic');
+  const btnAckHeadphones = document.getElementById('btnAckHeadphones');
+  const recordOverdubStrip = document.getElementById('recordOverdubStrip');
+  const recordOverdubSummaryText = document.getElementById('recordOverdubSummaryText');
+  const recordMuteBackingTracks = document.getElementById('recordMuteBackingTracks');
+  const syncSeqListenStep = document.getElementById('syncSeqListenStep');
+  const syncSeqTapStep = document.getElementById('syncSeqTapStep');
+  const syncSeqPlayStep = document.getElementById('syncSeqPlayStep');
+  const btnRecordTapTempo = document.getElementById('btnRecordTapTempo');
+  const recordAdvancedDetails = document.getElementById('recordAdvancedDetails');
+  const btnPracticeSyncDryRun = document.getElementById('btnPracticeSyncDryRun');
+
+  const hudStageCoach = document.getElementById('hudStageCoach');
+  const hudCoachPhasePill = document.getElementById('hudCoachPhasePill');
+  const hudCoachHeadline = document.getElementById('hudCoachHeadline');
+  const hudCoachCountBadge = document.getElementById('hudCoachCountBadge');
+  const hudCoachSubtext = document.getElementById('hudCoachSubtext');
+  const hudTargetArenaWrap = document.getElementById('hudTargetArenaWrap');
+  const hudFlightTrailActive = document.getElementById('hudFlightTrailActive');
+  const hudFlightBeatPips = document.getElementById('hudFlightBeatPips');
+  const hudFlyingArrow = document.getElementById('hudFlyingArrow');
+  const hudTargetAura = document.getElementById('hudTargetAura');
+  const hudImpactBurst = document.getElementById('hudImpactBurst');
+  const hudRippleRing1 = document.getElementById('hudRippleRing1');
+  const hudRippleRing2 = document.getElementById('hudRippleRing2');
+  const hudRippleRing3 = document.getElementById('hudRippleRing3');
+
+  // Light-dismiss Safari fallback for <dialog closedby="any"> (per modern-web-guidance light-dismiss-a-dialog)
+  if (studioGuideDialog && !('closedBy' in HTMLDialogElement.prototype)) {
+    studioGuideDialog.addEventListener('click', (event) => {
+      if (event.target !== studioGuideDialog) return;
+      const rect = studioGuideDialog.getBoundingClientRect();
+      const isDialogContent = (
+        rect.top <= event.clientY &&
+        event.clientY <= rect.top + rect.height &&
+        rect.left <= event.clientX &&
+        event.clientX <= rect.left + rect.width
+      );
+      if (isDialogContent) return;
+      studioGuideDialog.close();
+    });
+  }
+
+  function openStudioGuideModal() {
+    if (!studioGuideDialog) return;
+    studioGuideDialog.returnValue = '';
+    if (!studioGuideDialog.open && typeof studioGuideDialog.showModal === 'function') {
+      studioGuideDialog.showModal();
+    }
+  }
+
+  if (btnHeaderGuide) btnHeaderGuide.addEventListener('click', openStudioGuideModal);
+  if (btnCloseStudioGuide) btnCloseStudioGuide.addEventListener('click', () => studioGuideDialog?.close());
+  if (btnGuideGotIt) btnGuideGotIt.addEventListener('click', () => studioGuideDialog?.close());
+
+  if (btnHeaderNew) {
+    btnHeaderNew.addEventListener('click', () => {
+      if (isRecordingBusy()) {
+        showToast('Stop recording before starting a new project.', 'info', 2200);
+        return;
+      }
+      confirmDiscardUnsavedChanges(
+        { actionLabel: 'Discard & Start New', targetPhrase: 'start a new empty project' },
+        () => { performStartOver(); }
+      );
+    });
+  }
+
+  if (btnLaunchpadRecord) {
+    btnLaunchpadRecord.addEventListener('click', () => {
+      if (btnRecord) btnRecord.click();
+    });
+  }
+
+  function openRecordDialogForPracticeSync() {
+    if (studioGuideDialog && studioGuideDialog.open) studioGuideDialog.close();
+    if (record2PassSync) record2PassSync.checked = true;
+    if (guideModeSynth) guideModeSynth.checked = true;
+    if (!isRecordSetupModalOpen() && btnRecord) {
+      btnRecord.click();
+    } else {
+      updateRecordModalToggles();
+    }
+    showToast('Check your live VU meter, then tap "🎯 Practice Sync" at bottom-left!', 'info', 3600);
+  }
+
+  if (btnLaunchpadPracticeSync) btnLaunchpadPracticeSync.addEventListener('click', openRecordDialogForPracticeSync);
+  if (btnGuidePracticeSync) btnGuidePracticeSync.addEventListener('click', openRecordDialogForPracticeSync);
+
+  if (btnLaunchpadOpen) {
+    btnLaunchpadOpen.addEventListener('click', () => {
+      if (openFileDialogFn) openFileDialogFn('open');
+    });
+  }
+
+  if (btnLaunchpadDemo) {
+    btnLaunchpadDemo.addEventListener('click', () => {
+      if (isRecordingBusy()) return;
+      loadProjectFromUrl('demo.json', { preserveCurrentHash: false });
+    });
+  }
+
+  if (btnPracticeSyncDryRun) {
+    btnPracticeSyncDryRun.addEventListener('click', () => {
+      if (!canStartRecordingFromModal()) {
+        syncStartRecordingButtonState();
+        return;
+      }
+      if (record2PassSync && !record2PassSync.checked) {
+        record2PassSync.checked = true;
+        updateRecordModalToggles();
+      }
+      beginModalRecordingStart({ practiceDryRun: true });
+    });
+  }
+
+  // --- Record Dialog Dynamic Beat Sequence Preview, Tap Tempo, Headphones/BT, Overdubs & <details> ---
+  function updateSyncSequencePreview() {
+    const firstBeat = Math.max(1, Math.min(64, parseInt(syncTrackFirstBeat?.value, 10) || 5));
+    const numBeats = Math.max(1, Math.min(16, parseInt(syncTrackNumBeats?.value, 10) || 4));
+    const listenCount = firstBeat - 1;
+    const listenArrowEl = syncSeqListenStep ? syncSeqListenStep.nextElementSibling : null;
+    if (syncSeqListenStep) {
+      syncSeqListenStep.hidden = listenCount <= 0;
+      if (listenCount > 0) {
+        const rangeStr = listenCount === 1 ? 'Beat 1' : `Beats 1\u2013${listenCount}`;
+        syncSeqListenStep.textContent = `\uD83D\uDC42 ${rangeStr}: Listen`;
+      }
+    }
+    if (listenArrowEl && listenArrowEl.classList.contains('sync-seq-arrow')) {
+      listenArrowEl.hidden = listenCount <= 0;
+    }
+    if (syncSeqTapStep) {
+      const tapRange = numBeats === 1 ? `Beat ${firstBeat}` : `Beats ${firstBeat}\u2013${firstBeat + numBeats - 1}`;
+      syncSeqTapStep.textContent = `\uD83C\uDFAF ${tapRange}: Tap mic ${numBeats}\u00D7`;
+    }
+    if (syncSeqPlayStep) {
+      syncSeqPlayStep.textContent = `\uD83D\uDD34 Beat ${firstBeat + numBeats}: Play!`;
+    }
+  }
+
+  [syncTrackFirstBeat, syncTrackNumBeats].forEach((inp) => {
+    if (!inp) return;
+    inp.addEventListener('input', () => {
+      updateSyncSequencePreview();
+      if (typeof refreshPeakTriangleShades === 'function') refreshPeakTriangleShades();
+    });
+    inp.addEventListener('change', () => {
+      updateSyncSequencePreview();
+      if (typeof refreshPeakTriangleShades === 'function') refreshPeakTriangleShades();
+    });
+  });
+
+  let recTapTempoStamps = [];
+  if (btnRecordTapTempo) {
+    btnRecordTapTempo.addEventListener('click', () => {
+      const now = performance.now();
+      if (recTapTempoStamps.length > 0 && (now - recTapTempoStamps[recTapTempoStamps.length - 1]) > 2400) {
+        recTapTempoStamps = [];
+      }
+      recTapTempoStamps.push(now);
+      if (recTapTempoStamps.length > 6) recTapTempoStamps.shift();
+      if (recTapTempoStamps.length >= 2) {
+        let sum = 0;
+        for (let i = 1; i < recTapTempoStamps.length; i++) {
+          sum += (recTapTempoStamps[i] - recTapTempoStamps[i - 1]);
+        }
+        const avgMs = sum / (recTapTempoStamps.length - 1);
+        const bpm = Math.max(30, Math.min(260, Math.round(60000 / Math.max(150, avgMs))));
+        if (syncSynthTempo) {
+          syncSynthTempo.value = String(bpm);
+          commitRecordModalTempoInput(syncSynthTempo, { normalizeInputValue: true });
+        } else {
+          state.setProjectTempoAndMeter(bpm);
+          syncRecordModalTemposFromProject();
+        }
+        btnRecordTapTempo.textContent = `${bpm} BPM`;
+      } else {
+        btnRecordTapTempo.textContent = 'Tap again...';
+      }
+    });
+  }
+
+  function findBuiltInMicOptionId() {
+    if (!recordDeviceSelect) return '';
+    for (const opt of Array.from(recordDeviceSelect.options)) {
+      const raw = deviceRawLabelById.get(opt.value) || opt.textContent || '';
+      const flags = classifyInputDeviceLabel(raw);
+      if (flags.isInternal || (!flags.isBt && !flags.isUsb)) {
+        return opt.value;
+      }
+    }
+    return '';
+  }
+
+  function updateRecordHeadphoneAssistant() {
+    if (!recordHeadphoneBanner) return;
+    const rawLabel = getSelectedDeviceRawLabel();
+    const flags = classifyInputDeviceLabel(rawLabel);
+    const hasHeadphoneOutLabel = Array.isArray(lastEnumeratedAudioOutputs) && lastEnumeratedAudioOutputs.some((lbl) => (
+      /headphone|headset|airpod|buds|earphone|earpod|usb|external|dac|scarlett|air\s*192|focusrite|behringer|steinberg|motu|presonus|bluetooth|wh-|wf-|bose/i.test(lbl)
+    ));
+    const builtInId = findBuiltInMicOptionId();
+
+    if (flags.isBt && builtInId && recordDeviceSelect && recordDeviceSelect.value !== builtInId) {
+      recordHeadphoneBanner.classList.remove('is-ok');
+      recordHeadphoneBanner.classList.add('is-warning');
+      if (recordHpTitle) recordHpTitle.textContent = 'Bluetooth headset mic active (16 kHz call quality)';
+      if (recordHpDesc) recordHpDesc.textContent = 'Keep Bluetooth for listening in your ears, and switch Input to Built-in Mic for full 44.1/48 kHz studio audio.';
+      if (btnSwitchToBuiltInMic) btnSwitchToBuiltInMic.hidden = false;
+      if (btnAckHeadphones) btnAckHeadphones.hidden = true;
+      return;
+    }
+
+    if (flags.isUsb || flags.isWiredHeadset || hasHeadphoneOutLabel || headphonesConfirmedSession) {
+      recordHeadphoneBanner.classList.remove('is-warning');
+      recordHeadphoneBanner.classList.add('is-ok');
+      if (recordHpTitle) {
+        recordHpTitle.textContent = flags.isUsb
+          ? 'USB Audio Interface ready'
+          : (flags.isWiredHeadset ? 'Wired headset active — zero speaker bleed' : 'Headphones ready — zero speaker bleed');
+      }
+      if (recordHpDesc) {
+        recordHpDesc.textContent = 'Click & backing tracks stay isolated in your headphones for clean beat sync.';
+      }
+      if (btnSwitchToBuiltInMic) btnSwitchToBuiltInMic.hidden = true;
+      if (btnAckHeadphones) btnAckHeadphones.hidden = true;
+      return;
+    }
+
+    recordHeadphoneBanner.classList.remove('is-ok');
+    recordHeadphoneBanner.classList.add('is-warning');
+    if (recordHpTitle) recordHpTitle.textContent = 'Connect headphones before recording';
+    if (recordHpDesc) recordHpDesc.textContent = 'Speaker clicks & backing tracks leaking into your mic can disrupt beat sync.';
+    if (btnSwitchToBuiltInMic) btnSwitchToBuiltInMic.hidden = true;
+    if (btnAckHeadphones) btnAckHeadphones.hidden = false;
+  }
+
+  if (btnAckHeadphones) {
+    btnAckHeadphones.addEventListener('click', () => {
+      headphonesConfirmedSession = true;
+      updateRecordHeadphoneAssistant();
+    });
+  }
+
+  if (btnSwitchToBuiltInMic && recordDeviceSelect) {
+    btnSwitchToBuiltInMic.addEventListener('click', () => {
+      const builtInId = findBuiltInMicOptionId();
+      if (!builtInId) return;
+      recordDeviceSelect.value = builtInId;
+      recordDeviceSelect.dispatchEvent(new Event('change'));
+      showToast('Switched input to Built-in Mic (full quality) while keeping headphone playback!', 'success', 3400);
+    });
+  }
+
+  function updateRecordOverdubStrip() {
+    if (!recordOverdubStrip) return;
+    const totalTracks = audio.tracks ? audio.tracks.length : 0;
+    if (totalTracks === 0) {
+      recordOverdubStrip.hidden = true;
+      return;
+    }
+    recordOverdubStrip.hidden = false;
+    const muteAllForTake = Boolean(recordMuteBackingTracks && recordMuteBackingTracks.checked);
+    const hasAnySolo = state.tracksState.some(s => s && s.solo);
+    const audibleNames = [];
+    for (let i = 0; i < totalTracks; i++) {
+      const trk = audio.tracks[i];
+      if (!trk) continue;
+      if (pendingRetakeTarget && trk.trackId === pendingRetakeTarget.trackId) continue;
+      const st = state.tracksState[i] || { mute: false, solo: false };
+      const audible = hasAnySolo ? st.solo : !st.mute;
+      if (audible) audibleNames.push(state.project?.tracks?.[i]?.name || trk.name || `Track ${i + 1}`);
+    }
+
+    if (recordOverdubSummaryText) {
+      if (muteAllForTake || audibleNames.length === 0) {
+        recordOverdubSummaryText.textContent = '\uD83D\uDD07 Existing tracks muted during this take (click only)';
+      } else {
+        const preview = audibleNames.slice(0, 2).join(', ') + (audibleNames.length > 2 ? `\u2026` : '');
+        recordOverdubSummaryText.textContent = `\uD83C\uDFA7 Playing in headphones: ${audibleNames.length} track${audibleNames.length === 1 ? '' : 's'} (${preview})`;
+      }
+    }
+  }
+
+  if (recordMuteBackingTracks) {
+    recordMuteBackingTracks.addEventListener('change', updateRecordOverdubStrip);
+  }
+
+  const REC_ADV_OPEN_STORAGE_KEY = 'nanodaw_rec_adv_open_v1';
+  let userToggledRecAdv = false;
+  if (recordAdvancedDetails) {
+    try {
+      const savedOpen = localStorage.getItem(REC_ADV_OPEN_STORAGE_KEY);
+      if (savedOpen === '1') {
+        recordAdvancedDetails.open = true;
+        userToggledRecAdv = true;
+      }
+    } catch (_) {}
+    recordAdvancedDetails.addEventListener('toggle', () => {
+      userToggledRecAdv = true;
+      try {
+        localStorage.setItem(REC_ADV_OPEN_STORAGE_KEY, recordAdvancedDetails.open ? '1' : '0');
+      } catch (_) {}
+    });
+  }
+
+  function syncRecordAdvancedDrawerForDevice(devFlags, maxCh = 1) {
+    if (!recordAdvancedDetails) return;
+    const nonDefaultSync = (parseInt(syncTrackFirstBeat?.value, 10) || 5) !== 5 || (parseInt(syncTrackNumBeats?.value, 10) || 4) !== 4;
+    if ((devFlags && devFlags.isUsb) || maxCh >= 2 || nonDefaultSync) {
+      recordAdvancedDetails.open = true;
+    } else if (!userToggledRecAdv) {
+      recordAdvancedDetails.open = false;
+    }
+  }
+
+  // --- Non-Destructive In-Place ↻ Re-record & Post-Take Review Bar ---
+  function setTrackMutedByIndex(idx, shouldMute) {
+    if (idx < 0 || !state.tracksState[idx]) return;
+    if (Boolean(state.tracksState[idx].mute) !== Boolean(shouldMute)) {
+      state.toggleTrackMute(idx);
+    }
+  }
+
+  function updateRecordRetakeBanner() {
+    if (!recordRetakeBanner) return;
+    if (!pendingRetakeTarget) {
+      recordRetakeBanner.hidden = true;
+      return;
+    }
+    recordRetakeBanner.hidden = false;
+    if (recordRetakeBannerText) {
+      recordRetakeBannerText.textContent = `Re-recording "${pendingRetakeTarget.trackName}" \u2014 old take is auto-muted while you record and replaced when done (Cancel keeps old take).`;
+    }
+  }
+
+  function restorePendingRetakeTargetOnCancel() {
+    if (!pendingRetakeTarget) return;
+    const target = pendingRetakeTarget;
+    pendingRetakeTarget = null;
+    const idx = audio.tracks ? audio.tracks.findIndex(t => t && t.trackId === target.trackId) : -1;
+    if (idx >= 0) {
+      setTrackMutedByIndex(idx, target.prevMuted);
+    }
+    updateRecordRetakeBanner();
+    updateRecordOverdubStrip();
+    syncStartRecordingButtonState();
+  }
+
+  function restoreActiveRetakeOnAbort() {
+    if (!activeRetakeSession) return;
+    const target = activeRetakeSession;
+    activeRetakeSession = null;
+    const idx = audio.tracks ? audio.tracks.findIndex(t => t && t.trackId === target.trackId) : -1;
+    if (idx >= 0) {
+      setTrackMutedByIndex(idx, target.prevMuted);
+    }
+  }
+
+  function restoreTemporaryRecordingMutes() {
+    if (!Array.isArray(activeBackingMuteSnapshot) || activeBackingMuteSnapshot.length === 0) {
+      activeBackingMuteSnapshot = null;
+      return;
+    }
+    for (const item of activeBackingMuteSnapshot) {
+      const idx = audio.tracks ? audio.tracks.findIndex(t => t && t.trackId === item.trackId) : -1;
+      if (idx >= 0) {
+        setTrackMutedByIndex(idx, item.prevMuted);
+      }
+    }
+    activeBackingMuteSnapshot = null;
+  }
+
+  function commitRecordedTakeOrReplaceRetake({ defaultNamePrefix = 'Recorded Take', chunks, duration, offsetSec, preferredInsertIdx = null }) {
+    if (activeRetakeSession) {
+      const retake = activeRetakeSession;
+      activeRetakeSession = null;
+      const oldIdx = audio.tracks ? audio.tracks.findIndex(t => t && t.trackId === retake.trackId) : -1;
+      const insertAt = oldIdx >= 0 ? oldIdx : preferredInsertIdx;
+      const takeName = retake.trackName || `${defaultNamePrefix} ${++recordedTakesCount}`;
+      const color = retake.trackColor || '#ef4444';
+      const added = audio.addRecordedTrackChunks(takeName, chunks, duration, offsetSec, color, insertAt);
+      if (oldIdx >= 0) {
+        // Inserting at oldIdx shifted the old track down to oldIdx + 1 — delete old track cleanly!
+        audio.deleteTrack(oldIdx + 1);
+        state.selectTrack(oldIdx);
+      }
+      const actualIdx = audio.tracks.findIndex(t => t === added);
+      return {
+        takeName,
+        trackId: added ? added.trackId : null,
+        insertedIndex: actualIdx >= 0 ? actualIdx : (insertAt ?? 0),
+        wasReplaced: oldIdx >= 0
+      };
+    }
+
+    recordedTakesCount++;
+    const takeName = `${defaultNamePrefix} ${recordedTakesCount}`;
+    const added = audio.addRecordedTrackChunks(takeName, chunks, duration, offsetSec, '#ef4444', preferredInsertIdx);
+    const actualIdx = audio.tracks.findIndex(t => t === added);
+    return {
+      takeName,
+      trackId: added ? added.trackId : null,
+      insertedIndex: actualIdx >= 0 ? actualIdx : Math.max(0, audio.tracks.length - 1),
+      wasReplaced: false
+    };
+  }
+
+  if (btnCancelRetakeTarget) {
+    btnCancelRetakeTarget.addEventListener('click', () => {
+      restorePendingRetakeTargetOnCancel();
+      showToast('Switched to recording onto a new track.', 'info', 2200);
+    });
+  }
+
+  timeline.onRequestRetakeTrack = (trackIndex) => {
+    if (isRecordingBusy()) {
+      showToast('Stop recording before starting a retake.', 'warning', 2500);
+      return;
+    }
+    const trk = audio.tracks?.[trackIndex];
+    const projTrk = state.project?.tracks?.[trackIndex];
+    if (!trk) return;
+
+    dismissPostTakeReviewBar();
+    restorePendingRetakeTargetOnCancel();
+
+    const startOffset = Math.max(0, Number(projTrk?.offset ?? trk.offset) || 0);
+    const prevMuted = Boolean(state.tracksState[trackIndex]?.mute);
+    pendingRetakeTarget = {
+      trackId: trk.trackId,
+      trackIndex,
+      trackName: projTrk?.name || trk.name || `Track ${trackIndex + 1}`,
+      trackColor: projTrk?.color || trk.color || '#ef4444',
+      startOffset,
+      prevMuted
+    };
+
+    if (!prevMuted) {
+      setTrackMutedByIndex(trackIndex, true);
+    }
+    audio.seek(startOffset);
+    if (!isRecordSetupModalOpen() && btnRecord) {
+      btnRecord.click();
+    } else {
+      updateRecordModalToggles();
+    }
+  };
+
+  function showPostTakeReviewBar({ trackId, trackName, offsetSec, durationSec }) {
+    lastCompletedTakeMeta = {
+      trackId,
+      trackName,
+      offsetSec: Math.max(0, Number(offsetSec) || 0),
+      durationSec: Math.max(0, Number(durationSec) || 0)
+    };
+    if (!postTakeReviewBar) return;
+    if (postTakeLabel) {
+      postTakeLabel.textContent = `Recorded "${trackName}" (${lastCompletedTakeMeta.durationSec.toFixed(1)}s)`;
+    }
+    if (postTakePlayBtnText) {
+      postTakePlayBtnText.textContent = 'Play Review';
+    }
+    postTakeReviewBar.hidden = false;
+  }
+
+  dismissPostTakeReviewBar = () => {
+    lastCompletedTakeMeta = null;
+    if (postTakeReviewBar) postTakeReviewBar.hidden = true;
+  };
+
+  if (btnPostTakePlayReview) {
+    btnPostTakePlayReview.addEventListener('click', () => {
+      if (!lastCompletedTakeMeta || isRecordingBusy()) return;
+      if (audio.isPlaying) {
+        audio.stop();
+        if (postTakePlayBtnText) postTakePlayBtnText.textContent = 'Play Review';
+      } else {
+        const reviewStart = Math.max(0, lastCompletedTakeMeta.offsetSec - 1.0);
+        audio.seek(reviewStart);
+        audio.play();
+        if (postTakePlayBtnText) postTakePlayBtnText.textContent = 'Stop Review';
+      }
+    });
+  }
+
+  audio.on('playback_stopped', () => {
+    if (postTakePlayBtnText && postTakeReviewBar && !postTakeReviewBar.hidden) {
+      postTakePlayBtnText.textContent = 'Play Review';
+    }
+  });
+
+  if (btnPostTakeRetake) {
+    btnPostTakeRetake.addEventListener('click', () => {
+      if (!lastCompletedTakeMeta || isRecordingBusy()) return;
+      const meta = { ...lastCompletedTakeMeta };
+      dismissPostTakeReviewBar();
+      if (audio.isPlaying) audio.stop();
+      const idx = audio.tracks ? audio.tracks.findIndex(t => t && t.trackId === meta.trackId) : -1;
+      if (idx >= 0) {
+        audio.deleteTrack(idx);
+      }
+      audio.seek(meta.offsetSec);
+      timeline.render();
+      timeline.updateInspectorPane();
+      if (btnRecord) btnRecord.click();
+    });
+  }
+
+  if (btnPostTakeKeep) {
+    btnPostTakeKeep.addEventListener('click', () => {
+      dismissPostTakeReviewBar();
+    });
+  }
+
+  // --- Practice Sync Dry-Run Scorer (Evaluates N taps & calibrates latency without adding a track) ---
+  async function evaluatePracticeSyncDryRun(syncSession, stopCtx) {
+    const { mode, firstBeat, numBeats } = syncSession;
+    const { sampleRateSnap: sampleRate, isStereoTake, deviceLabelSnap, logRecSessionEnd } = stopCtx;
+    const totalRawSamplesL = pass2AudioStore.totalSamples;
+
+    let dt = syncSession.dt || (60 / (syncSession.tempo || 90));
+    let expFirstSec = (syncSession.expSyncBufferSec && syncSession.expSyncBufferSec.length > 0)
+      ? syncSession.expSyncBufferSec[0]
+      : (0.35 + (firstBeat - 1) * dt);
+
+    if (mode === 'track' && syncSession.guideTrackIdx !== null) {
+      const guideRes = await resolveGuideSyncTimelinePeaks(syncSession.guideTrackIdx, firstBeat, numBeats, syncSession.tempo || 90, stopCtx.startPlayheadSnap);
+      dt = guideRes.dt;
+      if (guideRes.peaksTimelineSec.length > 0) {
+        expFirstSec = Math.max(0, guideRes.peaksTimelineSec[0] - stopCtx.startPlayheadSnap);
+      }
+    }
+
+    const sliceL = pass2AudioStore.toFlatArray(0, totalRawSamplesL);
+    const sliceR = (isStereoTake && pass2AudioStoreR.totalSamples > 0)
+      ? pass2AudioStoreR.toFlatArray(0, Math.min(totalRawSamplesL, pass2AudioStoreR.totalSamples))
+      : null;
+    const pcm = (sliceR && sliceR.length > 0) ? combineStereoForPeakDetection(sliceL, sliceR) : sliceL;
+    const det = detectSyncTapPeaks(pcm, sampleRate, expFirstSec, dt, numBeats, getPeakThresholdLinear());
+    const found = det.peaksSec.length;
+
+    if (found === numBeats) {
+      let latSum = 0;
+      for (let k = 0; k < numBeats; k++) {
+        const expK = (syncSession.expSyncBufferSec && syncSession.expSyncBufferSec[k] !== undefined)
+          ? syncSession.expSyncBufferSec[k]
+          : (expFirstSec + k * dt);
+        latSum += (det.peaksSec[k] - expK);
+      }
+      const meanLatSec = latSum / numBeats;
+      if (mode === 'synth' && meanLatSec > 0.005 && meanLatSec < 1.25) {
+        saveCalibratedDeviceLatencySec(deviceLabelSnap, meanLatSec);
+      }
+      const latMs = Math.max(0, Math.round(meanLatSec * 1000));
+      logRecSessionEnd('practice_sync_locked', { found, numBeats, measuredLatencyMs: latMs });
+      showToast(`\uD83C\uDFAF Practice Sync Locked! ${numBeats}/${numBeats} taps detected (${latMs} ms delay calibrated) \u2014 ready to record!`, 'success', 5600);
+    } else {
+      logRecSessionEnd('practice_sync_incomplete', { found, numBeats });
+      showToast(`Practice Sync detected ${found} of ${numBeats} taps. Tap sharper/closer to your mic or drag the VU threshold slider down.`, 'warning', 6200);
+    }
+    audio.seek(stopCtx.startPlayheadSnap, { allowDuringRecording: true });
+  }
+
+  // --- Beat-Synced Arrow-to-Target & Outward Concentric Ripple Stage Coach (#hudStageCoach) ---
+  const HUD_ARROW_START_X = 36;
+  const HUD_TARGET_X = 222;
+  const HUD_CENTER_Y = 29;
+
+  function buildHudFlightWaypoints(listenBeats) {
+    if (!hudFlightBeatPips) return [];
+    hudFlightBeatPips.innerHTML = '';
+    const pips = [];
+    const count = Math.max(0, listenBeats | 0);
+    if (count === 0) return pips;
+
+    for (let b = 1; b <= count; b++) {
+      const frac = (b - 1) / count;
+      const x = HUD_ARROW_START_X + frac * (HUD_TARGET_X - HUD_ARROW_START_X);
+      const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      g.setAttribute('transform', `translate(${x.toFixed(2)}, ${HUD_CENTER_Y})`);
+
+      const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      dot.setAttribute('cx', '0');
+      dot.setAttribute('cy', '0');
+      dot.setAttribute('r', '3.2');
+      dot.setAttribute('fill', '#1e293b');
+      dot.setAttribute('stroke', 'rgba(148, 163, 184, 0.55)');
+      dot.setAttribute('stroke-width', '1.3');
+      g.appendChild(dot);
+
+      if (count <= 8) {
+        const lbl = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        lbl.setAttribute('x', '0');
+        lbl.setAttribute('y', '16');
+        lbl.setAttribute('text-anchor', 'middle');
+        lbl.setAttribute('fill', 'rgba(148, 163, 184, 0.72)');
+        lbl.setAttribute('font-size', '8.5');
+        lbl.setAttribute('font-weight', '700');
+        lbl.setAttribute('font-family', 'JetBrains Mono, monospace');
+        lbl.textContent = String(b);
+        g.appendChild(lbl);
+      }
+
+      hudFlightBeatPips.appendChild(g);
+      pips.push({ dot, beatNum: b });
+    }
+    return pips;
+  }
+
+  function resetHudRippleRings() {
+    [hudRippleRing1, hudRippleRing2, hudRippleRing3, hudImpactBurst].forEach((ring) => {
+      if (ring) ring.setAttribute('opacity', '0');
+    });
+  }
+
+  function renderHudStageCoachAtBeat(beatFloat, sessionOverride = null) {
+    const sess = sessionOverride || hudCoachSession;
+    if (!sess || !hudStageCoach) return null;
+
+    const { firstBeat, numBeats, isSyncMode, isPracticeDryRun, reducedMotion } = sess;
+    const listenSpan = Math.max(0, firstBeat - 1);
+    const downbeatNum = firstBeat + numBeats;
+
+    // 1. Phase 1: LISTEN & FOCUS (Beats 1 .. F - 1, arrow flying closer and closer, hitting target right at Beat F!)
+    if (beatFloat < firstBeat) {
+      hudStageCoach.hidden = false;
+      if (hudTargetArenaWrap) hudTargetArenaWrap.hidden = false;
+      hudStageCoach.dataset.coachPhase = 'listen';
+      resetHudRippleRings();
+
+      const clampedBeat = Math.max(1, beatFloat);
+      const curIdx = listenSpan > 0 ? Math.min(listenSpan - 1, Math.floor(clampedBeat - 1)) : 0;
+      const withinBeat = listenSpan > 0 ? Math.max(0, Math.min(1, (clampedBeat - 1) - curIdx)) : 1;
+      // Beat-accented surge so the arrow visibly thrusts closer with each beat click while arriving at x=222 exactly at Beat F
+      const surgedWithin = 1 - Math.pow(1 - withinBeat, 1.65);
+      const progressU = listenSpan > 0
+        ? Math.max(0, Math.min(1, (curIdx + surgedWithin) / listenSpan))
+        : 1;
+
+      const arrowX = reducedMotion
+        ? (HUD_ARROW_START_X + ((listenSpan > 0 ? (curIdx / listenSpan) : 1) * (HUD_TARGET_X - HUD_ARROW_START_X)))
+        : (HUD_ARROW_START_X + progressU * (HUD_TARGET_X - HUD_ARROW_START_X));
+
+      if (hudFlyingArrow) {
+        hudFlyingArrow.setAttribute('transform', `translate(${arrowX.toFixed(2)}, ${HUD_CENTER_Y})`);
+      }
+      if (hudFlightTrailActive) {
+        hudFlightTrailActive.setAttribute('x2', arrowX.toFixed(2));
+      }
+      if (hudTargetAura) {
+        hudTargetAura.setAttribute('opacity', (0.28 + 0.64 * progressU).toFixed(3));
+      }
+
+      if (Array.isArray(sess.pips)) {
+        for (let i = 0; i < sess.pips.length; i++) {
+          const lit = (i <= curIdx && beatFloat >= 0.98);
+          sess.pips[i].dot.setAttribute('fill', lit ? '#38bdf8' : '#1e293b');
+          sess.pips[i].dot.setAttribute('stroke', lit ? '#bae6fd' : 'rgba(148, 163, 184, 0.55)');
+        }
+      }
+
+      const beatsRemaining = Math.max(1, Math.ceil(firstBeat - clampedBeat));
+      if (hudCoachPhasePill) {
+        hudCoachPhasePill.textContent = isSyncMode ? '1 \u00B7 LISTEN' : 'COUNT-IN';
+      }
+      if (hudCoachHeadline) {
+        hudCoachHeadline.textContent = isSyncMode
+          ? (beatsRemaining === 1
+              ? `GET READY \u2014 Tap mic on NEXT beat!`
+              : `Listen to the beat \u2014 arrow hits on Beat ${firstBeat}`)
+          : (beatsRemaining === 1 ? 'GET READY \u2014 Play on NEXT beat!' : 'Count-in \u2014 arrow hits on downbeat');
+      }
+      if (hudCoachCountBadge) {
+        hudCoachCountBadge.textContent = String(beatsRemaining);
+      }
+      if (hudCoachSubtext) {
+        hudCoachSubtext.textContent = isSyncMode
+          ? 'Don\u2019t tap yet \u2014 jump in right when the arrow strikes the target!'
+          : 'Feel the tempo \u2014 recording begins right when the arrow hits the target!';
+      }
+      return { phase: 'listen', arrowX, progressU, beatsRemaining };
+    }
+
+    // Lock arrow tip dead-center in bullseye (x = 222) from Beat F onwards!
+    if (hudFlyingArrow) {
+      hudFlyingArrow.setAttribute('transform', `translate(${HUD_TARGET_X}, ${HUD_CENTER_Y})`);
+    }
+    if (hudFlightTrailActive) {
+      hudFlightTrailActive.setAttribute('x2', String(HUD_TARGET_X));
+    }
+    if (hudTargetAura) {
+      hudTargetAura.setAttribute('opacity', '0.95');
+    }
+    if (Array.isArray(sess.pips)) {
+      for (let i = 0; i < sess.pips.length; i++) {
+        sess.pips[i].dot.setAttribute('fill', '#34d399');
+        sess.pips[i].dot.setAttribute('stroke', '#a7f3d0');
+      }
+    }
+
+    // 2. Phase 2: SYNC TAPS (Beats F .. F + N - 1)
+    //    - Beat F (5th beat): Arrow hits target bullseye with impact flash!
+    //    - Beat F + 1 (6th beat) onwards: Target's concentric circles expand outwards on EVERY beat!
+    if (isSyncMode && numBeats > 0 && beatFloat < downbeatNum) {
+      hudStageCoach.hidden = false;
+      if (hudTargetArenaWrap) hudTargetArenaWrap.hidden = false;
+      hudStageCoach.dataset.coachPhase = 'tap';
+
+      const tapRel = beatFloat - firstBeat; // 0..1 on Beat 5 (F), 1..2 on Beat 6 (F+1), 2..3 on Beat 7, 3..4 on Beat 8
+      const tapIdx = Math.min(numBeats - 1, Math.max(0, Math.floor(tapRel)));
+      const beatFrac = tapRel - Math.floor(tapRel); // 0.0 -> 1.0 within current beat
+
+      let rippleRadii = [0, 0, 0];
+      if (tapIdx === 0) {
+        // 5th beat (Beat F): Crisp bullseye arrow strike!
+        if (hudImpactBurst) {
+          const burstR = reducedMotion ? 14 : (5.5 + beatFrac * 20);
+          hudImpactBurst.setAttribute('r', burstR.toFixed(2));
+          hudImpactBurst.setAttribute('opacity', ((1 - beatFrac) * 0.96).toFixed(3));
+        }
+        [hudRippleRing1, hudRippleRing2, hudRippleRing3].forEach((rEl) => {
+          if (rEl) rEl.setAttribute('opacity', '0');
+        });
+      } else {
+        // 6th beat (Beat F + 1) onwards: Concentric target circles expand radially outwards with each beat!
+        if (hudImpactBurst) hudImpactBurst.setAttribute('opacity', '0');
+        const r1 = reducedMotion ? 9 : (6 + beatFrac * 21);
+        const r2 = reducedMotion ? 14 : (11.5 + beatFrac * 23);
+        const r3 = reducedMotion ? 19 : (17 + beatFrac * 25);
+        rippleRadii = [r1, r2, r3];
+        if (hudRippleRing1) {
+          hudRippleRing1.setAttribute('r', r1.toFixed(2));
+          hudRippleRing1.setAttribute('opacity', ((1 - beatFrac) * 0.95).toFixed(3));
+        }
+        if (hudRippleRing2) {
+          hudRippleRing2.setAttribute('r', r2.toFixed(2));
+          hudRippleRing2.setAttribute('opacity', ((1 - beatFrac) * 0.80).toFixed(3));
+        }
+        if (hudRippleRing3) {
+          hudRippleRing3.setAttribute('r', r3.toFixed(2));
+          hudRippleRing3.setAttribute('opacity', ((1 - beatFrac) * 0.62).toFixed(3));
+        }
+      }
+
+      if (hudCoachPhasePill) {
+        hudCoachPhasePill.textContent = isPracticeDryRun ? '2 \u00B7 PRACTICE TAP!' : '2 \u00B7 TAP MIC!';
+      }
+      if (hudCoachHeadline) {
+        hudCoachHeadline.textContent = `TAP / CLAP MIC ON BEAT! (${tapIdx + 1} of ${numBeats})`;
+      }
+      if (hudCoachCountBadge) {
+        hudCoachCountBadge.textContent = `${tapIdx + 1}/${numBeats}`;
+      }
+      if (hudCoachSubtext) {
+        hudCoachSubtext.textContent = sess.detectedTapCount > 0
+          ? `\u2713 Heard ${sess.detectedTapCount}/${numBeats} sync taps \u2014 keep tapping steady!`
+          : 'Tap sharply near your microphone right on each beat!';
+      }
+      return { phase: 'tap', arrowX: HUD_TARGET_X, tapIdx, beatNumber: firstBeat + tapIdx, rippleRadii };
+    }
+
+    // 3. Phase 3: TAKE DOWNBEAT (Beat F + N onwards -> PLAY / SING NOW!)
+    resetHudRippleRings();
+    if (isPracticeDryRun) {
+      hudStageCoach.dataset.coachPhase = 'tap';
+      if (hudCoachPhasePill) hudCoachPhasePill.textContent = 'VERIFYING';
+      if (hudCoachHeadline) hudCoachHeadline.textContent = 'Scoring your sync taps...';
+      if (hudCoachCountBadge) hudCoachCountBadge.textContent = `${sess.detectedTapCount}/${numBeats}`;
+      return { phase: 'practice_verify', arrowX: HUD_TARGET_X };
+    }
+
+    const beatsPastDownbeat = beatFloat - downbeatNum;
+    if (beatsPastDownbeat * sess.dt > 2.6) {
+      // Collapse stage coach after 2.6s into the active take so waveforms remain completely unobstructed
+      hudStageCoach.hidden = true;
+      return { phase: 'play_collapsed', arrowX: HUD_TARGET_X };
+    }
+
+    hudStageCoach.hidden = false;
+    if (hudTargetArenaWrap) hudTargetArenaWrap.hidden = true;
+    hudStageCoach.dataset.coachPhase = 'play';
+    if (hudCoachPhasePill) hudCoachPhasePill.textContent = '3 \u00B7 PLAY NOW!';
+    if (hudCoachHeadline) {
+      hudCoachHeadline.textContent = isSyncMode
+        ? 'PLAY / SING NOW! (Sync taps auto-trimmed)'
+        : 'RECORDING \u2014 PLAY / SING NOW!';
+    }
+    if (hudCoachCountBadge) hudCoachCountBadge.textContent = 'REC';
+    if (hudCoachSubtext) {
+      hudCoachSubtext.textContent = 'Live take in progress \u2014 press Stop when finished.';
+    }
+    return { phase: 'play', arrowX: HUD_TARGET_X };
+  }
+
+  function stopHudStageCoach() {
+    if (hudCoachRafId !== null) {
+      cancelAnimationFrame(hudCoachRafId);
+      hudCoachRafId = null;
+    }
+    hudCoachSession = null;
+    resetHudRippleRings();
+    if (hudStageCoach) {
+      hudStageCoach.hidden = true;
+    }
+  }
+
+  function notifyHudStageCoachTapDetected(detectedCount, totalCount) {
+    if (!hudCoachSession) return;
+    hudCoachSession.detectedTapCount = detectedCount;
+    if (hudCoachSubtext && hudStageCoach && hudStageCoach.dataset.coachPhase === 'tap') {
+      hudCoachSubtext.textContent = `\u2713 Heard ${detectedCount}/${totalCount} sync taps!`;
+    }
+  }
+
+  function startHudStageCoach({ ctx, beat1CtxTime, dt, firstBeat = 5, numBeats = 4, isSyncMode = true, isPracticeDryRun = false }) {
+    stopHudStageCoach();
+    if (!hudStageCoach) return;
+    const reducedMotion = Boolean(
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    );
+    const pips = buildHudFlightWaypoints(Math.max(0, firstBeat - 1));
+    const rawOutLat = ctx ? ((Number(ctx.outputLatency) || 0) + (Number(ctx.baseLatency) || 0)) : 0;
+    const visualLatSec = Math.min(0.42, Math.max(0, rawOutLat));
+
+    const sess = {
+      ctx,
+      beat1CtxTime,
+      dt: Math.max(0.15, Number(dt) || 0.5),
+      firstBeat: Math.max(1, firstBeat | 0),
+      numBeats: Math.max(0, numBeats | 0),
+      isSyncMode: Boolean(isSyncMode),
+      isPracticeDryRun: Boolean(isPracticeDryRun),
+      reducedMotion,
+      visualLatSec,
+      detectedTapCount: 0,
+      pips
+    };
+    hudCoachSession = sess;
+    hudStageCoach.hidden = false;
+    if (hudTargetArenaWrap) hudTargetArenaWrap.hidden = false;
+
+    const stepFrame = () => {
+      if (hudCoachSession !== sess || !isRecording) {
+        hudCoachRafId = null;
+        return;
+      }
+      const nowCtx = sess.ctx ? (sess.ctx.currentTime || 0) : sess.beat1CtxTime;
+      const heardSec = (nowCtx - sess.visualLatSec) - sess.beat1CtxTime;
+      const beatFloat = 1 + (heardSec / sess.dt);
+      const stateOut = renderHudStageCoachAtBeat(beatFloat, sess);
+      if (stateOut && stateOut.phase === 'play_collapsed') {
+        hudCoachRafId = null;
+        return;
+      }
+      hudCoachRafId = requestAnimationFrame(stepFrame);
+    };
+
+    renderHudStageCoachAtBeat(1.0, sess);
+    hudCoachRafId = requestAnimationFrame(stepFrame);
+  }
+
+  // Expose deterministic frame stepper for automated beat-by-beat verification
+  window.__nanodawTestCoach = {
+    startHudStageCoach,
+    renderHudStageCoachAtBeat,
+    stopHudStageCoach,
+    buildHudFlightWaypoints
+  };
+  updateSyncSequencePreview();
   if (recordSetupModal) {
     recordSetupModal.addEventListener('click', (e) => {
       if (e.target === recordSetupModal) {
@@ -10784,6 +11908,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       showToast('Stop recording before entering Wave Editing Mode.', 'warning', 3000);
       return;
     }
+    dismissPostTakeReviewBar();
     if (audio.isPlaying) {
       audio.stop();
     }

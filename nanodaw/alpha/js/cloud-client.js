@@ -582,6 +582,28 @@
     }
 
     function renderRecentCloudShortcuts() {
+      const launchpadCloudBtn = document.getElementById('btnLaunchpadResumeCloud');
+      const launchpadCloudTxt = document.getElementById('launchpadResumeCloudText');
+      if (launchpadCloudBtn) {
+        const latestProj = Boolean(currentUser) && !isNetworkOffline && cachedRecentProjects && cachedRecentProjects[0];
+        if (latestProj) {
+          launchpadCloudBtn.hidden = false;
+          launchpadCloudBtn.dataset.cloudProjectName = latestProj.name;
+          if (launchpadCloudTxt) {
+            launchpadCloudTxt.textContent = `\u2601 Resume "${latestProj.name}.nanodaw" \u2192`;
+          }
+          if (!launchpadCloudBtn._boundCloudResume) {
+            launchpadCloudBtn._boundCloudResume = true;
+            launchpadCloudBtn.addEventListener('click', () => {
+              const targetName = launchpadCloudBtn.dataset.cloudProjectName;
+              if (targetName) loadCloudProjectByName(targetName);
+            });
+          }
+        } else {
+          launchpadCloudBtn.hidden = true;
+        }
+      }
+
       if (!cloudRecentProjectsList) return;
       cloudRecentProjectsList.innerHTML = '';
       if (!currentUser) return;

@@ -32,17 +32,22 @@ class TimelineUI {
     this.activeWindow = null;
     this.rafWindowRenderId = null;
 
-    // Selected Track Pane DOM
+    // Selected Track Pane & Empty-State Launchpad DOM
+    this.selectedTrackPane = document.getElementById('selectedTrackPane');
+    this.studioLaunchpad = document.getElementById('studioLaunchpad');
     this.paneTrackDot = document.getElementById('paneTrackDot');
     this.paneTrackName = document.getElementById('paneTrackName');
     this.paneOffsetBadge = document.getElementById('paneOffsetBadge');
     this.paneBtnMute = document.getElementById('paneBtnMute');
     this.paneBtnSolo = document.getElementById('paneBtnSolo');
+    this.paneBtnRerecord = document.getElementById('paneBtnRerecord');
+    this.paneBtnDeleteTrack = document.getElementById('paneBtnDeleteTrack');
     this.paneVolSlider = document.getElementById('paneVolSlider');
     this.paneVolLabel = document.getElementById('paneVolLabel');
     this.paneVuMeter = document.getElementById('paneVuMeter');
     this.panePrevTrack = document.getElementById('panePrevTrack');
     this.paneNextTrack = document.getElementById('paneNextTrack');
+    this.onRequestRetakeTrack = null;
 
     // Dragging / Touch Interaction State
     this.isDraggingPlayhead = false;
@@ -534,9 +539,39 @@ class TimelineUI {
         this.state.selectTrack((current + 1) % total);
       });
     }
+    if (this.paneBtnDeleteTrack) {
+      this.paneBtnDeleteTrack.addEventListener('click', () => {
+        if (this.isRecordingLocked()) return;
+        const tracks = this.state.project?.tracks || [];
+        if (tracks.length === 0) return;
+        this.requestDeleteTrack(this.state.selectedTrackIndex);
+      });
+    }
+    if (this.paneBtnRerecord) {
+      this.paneBtnRerecord.addEventListener('click', () => {
+        if (this.isRecordingLocked()) return;
+        const tracks = this.state.project?.tracks || [];
+        if (tracks.length === 0) return;
+        if (typeof this.onRequestRetakeTrack === 'function') {
+          this.onRequestRetakeTrack(this.state.selectedTrackIndex);
+        }
+      });
+    }
+  }
+
+  updateEmptyLaunchpadVisibility() {
+    const tracks = this.state.project?.tracks || [];
+    const isEmpty = tracks.length === 0;
+    if (this.studioLaunchpad) {
+      this.studioLaunchpad.hidden = !isEmpty || this.isWaveEditMode;
+    }
+    if (this.selectedTrackPane && !this.isWaveEditMode) {
+      this.selectedTrackPane.hidden = isEmpty;
+    }
   }
 
   updateInspectorPane() {
+    this.updateEmptyLaunchpadVisibility();
     const idx = this.state.selectedTrackIndex;
     const tracks = this.state.project?.tracks || [];
     const track = tracks[idx];
@@ -557,6 +592,8 @@ class TimelineUI {
         this.paneBtnSolo.classList.remove('active');
         this.paneBtnSolo.disabled = true;
       }
+      if (this.paneBtnRerecord) this.paneBtnRerecord.disabled = true;
+      if (this.paneBtnDeleteTrack) this.paneBtnDeleteTrack.disabled = true;
       if (this.paneVolSlider) {
         this.paneVolSlider.value = 1.0;
         this.paneVolSlider.disabled = true;
@@ -569,6 +606,8 @@ class TimelineUI {
 
     if (this.paneBtnMute) this.paneBtnMute.disabled = false;
     if (this.paneBtnSolo) this.paneBtnSolo.disabled = false;
+    if (this.paneBtnRerecord) this.paneBtnRerecord.disabled = false;
+    if (this.paneBtnDeleteTrack) this.paneBtnDeleteTrack.disabled = false;
     if (this.paneVolSlider) this.paneVolSlider.disabled = false;
     if (this.panePrevTrack) this.panePrevTrack.disabled = tracks.length <= 1;
     if (this.paneNextTrack) this.paneNextTrack.disabled = tracks.length <= 1;
