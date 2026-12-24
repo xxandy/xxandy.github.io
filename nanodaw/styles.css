@@ -5644,7 +5644,7 @@ dialog::backdrop {
   perspective: 1100px;
   position: relative;
   z-index: 42;
-  height: 64px;
+  height: 70px;
   flex-shrink: 0;
   overflow: visible;
   background: #070b12;
@@ -5654,10 +5654,10 @@ dialog::backdrop {
 
 @media (max-width: 768px) {
   .nd-controls-flip-stage {
-    height: 60px;
+    height: 66px;
   }
   .nd-controls-flip-stage.is-edit-mode {
-    height: 108px;
+    height: 112px;
   }
 }
 
@@ -5687,7 +5687,7 @@ dialog::backdrop {
 
 .nd-controls-face-edit {
   transform: rotateX(180deg) translateZ(1px);
-  background: #0e1726;
+  background: #0e1929;
 }
 
 /* Continuous folder contour rising into straight-sided file-drawer tab */
@@ -5788,15 +5788,15 @@ dialog::backdrop {
 .nd-project-name-row {
   width: 239px;
   max-width: 100%;
-  height: 16px;
-  min-height: 16px;
+  height: 27px;
+  min-height: 27px;
   padding: 2px 0 0 12px;
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 500;
-  line-height: 1;
+  line-height: 1.45;
   letter-spacing: 0.015em;
   user-select: none;
   flex-shrink: 0;
@@ -5811,7 +5811,10 @@ dialog::backdrop {
 }
 
 .nd-project-name-trunc {
+  display: block;
   max-width: 100%;
+  line-height: 1.45;
+  padding-block: 1px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -5823,9 +5826,13 @@ dialog::backdrop {
   justify-content: flex-end;
   min-width: 0;
   max-width: 100%;
+  line-height: 1.45;
 }
 
 .nd-project-title-main {
+  display: inline-block;
+  line-height: 1.45;
+  padding-block: 1px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -5834,33 +5841,53 @@ dialog::backdrop {
 
 .nd-project-edit-suffix {
   flex-shrink: 0;
+  line-height: 1.45;
   font-weight: 600;
   color: rgba(103, 232, 249, 0.92);
 }
 
-/* Ensure Transport & Edit bars fit cleanly below the 16px project-name row on both 3D faces */
-.nd-controls-face .transport-bar {
+/* Ensure Transport & Edit bars sit cleanly below the 27px project-name row so the title is optically centered between folder line & buttons (ID specificity beats body.is-wave-edit-mode .transport-bar) */
+#ndControlsFlipStage .nd-controls-face .transport-bar {
   flex: 1;
-  min-height: 0;
-  height: 48px;
+  min-height: 43px;
+  height: 43px;
+  padding-top: 0;
+  padding-bottom: 6px;
+}
+
+#ndControlsFlipStage .nd-controls-face-edit .transport-bar {
+  background: #0e1929;
+  border-bottom-color: #253147;
 }
 
 @media (max-width: 768px) {
-  .nd-controls-face-play .transport-bar {
-    height: 44px;
-    padding: 0 8px;
+  .nd-project-name-row {
+    height: 25px;
+    min-height: 25px;
+    padding: 2px 0 0 8px;
   }
-  .nd-controls-face-edit .transport-bar {
-    height: 46px;
-    min-height: 46px;
-    flex: 0 0 46px;
-    padding: 0 8px;
+  #ndControlsFlipStage .nd-controls-face-play .transport-bar {
+    height: 41px;
+    min-height: 41px;
+    padding: 0 8px 5px;
+  }
+  #ndControlsFlipStage .nd-controls-face-edit .transport-bar {
+    height: 43px;
+    min-height: 43px;
+    flex: 0 0 43px;
+    padding: 0 8px 4px;
   }
   /* Keep mobile Row 2 edit ops painted on Face B during the entire 3D vertical flip */
-  .nd-controls-face-edit .wave-edit-mobile-ops-bar {
+  #ndControlsFlipStage .nd-controls-face-edit .wave-edit-mobile-ops-bar {
     display: flex;
-    height: 46px;
-    flex: 0 0 46px;
+    height: 44px;
+    flex: 0 0 44px;
+  }
+}
+
+@media (max-width: 420px) {
+  #ndControlsFlipStage .nd-controls-face-edit .transport-bar {
+    padding: 0 6px 4px;
   }
 }
 
