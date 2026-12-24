@@ -3707,6 +3707,28 @@ body.is-wave-edit-mode .transport-bar {
   }
 }
 
+.wave-edit-range-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 178px;
+}
+
+.wave-edit-active-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wave-edit-no-sel {
+  white-space: nowrap;
+}
+
+.wave-edit-no-sel[hidden],
+.wave-edit-active-range[hidden] {
+  display: none !important;
+}
+
 .wave-edit-time-plus {
   font-family: var(--font-mono);
   font-size: 13px;
@@ -4136,7 +4158,16 @@ body.is-wave-edit-mode .track-sidebar-cell {
     min-height: 32px;
   }
 
-  body.is-wave-edit-mode .wave-edit-time-short {
+  body.is-wave-edit-mode .wave-edit-range-slot {
+    min-width: 102px;
+  }
+
+  body.is-wave-edit-mode .wave-edit-active-range {
+    gap: 5px;
+  }
+
+  body.is-wave-edit-mode .wave-edit-time-short,
+  body.is-wave-edit-mode .wave-edit-no-sel {
     font-size: 12px;
     letter-spacing: 0;
   }
@@ -4189,7 +4220,16 @@ body.is-wave-edit-mode .track-sidebar-cell {
     min-height: 30px;
   }
 
-  body.is-wave-edit-mode .wave-edit-time-short {
+  body.is-wave-edit-mode .wave-edit-range-slot {
+    min-width: 96px;
+  }
+
+  body.is-wave-edit-mode .wave-edit-active-range {
+    gap: 4px;
+  }
+
+  body.is-wave-edit-mode .wave-edit-time-short,
+  body.is-wave-edit-mode .wave-edit-no-sel {
     font-size: 11.5px;
     letter-spacing: 0;
   }

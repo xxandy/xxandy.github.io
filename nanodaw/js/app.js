@@ -4,7 +4,7 @@
  * native OS sharing, and toast notifications.
  */
 
-window.__NANODAW_APP_VER = 'a7';
+window.__NANODAW_APP_VER = 'a8';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const state = new StateManager();
@@ -11875,6 +11875,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   const waveEditToolbar = document.getElementById('waveEditToolbar');
   const waveEditMobileOpsBar = document.getElementById('waveEditMobileOpsBar');
   const btnExitWaveEdit = document.getElementById('btnExitWaveEdit');
+  const editSelNoSelection = document.getElementById('editSelNoSelection');
+  const editSelActiveGroup = document.getElementById('editSelActiveGroup');
   const editSelStartDisplay = document.getElementById('editSelStartDisplay');
   const editSelDurDisplay = document.getElementById('editSelDurDisplay');
   const editSelStartShort = document.getElementById('editSelStartShort');
@@ -12143,22 +12145,27 @@ document.addEventListener('DOMContentLoaded', async () => {
     const selCount = selectedTracks ? selectedTracks.size : 0;
     const locked = Boolean(sel ? sel.locked : timeline.editActionsLocked);
 
-    // 1. Start + Duration Readout
+    // 1. Start + Duration Readout (or "no selection" when 0 points are selected)
     if (range) {
+      if (editSelNoSelection) editSelNoSelection.hidden = true;
+      if (editSelActiveGroup) editSelActiveGroup.hidden = false;
       if (editSelStartDisplay) editSelStartDisplay.textContent = timeline.formatTimecode(range.t1);
       if (editSelDurDisplay) editSelDurDisplay.textContent = timeline.formatTimecode(range.dur);
       if (editSelStartShort) editSelStartShort.textContent = formatCompactEditTime(range.t1);
       if (editSelDurShort) editSelDurShort.textContent = formatCompactEditDur(range.dur);
     } else if (pins.length === 1) {
+      if (editSelNoSelection) editSelNoSelection.hidden = true;
+      if (editSelActiveGroup) editSelActiveGroup.hidden = false;
       if (editSelStartDisplay) editSelStartDisplay.textContent = timeline.formatTimecode(pins[0].time);
       if (editSelDurDisplay) editSelDurDisplay.textContent = 'Pick 2nd';
       if (editSelStartShort) editSelStartShort.textContent = formatCompactEditTime(pins[0].time);
       if (editSelDurShort) editSelDurShort.textContent = '2nd\u2026';
     } else {
-      if (editSelStartDisplay) editSelStartDisplay.textContent = '--:--.---';
-      if (editSelDurDisplay) editSelDurDisplay.textContent = '--:--.---';
-      if (editSelStartShort) editSelStartShort.textContent = '--:--.-';
-      if (editSelDurShort) editSelDurShort.textContent = '--.-s';
+      if (editSelNoSelection) {
+        editSelNoSelection.textContent = 'no selection';
+        editSelNoSelection.hidden = false;
+      }
+      if (editSelActiveGroup) editSelActiveGroup.hidden = true;
     }
 
     // 2. Synchronize Move button's blue triangle direction with the waveform selection's "From" triangle!
