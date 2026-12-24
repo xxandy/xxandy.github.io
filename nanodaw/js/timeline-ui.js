@@ -38,6 +38,7 @@ class TimelineUI {
     this.paneOffsetBadge = document.getElementById('paneOffsetBadge');
     this.paneBtnMute = document.getElementById('paneBtnMute');
     this.paneBtnSolo = document.getElementById('paneBtnSolo');
+    this.paneBtnDelete = document.getElementById('paneBtnDelete');
     this.paneVolSlider = document.getElementById('paneVolSlider');
     this.paneVolLabel = document.getElementById('paneVolLabel');
     this.paneVuMeter = document.getElementById('paneVuMeter');
@@ -511,6 +512,14 @@ class TimelineUI {
         this.state.toggleTrackSolo(this.state.selectedTrackIndex);
       });
     }
+    if (this.paneBtnDelete) {
+      this.paneBtnDelete.addEventListener('click', () => {
+        const tracks = this.state.project?.tracks || [];
+        if (tracks[this.state.selectedTrackIndex]) {
+          this.requestDeleteTrack(this.state.selectedTrackIndex);
+        }
+      });
+    }
     if (this.paneVolSlider) {
       this.paneVolSlider.addEventListener('input', (e) => {
         const val = parseFloat(e.target.value);
@@ -557,6 +566,9 @@ class TimelineUI {
         this.paneBtnSolo.classList.remove('active');
         this.paneBtnSolo.disabled = true;
       }
+      if (this.paneBtnDelete) {
+        this.paneBtnDelete.disabled = true;
+      }
       if (this.paneVolSlider) {
         this.paneVolSlider.value = 1.0;
         this.paneVolSlider.disabled = true;
@@ -569,6 +581,12 @@ class TimelineUI {
 
     if (this.paneBtnMute) this.paneBtnMute.disabled = false;
     if (this.paneBtnSolo) this.paneBtnSolo.disabled = false;
+    if (this.paneBtnDelete) {
+      this.paneBtnDelete.disabled = false;
+      const cleanName = track.name || `Track ${idx + 1}`;
+      this.paneBtnDelete.title = `Delete "${cleanName}"`;
+      this.paneBtnDelete.setAttribute('aria-label', `Delete ${cleanName}`);
+    }
     if (this.paneVolSlider) this.paneVolSlider.disabled = false;
     if (this.panePrevTrack) this.panePrevTrack.disabled = tracks.length <= 1;
     if (this.paneNextTrack) this.paneNextTrack.disabled = tracks.length <= 1;

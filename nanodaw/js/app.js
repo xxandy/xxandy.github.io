@@ -4,7 +4,7 @@
  * native OS sharing, and toast notifications.
  */
 
-window.__NANODAW_APP_VER = 'b9';
+window.__NANODAW_APP_VER = 'a2';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const state = new StateManager();
@@ -70,6 +70,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   let cloudController = null;
   let syncOverlayTimingUI = null;
   let openEditLauncherDialog = null;
+  let openTempoMeterModalFn = null;
+  let syncStudioLandingVisibilityFn = null;
   const localReopenHintBanner = document.getElementById('localReopenHintBanner');
   const overlayBtnGetProfile = document.getElementById('overlayBtnGetProfile');
   const profileEventCountEl = document.getElementById('profileEventCount');
@@ -188,10 +190,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   const projectTitleEl = document.getElementById('projectTitle');
   function syncHeaderProjectTitle(rawTitle) {
     const clean = String(rawTitle || '').trim() || 'Untitled Project';
-    document.title = `NANOdaw - ${clean}`;
+    const displayTitle = (clean === 'New Project (Empty)') ? 'New Project' : clean;
+    document.title = `NANOdaw - ${displayTitle}`;
+    document.querySelectorAll('.nd-project-title-text').forEach((el) => {
+      el.textContent = displayTitle;
+    });
     if (projectTitleEl) {
-      projectTitleEl.textContent = clean;
-      projectTitleEl.title = `Project: ${clean} (Click to rename)`;
+      projectTitleEl.title = `Rename Project (current: ${displayTitle})`;
+      projectTitleEl.setAttribute('aria-label', `Rename Project (current: ${displayTitle})`);
     }
   }
 
@@ -576,25 +582,24 @@ document.addEventListener('DOMContentLoaded', async () => {
     cloudController.refreshSessionAndProjects();
   }
 
-  // Determine which project to load initially (:none:, ?new, ?share=shr_..., ?project=cloud:..., local file, or remote URL)
+  // Determine which project to load initially (default: empty 0-track Studio Landing Flip Card — no demo.json autoload!)
   const urlParams = new URLSearchParams(window.location.search);
   const rawStartupShare = (urlParams.get('share') || '').trim();
-  const rawStartupProject = urlParams.get('project');
+  const rawStartupProject = (urlParams.get('project') || '').trim();
   const isExplicitNewQuery = urlParams.has('new') || /(?:^\?|&)new(?=&|$)/i.test(window.location.search);
-  let isNewProjectSession = Boolean(isExplicitNewQuery || rawStartupProject === ':none:');
+  let isNewProjectSession = Boolean(isExplicitNewQuery || !rawStartupProject || rawStartupProject === ':none:');
 
   try {
     if (rawStartupShare && /^shr_[A-Za-z0-9_-]{20,80}$/.test(rawStartupShare) && cloudController) {
       const ok = await cloudController.loadSharedCapabilityProject(rawStartupShare, { preserveCurrentHash: true });
       if (!ok) {
-        await initEmptyNoneProject(90, false);
+        await initEmptyNoneProject(120, false);
       }
     } else if (isNewProjectSession) {
-      const tempo = parseInt(urlParams.get('bpm') || '90', 10) || 90;
+      const tempo = parseInt(urlParams.get('bpm') || '120', 10) || 120;
       await initEmptyNoneProject(tempo, isExplicitNewQuery);
     } else {
-      const projectParam = rawStartupProject || 'demo.json';
-      await loadProjectFromUrl(projectParam, { preserveCurrentHash: true });
+      await loadProjectFromUrl(rawStartupProject, { preserveCurrentHash: true });
     }
   } catch (startupErr) {
     console.error('[Startup] Unhandled project startup error:', startupErr);
@@ -715,7 +720,34 @@ document.addEventListener('DOMContentLoaded', async () => {
     btnNextMarker.addEventListener('click', () => jumpToRelativeMarker(1));
   }
 
-  // Pencil Edit & Markers Launcher Button (wired in Wave Editing Mode controller below)
+  // Add Marker Button & Combined Time + Tempo/Signature Shortcut Button
+  const btnAddMarker = document.getElementById('btnAddMarker');
+  const btnTimeTempoBox = document.getElementById('btnTimeTempoBox');
+
+  if (btnAddMarker) {
+    btnAddMarker.addEventListener('click', () => {
+      if (isRecordingBusy()) {
+        showToast('Stop recording before adding markers.', 'info', 2200);
+        return;
+      }
+      if (typeof openEditLauncherDialog === 'function') {
+        openEditLauncherDialog({ focusMarkerInput: true });
+      }
+    });
+  }
+
+  if (btnTimeTempoBox) {
+    btnTimeTempoBox.addEventListener('click', () => {
+      if (isRecordingBusy()) {
+        showToast('Stop recording before changing tempo.', 'info', 2200);
+        return;
+      }
+      if (typeof openTempoMeterModalFn === 'function') {
+        openTempoMeterModalFn();
+      }
+    });
+  }
+
   if (btnEditMenu) {
     btnEditMenu.addEventListener('click', () => {
       if (isRecordingBusy()) {
@@ -723,7 +755,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
       if (typeof openEditLauncherDialog === 'function') {
-        openEditLauncherDialog({ focusMarkerInput: false });
+        openEditLauncherDialog({ focusMarkerInput: true });
       }
     });
   }
@@ -746,40 +778,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // Tools Overlay (Mobile Drawer)
+  // Files And Settings Header Button & Project Tab Controls
   const btnToggleTools = document.getElementById('btnToggleTools');
-  const toolsOverlay = document.getElementById('toolsOverlay');
-  const btnCloseToolsOverlay = document.getElementById('btnCloseToolsOverlay');
   const overlayMasterVol = document.getElementById('overlayMasterVol');
   const overlayBtnLoop = document.getElementById('overlayBtnLoop');
-  const overlayZoomIn = document.getElementById('overlayZoomIn');
-  const overlayZoomOut = document.getElementById('overlayZoomOut');
-  const overlayZoomFit = document.getElementById('overlayZoomFit');
 
-  if (btnToggleTools && toolsOverlay) {
+  if (btnToggleTools) {
     btnToggleTools.addEventListener('click', () => {
-      toolsOverlay.classList.remove('hidden');
-      refreshProfileBadgeCount();
-      if (typeof syncOverlayTimingUI === 'function') {
-        syncOverlayTimingUI(true);
-        syncRecordModalTemposFromProject();
-      }
-      if (cloudController) {
-        cloudController.refreshSessionAndProjects();
-      }
-    });
-  }
-
-  if (btnCloseToolsOverlay && toolsOverlay) {
-    btnCloseToolsOverlay.addEventListener('click', () => {
-      toolsOverlay.classList.add('hidden');
-    });
-  }
-
-  if (toolsOverlay) {
-    toolsOverlay.addEventListener('click', (e) => {
-      if (e.target === toolsOverlay) {
-        toolsOverlay.classList.add('hidden');
+      if (typeof openFileDialogFn === 'function') {
+        openFileDialogFn(activeFileTab || 'open', '');
       }
     });
   }
@@ -794,34 +801,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     overlayBtnLoop.addEventListener('click', () => {
       if (btnLoop) btnLoop.click();
       overlayBtnLoop.textContent = audio.isLooping ? 'Loop: ON' : 'Loop: OFF';
-    });
-  }
-
-  if (overlayZoomIn) {
-    overlayZoomIn.addEventListener('click', () => {
-      if (btnZoomIn) btnZoomIn.click();
-      else timeline.applyZoom(timeline.pixelsPerSecond * 1.3);
-      if (profileEventCountEl && window.zoomProfiler) {
-        profileEventCountEl.textContent = window.zoomProfiler.getEventCount();
-      }
-    });
-  }
-  if (overlayZoomOut) {
-    overlayZoomOut.addEventListener('click', () => {
-      if (btnZoomOut) btnZoomOut.click();
-      else timeline.applyZoom(timeline.pixelsPerSecond / 1.3);
-      if (profileEventCountEl && window.zoomProfiler) {
-        profileEventCountEl.textContent = window.zoomProfiler.getEventCount();
-      }
-    });
-  }
-  if (overlayZoomFit) {
-    overlayZoomFit.addEventListener('click', () => {
-      if (btnZoomFit) btnZoomFit.click();
-      toolsOverlay.classList.add('hidden');
-      if (profileEventCountEl && window.zoomProfiler) {
-        profileEventCountEl.textContent = window.zoomProfiler.getEventCount();
-      }
     });
   }
 
@@ -998,6 +977,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       transportPlayRecSlot.classList.toggle('recording-mode', transportRecModeActive);
     }
     updatePlayButtonUI(audio.isPlaying);
+    if (typeof syncStudioLandingVisibilityFn === 'function') {
+      syncStudioLandingVisibilityFn();
+    }
   }
 
   // --- Screen Wake Lock Management (prevent auto-lock during playback) ---
@@ -1228,7 +1210,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     closeFileDialogIfOpen();
     window.history.replaceState(null, '', window.location.pathname);
     applyLoadedProjectAudioPrefs({ masterVolume: 1.0, isLooping: false });
-    await initEmptyNoneProject(90, true);
+    await initEmptyNoneProject(120, true);
     showToast('Started over with a new empty project', 'info', 2500);
   }
 
@@ -9864,16 +9846,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // --- Unified File Dialog Controller (Tabs: Open | Local Save | Cloud Save) ---
-  const btnFile = document.getElementById('btnFile');
+  // --- Unified "Files And Settings" Dialog Controller (Tabs: Open | Local Save | Cloud Save | Project | Account) ---
   const fileDialog = document.getElementById('fileDialog');
   const btnCloseFileDialog = document.getElementById('btnCloseFileDialog');
   const fileTabOpen = document.getElementById('fileTabOpen');
   const fileTabSave = document.getElementById('fileTabSave');
   const fileTabCloudSave = document.getElementById('fileTabCloudSave');
+  const toolsTabControls = document.getElementById('toolsTabControls');
+  const toolsTabAccount = document.getElementById('toolsTabAccount');
   const filePanelOpen = document.getElementById('filePanelOpen');
   const filePanelSave = document.getElementById('filePanelSave');
   const filePanelCloudSave = document.getElementById('filePanelCloudSave');
+  const toolsPanelControls = document.getElementById('toolsPanelControls');
+  const toolsPanelAccount = document.getElementById('toolsPanelAccount');
   const btnCancelAudioExport = document.getElementById('btnCancelAudioExport');
   const exportForm = document.getElementById('exportForm');
   const exportProjectNameInput = document.getElementById('exportProjectNameInput');
@@ -9904,43 +9889,55 @@ document.addEventListener('DOMContentLoaded', async () => {
   attachDialogLightDismissFallback(fileDialog);
 
   function setFileDialogTab(tabName, moveFocusToTab = false) {
-    const normalized = (tabName === 'save' || tabName === 'cloud-save') ? tabName : 'open';
+    const mapped = tabName === 'controls' ? 'project' : tabName;
+    const validTabs = ['open', 'save', 'cloud-save', 'project', 'account'];
+    const normalized = validTabs.includes(mapped) ? mapped : 'open';
     activeFileTab = normalized;
-    const isOpen = normalized === 'open';
-    const isSave = normalized === 'save';
-    const isCloudSave = normalized === 'cloud-save';
 
-    if (fileTabOpen) {
-      fileTabOpen.setAttribute('aria-selected', isOpen ? 'true' : 'false');
-      fileTabOpen.tabIndex = isOpen ? 0 : -1;
-    }
-    if (fileTabSave) {
-      fileTabSave.setAttribute('aria-selected', isSave ? 'true' : 'false');
-      fileTabSave.tabIndex = isSave ? 0 : -1;
-    }
-    if (fileTabCloudSave) {
-      fileTabCloudSave.setAttribute('aria-selected', isCloudSave ? 'true' : 'false');
-      fileTabCloudSave.tabIndex = isCloudSave ? 0 : -1;
-    }
-    if (filePanelOpen) filePanelOpen.hidden = !isOpen;
-    if (filePanelSave) filePanelSave.hidden = !isSave;
-    if (filePanelCloudSave) filePanelCloudSave.hidden = !isCloudSave;
+    const tabPairs = [
+      { key: 'open', btn: fileTabOpen, panel: filePanelOpen },
+      { key: 'save', btn: fileTabSave, panel: filePanelSave },
+      { key: 'cloud-save', btn: fileTabCloudSave, panel: filePanelCloudSave },
+      { key: 'project', btn: toolsTabControls, panel: toolsPanelControls },
+      { key: 'account', btn: toolsTabAccount, panel: toolsPanelAccount }
+    ];
 
-    if (isSave) {
+    let activeBtn = null;
+    tabPairs.forEach(({ key, btn, panel }) => {
+      const on = key === normalized;
+      if (btn) {
+        btn.setAttribute('aria-selected', on ? 'true' : 'false');
+        btn.tabIndex = on ? 0 : -1;
+        if (on) activeBtn = btn;
+      }
+      if (panel) panel.hidden = !on;
+    });
+
+    if (normalized === 'save') {
       if (window.FlacCodec && typeof window.FlacCodec.ensureLibFlac === 'function') {
         window.FlacCodec.ensureLibFlac().catch(() => {});
       }
       populateAudioExportTargets();
       updateExportDialogUI();
-    } else if (isCloudSave && cloudController) {
+    } else if (normalized === 'cloud-save' && cloudController) {
       cloudController.prepareCloudSaveTab();
-    } else if (isOpen && cloudController) {
+    } else if (normalized === 'open' && cloudController) {
+      cloudController.refreshSessionAndProjects();
+    } else if (normalized === 'project') {
+      refreshProfileBadgeCount();
+      if (overlayBtnLoop) {
+        overlayBtnLoop.textContent = audio.isLooping ? 'Loop: ON' : 'Loop: OFF';
+      }
+      if (typeof syncOverlayTimingUI === 'function') {
+        syncOverlayTimingUI(true);
+      }
+      syncRecordModalTemposFromProject();
+    } else if (normalized === 'account' && cloudController) {
       cloudController.refreshSessionAndProjects();
     }
 
-    if (moveFocusToTab) {
-      const targetBtn = isCloudSave ? fileTabCloudSave : (isSave ? fileTabSave : fileTabOpen);
-      if (targetBtn) targetBtn.focus();
+    if (moveFocusToTab && activeBtn) {
+      activeBtn.focus();
     }
   }
 
@@ -9953,10 +9950,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (fileTabCloudSave) {
     fileTabCloudSave.addEventListener('click', () => setFileDialogTab('cloud-save', false));
   }
+  if (toolsTabControls) {
+    toolsTabControls.addEventListener('click', () => setFileDialogTab('project', false));
+  }
+  if (toolsTabAccount) {
+    toolsTabAccount.addEventListener('click', () => setFileDialogTab('account', false));
+  }
 
-  // Accessible keyboard roving tabindex (selection follows focus on ArrowLeft / ArrowRight / Home / End)
-  const fileTabOrder = ['open', 'save', 'cloud-save'];
-  [fileTabOpen, fileTabSave, fileTabCloudSave].forEach((tabBtn) => {
+  // Accessible keyboard roving tabindex across all 5 tabs (Open | Local Save | Cloud Save | Project | Account)
+  const fileTabOrder = ['open', 'save', 'cloud-save', 'project', 'account'];
+  [fileTabOpen, fileTabSave, fileTabCloudSave, toolsTabControls, toolsTabAccount].forEach((tabBtn) => {
     if (!tabBtn) return;
     tabBtn.addEventListener('keydown', (e) => {
       const curIdx = Math.max(0, fileTabOrder.indexOf(activeFileTab));
@@ -9971,7 +9974,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         setFileDialogTab('open', true);
       } else if (e.key === 'End') {
         e.preventDefault();
-        setFileDialogTab('cloud-save', true);
+        setFileDialogTab('account', true);
       }
     });
   });
@@ -10191,12 +10194,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     const promptSnap = pendingStartupLocalPrompt;
     pendingStartupLocalPrompt = null;
     openFileDialog(promptSnap.tab || 'open', promptSnap.message || '', promptSnap.options || {});
-  }
-
-  if (btnFile && fileDialog) {
-    btnFile.addEventListener('click', () => {
-      openFileDialog(activeFileTab, '');
-    });
   }
 
   if (btnCloseFileDialog) {
@@ -10425,6 +10422,66 @@ document.addEventListener('DOMContentLoaded', async () => {
   // =========================================================================
   // DETAILED WAVE EDITING MODE CONTROLLER (v99)
   // =========================================================================
+  // 3D Vertically-Flipping Controls Drawer & Edit Face Zoom Proxies
+  const ndControlsFlipStage = document.getElementById('ndControlsFlipStage');
+  const ndControlsFlipInner = document.getElementById('ndControlsFlipInner');
+  const ndControlsFacePlay = document.getElementById('ndControlsFacePlay');
+  const ndControlsFaceEdit = document.getElementById('ndControlsFaceEdit');
+  const btnTopFlipIntoEdit = document.getElementById('btnTopFlipIntoEdit');
+  const timeBoxBpmVal = document.getElementById('timeBoxBpmVal');
+  const timeBoxSigVal = document.getElementById('timeBoxSigVal');
+
+  let controlsDrawerFlipRafId = null;
+
+  function applyControlsDrawerAngle(deg) {
+    if (!ndControlsFlipInner) return;
+    const isEditHalf = deg <= -90;
+    ndControlsFlipInner.style.transform = `rotateX(${deg.toFixed(2)}deg)`;
+    if (ndControlsFacePlay) ndControlsFacePlay.style.visibility = isEditHalf ? 'hidden' : 'visible';
+    if (ndControlsFaceEdit) ndControlsFaceEdit.style.visibility = isEditHalf ? 'visible' : 'hidden';
+  }
+
+  function animateControlsDrawerFlip(toEdit) {
+    if (controlsDrawerFlipRafId !== null) {
+      cancelAnimationFrame(controlsDrawerFlipRafId);
+      controlsDrawerFlipRafId = null;
+    }
+    if (ndControlsFlipStage) {
+      ndControlsFlipStage.classList.toggle('is-edit-mode', Boolean(toEdit));
+    }
+    const targetDeg = toEdit ? -180 : 0;
+    const startDeg = toEdit ? 0 : -180;
+    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!ndControlsFlipInner || reduced) {
+      applyControlsDrawerAngle(targetDeg);
+      return;
+    }
+    const durMs = 480;
+    const t0 = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - t0) / durMs);
+      const ease = 1 - Math.pow(1 - t, 3);
+      const curDeg = startDeg + (targetDeg - startDeg) * ease;
+      applyControlsDrawerAngle(curDeg);
+      if (t < 1) {
+        controlsDrawerFlipRafId = requestAnimationFrame(step);
+      } else {
+        controlsDrawerFlipRafId = null;
+        applyControlsDrawerAngle(targetDeg);
+      }
+    };
+    controlsDrawerFlipRafId = requestAnimationFrame(step);
+  }
+
+  document.querySelectorAll('[data-zoom-proxy]').forEach((proxyBtn) => {
+    proxyBtn.addEventListener('click', () => {
+      const kind = proxyBtn.dataset.zoomProxy;
+      if (kind === 'out') document.getElementById('btnZoomOut')?.click();
+      else if (kind === 'fit') document.getElementById('btnZoomFit')?.click();
+      else if (kind === 'in') document.getElementById('btnZoomIn')?.click();
+    });
+  });
+
   const waveEditModeBadge = document.getElementById('waveEditModeBadge');
   const waveEditToolbar = document.getElementById('waveEditToolbar');
   const waveEditMobileOpsBar = document.getElementById('waveEditMobileOpsBar');
@@ -10661,9 +10718,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function syncWaveEditTempoBadge() {
     const { bpm, num, den } = getNormalizedProjectMeter();
-    if (editTempoMeterFull) editTempoMeterFull.textContent = `${bpm} BPM \u00B7 ${num}/${den}`;
-    if (editTempoMeterShort) editTempoMeterShort.textContent = `${bpm}\u00B7${num}/${den}`;
+    if (timeBoxBpmVal) timeBoxBpmVal.textContent = String(bpm);
+    if (timeBoxSigVal) timeBoxSigVal.textContent = `${num}/${den}`;
+    if (editTempoMeterFull) editTempoMeterFull.textContent = String(bpm);
+    if (editTempoMeterShort) editTempoMeterShort.textContent = `${num}/${den}`;
   }
+  syncWaveEditTempoBadge();
 
   function setMutuallyExclusiveUndoKeepUI(opLabelOrNull) {
     const hasPendingUndo = Boolean(opLabelOrNull);
@@ -10784,12 +10844,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       showToast('Stop recording before entering Wave Editing Mode.', 'warning', 3000);
       return;
     }
+    if ((state.project?.tracks?.length || 0) === 0) {
+      showToast('Record or open a track first to edit waveforms.', 'info', 2500);
+      return;
+    }
     if (audio.isPlaying) {
       audio.stop();
     }
-    if (toolsOverlay) {
-      toolsOverlay.classList.add('hidden');
-    }
+    closeFileDialog();
 
     isWaveEditActive = true;
     pendingWaveEditUndo = null;
@@ -10799,6 +10861,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (waveEditModeBadge) waveEditModeBadge.hidden = false;
     if (waveEditToolbar) waveEditToolbar.hidden = false;
     if (waveEditMobileOpsBar) waveEditMobileOpsBar.hidden = false;
+    animateControlsDrawerFlip(true);
 
     syncWaveEditGridToggleButtons();
     syncWaveEditTempoBadge();
@@ -10807,6 +10870,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     timeline.setWaveEditMode(true, state.selectedTrackIndex);
     syncToolbarRovingStops(waveEditToolbar, btnExitWaveEdit);
     syncToolbarRovingStops(waveEditMobileOpsBar);
+    if (typeof syncStudioLandingVisibilityFn === 'function') syncStudioLandingVisibilityFn();
   }
 
   function exitWaveEditMode() {
@@ -10822,8 +10886,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     document.body.classList.remove('is-wave-edit-mode');
     if (waveEditModeBadge) waveEditModeBadge.hidden = true;
-    if (waveEditToolbar) waveEditToolbar.hidden = true;
-    if (waveEditMobileOpsBar) waveEditMobileOpsBar.hidden = true;
+    animateControlsDrawerFlip(false);
 
     timeline.setWaveEditMode(false);
 
@@ -10832,6 +10895,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       audio.seek(Math.max(0, totalDur));
     }
     timeline.updatePlayheadPosition();
+    if (typeof syncStudioLandingVisibilityFn === 'function') syncStudioLandingVisibilityFn();
   }
 
   // Exit Wave Editing Mode cleanly if another project is loaded & keep Master Controls TIMING + Record dialog tempos in sync
@@ -10850,10 +10914,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  // Pencil Edit & Markers Launcher Dialog Wiring
-  openEditLauncherDialog = ({ focusMarkerInput = false } = {}) => {
+  // Add Marker Dialog Wiring
+  openEditLauncherDialog = ({ focusMarkerInput = true } = {}) => {
     if (isRecording || isRecordingStarting) {
-      showToast('Stop recording before opening Edit & Markers.', 'warning', 2800);
+      showToast('Stop recording before adding markers.', 'warning', 2800);
       return;
     }
     if (isWaveEditActive) return;
@@ -10870,12 +10934,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (focusMarkerInput && editLauncherMarkerName) {
           editLauncherMarkerName.focus();
           editLauncherMarkerName.select();
-        } else if (btnEnterWaveEditMode) {
-          btnEnterWaveEditMode.focus();
         }
       });
-    } else {
-      enterWaveEditMode();
     }
   };
 
@@ -10898,19 +10958,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   if (editLauncherMarkerName) {
     editLauncherMarkerName.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter') {
+      if (ev.key === 'Enter' && !ev.isComposing) {
         ev.preventDefault();
         submitLauncherNewMarker();
       }
     });
   }
-  if (btnEnterWaveEditMode) {
-    btnEnterWaveEditMode.addEventListener('click', () => {
-      if (editLauncherDialog && editLauncherDialog.open) {
-        editLauncherDialog.close();
-      }
-      enterWaveEditMode();
-    });
+  if (btnTopFlipIntoEdit) {
+    btnTopFlipIntoEdit.addEventListener('click', enterWaveEditMode);
   }
   if (btnExitWaveEdit) {
     btnExitWaveEdit.addEventListener('click', exitWaveEditMode);
@@ -10968,6 +11023,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
+  openTempoMeterModalFn = openTempoMeterModal;
   if (btnEditTempoMeter) {
     btnEditTempoMeter.addEventListener('click', openTempoMeterModal);
   }
@@ -11456,24 +11512,877 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (btnCancelEditParam) btnCancelEditParam.addEventListener('click', () => editParamDialog?.close());
   if (btnApplyEditParam) btnApplyEditParam.addEventListener('click', applyEditParamModal);
 
+  // =========================================================================
+  // ZERO-SCROLL 3D ♫-PAPERCLIP STUDIO LANDING PAD & 7 ANIMATED CONCEPT POPUPS
+  // =========================================================================
+  const studioLandingOverlay = document.getElementById('studioLandingOverlay');
+  const landingFlipInner = document.getElementById('landingFlipInner');
+  const clipRigFrontBehind = document.getElementById('clipRigFrontBehind');
+  const clipRigFrontOver = document.getElementById('clipRigFrontOver');
+  const clipRigBackBehind = document.getElementById('clipRigBackBehind');
+  const clipRigBackOver = document.getElementById('clipRigBackOver');
+  const btnPaperclipFront = document.getElementById('btnPaperclipFront');
+  const btnPaperclipBack = document.getElementById('btnPaperclipBack');
+
+  const landFrontShell = document.getElementById('landFrontShell');
+  const landBackShell = document.getElementById('landBackShell');
+  const landBackFoldRim = document.getElementById('landBackFoldRim');
+  const landFoldLoginBtn = document.getElementById('landFoldLoginBtn');
+  const landSignedInBtn = document.getElementById('landSignedInBtn');
+  const landSignedInTierFree = document.getElementById('landSignedInTierFree');
+  const landSignedInTierPremium = document.getElementById('landSignedInTierPremium');
+  const landPremiumBtn = document.getElementById('landPremiumBtn');
+  const landSignInGroup = document.getElementById('landSignInGroup');
+
+  const landBtnGoRecord = document.getElementById('landBtnGoRecord');
+  const landBtnOpenImport = document.getElementById('landBtnOpenImport');
+  const landCloudChip = document.getElementById('landCloudChip');
+  const signInBtnGoogle = document.getElementById('signInBtnGoogle');
+  const signInBtnFacebook = document.getElementById('signInBtnFacebook');
+  const signInBtnEmail = document.getElementById('signInBtnEmail');
+
+  const wfConceptModalOverlay = document.getElementById('wfConceptModalOverlay');
+  const wfConceptModalCard = document.getElementById('wfConceptModalCard');
+  const wfPopupTopIconHost = document.getElementById('wfPopupTopIconHost');
+  const wfPopupOneLiner = document.getElementById('wfPopupOneLiner');
+  const wfConceptStageSvg = document.getElementById('wfConceptStageSvg');
+
+  function syncStudioLandingVisibility() {
+    if (!studioLandingOverlay) return;
+    const trackCount = state.project && Array.isArray(state.project.tracks) ? state.project.tracks.length : 0;
+    const shouldHide = trackCount > 0 || isRecording || isRecordingStarting || transportRecModeActive || isWaveEditActive;
+    studioLandingOverlay.hidden = shouldHide;
+    if (shouldHide && wfConceptModalOverlay && !wfConceptModalOverlay.hidden) {
+      closeWorkflowConceptModal(false);
+    }
+  }
+  syncStudioLandingVisibilityFn = syncStudioLandingVisibility;
+  syncStudioLandingVisibility();
+
+  state.subscribe((changeType) => {
+    if (changeType === 'project_loaded' || changeType === 'track_added' || changeType === 'track_deleted') {
+      syncStudioLandingVisibility();
+    }
+  });
+
+  // 3D Horizontal ♫-Paperclip Flip Rig
+  let landingFlipped = false;
+  let landingAngleDeg = 0;
+  let landingFlipRafId = null;
+
+  function applyLandingPaperclipAngle(deg) {
+    landingAngleDeg = deg;
+    if (landingFlipInner) {
+      landingFlipInner.style.transform = `rotateY(${deg.toFixed(2)}deg)`;
+    }
+    const isBackHalf = deg >= 90;
+    if (clipRigFrontBehind) clipRigFrontBehind.style.visibility = isBackHalf ? 'hidden' : 'visible';
+    if (clipRigFrontOver) clipRigFrontOver.style.visibility = isBackHalf ? 'hidden' : 'visible';
+    if (clipRigBackBehind) clipRigBackBehind.style.visibility = isBackHalf ? 'visible' : 'hidden';
+    if (clipRigBackOver) clipRigBackOver.style.visibility = isBackHalf ? 'visible' : 'hidden';
+  }
+
+  function toggleLandingCardFlip() {
+    landingFlipped = !landingFlipped;
+    const targetDeg = landingFlipped ? 180 : 0;
+    const startDeg = landingAngleDeg;
+    if (landingFlipRafId !== null) {
+      cancelAnimationFrame(landingFlipRafId);
+      landingFlipRafId = null;
+    }
+    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) {
+      applyLandingPaperclipAngle(targetDeg);
+      return;
+    }
+    const durMs = 540;
+    const t0 = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - t0) / durMs);
+      const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      applyLandingPaperclipAngle(startDeg + (targetDeg - startDeg) * ease);
+      if (t < 1) {
+        landingFlipRafId = requestAnimationFrame(step);
+      } else {
+        landingFlipRafId = null;
+        applyLandingPaperclipAngle(targetDeg);
+      }
+    };
+    landingFlipRafId = requestAnimationFrame(step);
+  }
+
+  [btnPaperclipFront, btnPaperclipBack].forEach((clipBtn) => {
+    if (!clipBtn) return;
+    clipBtn.addEventListener('click', toggleLandingCardFlip);
+    clipBtn.addEventListener('pointerenter', () => landingFlipInner?.classList.add('is-clip-hovered'));
+    clipBtn.addEventListener('pointerleave', () => landingFlipInner?.classList.remove('is-clip-hovered'));
+    clipBtn.addEventListener('focus', () => landingFlipInner?.classList.add('is-clip-hovered'));
+    clipBtn.addEventListener('blur', () => landingFlipInner?.classList.remove('is-clip-hovered'));
+  });
+
+  // Sync Landing Card Auth Corners & Sign-In Strip with Real NANOdaw Cloud Session
+  function applyLandingAuthSnapshot(snap) {
+    const isSignedIn = Boolean(snap && snap.signedIn);
+    const isPremium = Boolean(snap && snap.isPremium);
+
+    if (landFrontShell) landFrontShell.classList.toggle('is-corner-folded', !isSignedIn);
+    if (landBackShell) landBackShell.classList.toggle('is-corner-folded', !isSignedIn);
+    if (landBackFoldRim) landBackFoldRim.hidden = isSignedIn;
+    if (landFoldLoginBtn) landFoldLoginBtn.hidden = isSignedIn;
+    if (landSignInGroup) landSignInGroup.hidden = isSignedIn;
+
+    if (landSignedInBtn) {
+      landSignedInBtn.hidden = !isSignedIn;
+      landSignedInBtn.classList.toggle('is-premium-tier', isPremium);
+      const label = isSignedIn
+        ? `Signed in${snap.email ? ` as ${snap.email}` : ''}${isPremium ? ' (Premium)' : ''} — open Account`
+        : 'Account';
+      landSignedInBtn.title = label;
+      landSignedInBtn.setAttribute('aria-label', label);
+    }
+    if (landSignedInTierFree) landSignedInTierFree.hidden = isPremium;
+    if (landSignedInTierPremium) landSignedInTierPremium.hidden = !isPremium;
+    if (landPremiumBtn) landPremiumBtn.hidden = !(isSignedIn && !isPremium);
+  }
+
+  if (cloudController && typeof cloudController.onAuthStateChange === 'function') {
+    cloudController.onAuthStateChange(applyLandingAuthSnapshot);
+  } else {
+    applyLandingAuthSnapshot({ signedIn: false, isPremium: false });
+  }
+
+  if (landBtnGoRecord) {
+    landBtnGoRecord.addEventListener('click', () => {
+      if (btnRecord) btnRecord.click();
+    });
+  }
+  if (landBtnOpenImport) {
+    landBtnOpenImport.addEventListener('click', () => {
+      openFileDialog('open', '');
+    });
+  }
+  if (landCloudChip) {
+    landCloudChip.addEventListener('click', () => {
+      loadProjectFromUrl('demo.json');
+    });
+  }
+
+  const openAccountFromLanding = () => {
+    if (cloudController && typeof cloudController.openAccountSignInFlow === 'function') {
+      cloudController.openAccountSignInFlow({ target: 'close' });
+    } else {
+      openFileDialog('account', '');
+    }
+  };
+  if (landFoldLoginBtn) landFoldLoginBtn.addEventListener('click', openAccountFromLanding);
+  if (landSignedInBtn) landSignedInBtn.addEventListener('click', openAccountFromLanding);
+  if (landPremiumBtn) landPremiumBtn.addEventListener('click', openAccountFromLanding);
+  if (signInBtnEmail) signInBtnEmail.addEventListener('click', openAccountFromLanding);
+  if (signInBtnGoogle) {
+    signInBtnGoogle.addEventListener('click', () => {
+      if (cloudController && typeof cloudController.startOAuthSignIn === 'function') {
+        cloudController.startOAuthSignIn('google', { target: 'close' });
+      } else {
+        openAccountFromLanding();
+      }
+    });
+  }
+  if (signInBtnFacebook) {
+    signInBtnFacebook.addEventListener('click', () => {
+      if (cloudController && typeof cloudController.startOAuthSignIn === 'function') {
+        cloudController.startOAuthSignIn('facebook', { target: 'close' });
+      } else {
+        openAccountFromLanding();
+      }
+    });
+  }
+
+  // 7 Pure-Graphic Animated Workflow Concept Popups (Tap Anywhere to Dismiss)
+  const wfTriggerButtons = {
+    headphones: document.getElementById('wfBtnHeadphones'),
+    syncrec: document.getElementById('wfBtnSyncRec'),
+    overdub: document.getElementById('wfBtnOverdub'),
+    tempo: document.getElementById('wfBtnTempo'),
+    deletetrack: document.getElementById('wfBtnDeleteTrack'),
+    markers: document.getElementById('wfBtnMarkers'),
+    markeredit: document.getElementById('wfBtnMarkerEdit')
+  };
+
+  const WF_META = {
+    headphones: { oneLiner: 'Plug in headphones to record clean audio and avoid speaker bleed.' },
+    syncrec: { oneLiner: 'Listen for intro beats, snap with sync beats, then sing on REC.' },
+    overdub: { oneLiner: 'Hear your past takes while recording a new stacked track.' },
+    tempo: { oneLiner: 'Tap the tempo numbers inside the time display to set BPM, tap tempo, or meter.' },
+    deletetrack: { oneLiner: 'Select a track, then tap the trash icon in the track controls bar.' },
+    markers: { oneLiner: 'Tap the marker button next to Record to drop markers and jump anytime.' },
+    markeredit: { oneLiner: 'Tap the pencil file-tab to flip the controls into Edit Mode, then pick 2 markers and tracks.' }
+  };
+
+  let activeWfTopic = null;
+  let lastWfInvoker = null;
+  let wfAnimRafId = null;
+  let wfAnimT0 = 0;
+
+  function renderWfHeadphonesScene(sec) {
+    const p1 = (sec * 1.1) % 1;
+    const p2 = (p1 + 0.5) % 1;
+    const earPulse = 0.5 + 0.5 * Math.sin(sec * 5.4);
+    const mouthRy = (2.8 + 1.6 * Math.abs(Math.sin(sec * 6.5))).toFixed(1);
+    const vX1 = 92 + p1 * 56;
+    const vOp1 = Math.sin(p1 * Math.PI) * 0.95;
+    const vX2 = 92 + p2 * 56;
+    const vOp2 = Math.sin(p2 * Math.PI) * 0.95;
+
+    const baseAmps = [8, 15, 23, 14, 19, 27, 17, 11, 21, 26, 15, 9];
+    let cleanBars = '';
+    for (let i = 0; i < baseAmps.length; i++) {
+      const bx = 204 + i * 8.2;
+      const shimmer = 0.82 + 0.18 * Math.sin(sec * 4.5 + i * 0.7);
+      const cAmp = baseAmps[i] * shimmer;
+      cleanBars += `<line x1="${bx.toFixed(1)}" y1="${(108 - cAmp).toFixed(1)}" x2="${bx.toFixed(1)}" y2="${(108 + cAmp).toFixed(1)}" stroke="#34d399" stroke-width="3.2" stroke-linecap="round"/>`;
+    }
+
+    return `
+      <rect x="8" y="10" width="304" height="204" rx="12" fill="#0a1622" stroke="rgba(56,189,248,0.34)" stroke-width="1.35"/>
+      <g transform="translate(56, 106)">
+        <path d="M -24 58 C -24 32 18 32 18 58" fill="#13293d" stroke="#38bdf8" stroke-width="1.8"/>
+        <circle cx="-1" cy="-3" r="21" fill="#162538" stroke="#bae6fd" stroke-width="1.8"/>
+        <ellipse cx="16" cy="3" rx="3.8" ry="${mouthRy}" fill="#a7f3d0"/>
+        <path d="M -5 -26 A 20 20 0 0 1 2 -3" fill="none" stroke="#38bdf8" stroke-width="3.4" stroke-linecap="round"/>
+        <rect x="-12" y="-11" width="12.5" height="19" rx="5.5" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="1.45"/>
+        <circle cx="-5.8" cy="-1.5" r="${(5 + earPulse * 4.5).toFixed(1)}" fill="none" stroke="#7dd3fc" stroke-width="1.3" opacity="${(0.9 - earPulse * 0.45).toFixed(2)}"/>
+        <path d="M -5.8 8 C -5.8 46 22 68 48 68" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round"/>
+        <rect x="48" y="64" width="12" height="8" rx="2.5" fill="#38bdf8"/>
+        <rect x="60" y="66" width="5" height="4" rx="1" fill="#bae6fd"/>
+      </g>
+      <g transform="translate(138, 174)" opacity="0.62">
+        <path d="M -9 -4.5 H -4.5 L 2.5 -9 V 9 L -4.5 4.5 H -9 Z" fill="#0f172a" stroke="#64748b" stroke-width="1.4" stroke-linejoin="round"/>
+        <line x1="7" y1="-4.5" x2="15" y2="4.5" stroke="#fb7185" stroke-width="1.7" stroke-linecap="round"/>
+        <line x1="15" y1="-4.5" x2="7" y2="4.5" stroke="#fb7185" stroke-width="1.7" stroke-linecap="round"/>
+      </g>
+      <path d="M ${vX1.toFixed(1)} 95 Q ${(vX1 + 8).toFixed(1)} 106 ${vX1.toFixed(1)} 117" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linecap="round" opacity="${vOp1.toFixed(2)}"/>
+      <path d="M ${vX2.toFixed(1)} 92 Q ${(vX2 + 9).toFixed(1)} 106 ${vX2.toFixed(1)} 120" fill="none" stroke="#34d399" stroke-width="2.4" stroke-linecap="round" opacity="${vOp2.toFixed(2)}"/>
+      <g transform="translate(168, 108)">
+        <rect x="-7.5" y="-16" width="15" height="26" rx="7.5" fill="#0f2926" stroke="#34d399" stroke-width="1.9"/>
+        <line x1="-4.5" y1="-8" x2="4.5" y2="-8" stroke="#1e4d45" stroke-width="1.2"/>
+        <line x1="-4.5" y1="-2.5" x2="4.5" y2="-2.5" stroke="#1e4d45" stroke-width="1.2"/>
+        <path d="M -12 0 A 12 12 0 0 0 12 0" fill="none" stroke="#6ee7b7" stroke-width="1.7"/>
+        <line x1="0" y1="12" x2="0" y2="40" stroke="#64748b" stroke-width="2"/>
+        <line x1="-9" y1="40" x2="9" y2="40" stroke="#64748b" stroke-width="2" stroke-linecap="round"/>
+      </g>
+      <line x1="181" y1="108" x2="195" y2="108" stroke="#34d399" stroke-width="2"/>
+      <rect x="196" y="60" width="106" height="96" rx="10" fill="#071512" stroke="#34d399" stroke-width="1.6"/>
+      ${cleanBars}
+      <text x="249" y="50" text-anchor="middle" fill="#6ee7b7" font-size="10" font-family="monospace" font-weight="700" letter-spacing="1">CLEAN TRACK</text>
+    `;
+  }
+
+  function limbCapsulePath(x1, y1, r1, x2, y2, r2) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len;
+    const ny = dx / len;
+    const a1x = (x1 + nx * r1).toFixed(1);
+    const a1y = (y1 + ny * r1).toFixed(1);
+    const b1x = (x2 + nx * r2).toFixed(1);
+    const b1y = (y2 + ny * r2).toFixed(1);
+    const b2x = (x2 - nx * r2).toFixed(1);
+    const b2y = (y2 - ny * r2).toFixed(1);
+    const a2x = (x1 - nx * r1).toFixed(1);
+    const a2y = (y1 - ny * r1).toFixed(1);
+    return `M ${a1x} ${a1y} L ${b1x} ${b1y} A ${r2.toFixed(1)} ${r2.toFixed(1)} 0 0 0 ${b2x} ${b2y} L ${a2x} ${a2y} A ${r1.toFixed(1)} ${r1.toFixed(1)} 0 0 0 ${a1x} ${a1y} Z`;
+  }
+
+  function renderWfSyncRecScene(sec) {
+    const beatFloat = 1 + ((sec * 1.75) % 12);
+    const beatIdx = Math.floor(beatFloat);
+    const frac = beatFloat - beatIdx;
+    const isListen = beatIdx <= 4;
+    const isSnap = beatIdx >= 5 && beatIdx <= 8;
+    const isRec = beatIdx >= 9;
+    const pulse = Math.exp(-frac * 4.2);
+
+    let topStrip = '';
+    for (let b = 1; b <= 4; b++) {
+      const cx = 24 + (b - 1) * 22;
+      const active = beatIdx === b;
+      const done = beatIdx > b;
+      topStrip += `<circle cx="${cx}" cy="22" r="${active ? 6.5 : 5}" fill="${active || done ? '#38bdf8' : '#162336'}" stroke="${active ? '#e0f2fe' : '#2c4263'}" stroke-width="1.3"/>`;
+    }
+    for (let b = 5; b <= 8; b++) {
+      const cx = 124 + (b - 5) * 22;
+      const active = beatIdx === b;
+      const done = beatIdx > b;
+      topStrip += `<rect x="${cx - 6}" y="${active ? 14.5 : 16}" width="12" height="${active ? 15 : 12}" rx="3" fill="${active || done ? '#34d399' : '#132622'}" stroke="${active ? '#ecfdf5' : '#254d42'}" stroke-width="1.3"/>`;
+    }
+    topStrip += `
+      <rect x="222" y="11" width="84" height="22" rx="11" fill="${isRec ? 'rgba(244,63,94,0.28)' : '#1a131c'}" stroke="${isRec ? '#fb7185' : '#3b2635'}" stroke-width="${isRec ? 1.7 : 1.1}"/>
+      <circle cx="238" cy="22" r="${isRec ? (4.4 + 1.1 * Math.sin(sec * 8)).toFixed(1) : '3.8'}" fill="${isRec ? '#f43f5e' : '#64748b'}"/>
+      <text x="271" y="26" text-anchor="middle" fill="${isRec ? '#ffe4e6' : '#64748b'}" font-size="11" font-family="monospace" font-weight="800" letter-spacing="1">REC</text>
+    `;
+
+    let armLift = 0;
+    if (beatFloat >= 3.0 && beatFloat < 5.0) {
+      const u = Math.min(1, (beatFloat - 3.0) / 1.85);
+      armLift = u * u * (3 - 2 * u);
+    } else if (beatFloat >= 5.0 && beatFloat < 9.0) {
+      armLift = 1;
+    } else if (beatFloat >= 9.0 && beatFloat < 9.68) {
+      const uDown = (beatFloat - 9.0) / 0.68;
+      armLift = 1 - (uDown * uDown * (3 - 2 * uDown));
+    }
+
+    let snapT = 0.35;
+    if (isSnap) {
+      if (frac < 0.32) {
+        snapT = 1.0 - (frac / 0.32) * 0.18;
+      } else if (frac < 0.64) {
+        const u = (frac - 0.32) / 0.32;
+        snapT = 0.82 * (1 - (u * u * (3 - 2 * u)));
+      } else {
+        const squeeze = (frac - 0.64) / 0.36;
+        snapT = -0.06 * Math.sin(squeeze * Math.PI * 0.5);
+      }
+    } else if (beatFloat >= 3.0 && beatFloat < 5.0) {
+      const pinchClose = Math.max(0, Math.min(1, (armLift - 0.35) / 0.65));
+      snapT = 0.42 * (1 - pinchClose);
+    }
+
+    const snapRecoilDeg = isSnap ? (pulse * 3.2) : 0;
+    const shoulderX = 65;
+    const shoulderY = 149;
+    const upperLen = 43;
+    const foreLen = 57;
+    const theta1Deg = 84 + (39 - 84) * armLift + snapRecoilDeg * 0.7;
+    const theta2Deg = 76 + (-41 - 76) * armLift + snapRecoilDeg;
+    const t1Rad = (theta1Deg * Math.PI) / 180;
+    const t2Rad = (theta2Deg * Math.PI) / 180;
+
+    const elbowX = shoulderX + upperLen * Math.cos(t1Rad);
+    const elbowY = shoulderY + upperLen * Math.sin(t1Rad);
+    const wristX = elbowX + foreLen * Math.cos(t2Rad);
+    const wristY = elbowY + foreLen * Math.sin(t2Rad);
+    const handRotDeg = (theta2Deg + 41) * 0.55;
+
+    const armStrokeColor = armLift > 0.55 ? '#5eead4' : '#38bdf8';
+    const upperOuterPath = limbCapsulePath(shoulderX, shoulderY, 8.6, elbowX, elbowY, 7.3);
+    const foreOuterPath = limbCapsulePath(elbowX, elbowY, 7.3, wristX, wristY, 5.5);
+    const upperInnerPath = limbCapsulePath(shoulderX, shoulderY, 7.0, elbowX, elbowY, 5.7);
+    const foreInnerPath = limbCapsulePath(elbowX, elbowY, 5.7, wristX, wristY, 3.9);
+
+    const cuffCx = shoulderX + (elbowX - shoulderX) * 0.52;
+    const cuffCy = shoulderY + (elbowY - shoulderY) * 0.52;
+    const cuffNx = -Math.sin(t1Rad) * 7.6;
+    const cuffNy = Math.cos(t1Rad) * 7.6;
+
+    const showSnapWave = isSnap && frac < 0.42;
+    const waveProg = showSnapWave ? Math.min(1, frac / 0.42) : 0;
+    const waveOp = showSnapWave ? (1 - waveProg) * 0.95 : 0;
+
+    const snapImpactFx = showSnapWave ? `
+      <path d="M 35 6 Q 38 -4 23 -7" fill="none" stroke="#a7f3d0" stroke-width="1.8" stroke-dasharray="4 3" stroke-linecap="round" opacity="${(waveOp * 0.85).toFixed(2)}"/>
+      <g transform="translate(36, -5)" opacity="${waveOp.toFixed(2)}">
+        <line x1="2" y1="-8" x2="${(8 + waveProg * 8).toFixed(1)}" y2="${(-14 - waveProg * 5).toFixed(1)}" stroke="#6ee7b7" stroke-width="2" stroke-linecap="round"/>
+        <line x1="4" y1="-1" x2="${(13 + waveProg * 10).toFixed(1)}" y2="-1" stroke="#ecfdf5" stroke-width="2.1" stroke-linecap="round"/>
+        <line x1="2" y1="6" x2="${(8 + waveProg * 8).toFixed(1)}" y2="${(11 + waveProg * 5).toFixed(1)}" stroke="#6ee7b7" stroke-width="2" stroke-linecap="round"/>
+        <path d="M ${(12 + waveProg * 26).toFixed(1)} -12 Q ${(19 + waveProg * 26).toFixed(1)} -1 ${(12 + waveProg * 26).toFixed(1)} 10" fill="none" stroke="#34d399" stroke-width="2.2" stroke-linecap="round"/>
+        <path d="M ${(21 + waveProg * 32).toFixed(1)} -16 Q ${(30 + waveProg * 32).toFixed(1)} -1 ${(21 + waveProg * 32).toFixed(1)} 14" fill="none" stroke="#6ee7b7" stroke-width="1.7" stroke-linecap="round" opacity="0.75"/>
+      </g>
+    ` : '';
+
+    const connectedArmAndHandSvg = `
+      <g clip-path="url(#wf2BodyBaseClip)">
+        <path d="${upperOuterPath}" fill="${armStrokeColor}"/>
+        <path d="${foreOuterPath}" fill="${armStrokeColor}"/>
+        <path d="${upperInnerPath}" fill="#172a43"/>
+        <path d="${foreInnerPath}" fill="#182c46"/>
+        <line x1="${(cuffCx - cuffNx).toFixed(1)}" y1="${(cuffCy - cuffNy).toFixed(1)}" x2="${(cuffCx + cuffNx).toFixed(1)}" y2="${(cuffCy + cuffNy).toFixed(1)}" stroke="#38bdf8" stroke-width="1.5" stroke-linecap="round" opacity="0.78"/>
+        <g transform="translate(${wristX.toFixed(1)}, ${wristY.toFixed(1)}) rotate(${handRotDeg.toFixed(1)})">
+          <path d="M -4 -5.2 C 2 -10, 9 -11.5, 16 -8.5 C 22 -5.5, 23.5 2.5, 19.5 10.5 C 15.5 15, 7 13, -1 6.2 Z" fill="#1d3350" stroke="${armStrokeColor}" stroke-width="1.55" stroke-linejoin="round"/>
+          <path d="M 16.5 5.2 C 23.5 5.8, 27.5 8.6, 26 12.2 C 24.5 15.2, 17.5 14.6, 12.5 11.6" fill="#182b44" stroke="${armStrokeColor}" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M 12.5 9.8 C 19 10.8, 22.5 13.2, 21 16.2 C 19.5 18.6, 13.2 18, 9.2 14.6" fill="#16273e" stroke="${armStrokeColor}" stroke-width="1.35" stroke-linecap="round"/>
+          <g transform="translate(${(-6.5 * snapT).toFixed(1)}, ${(5.2 * snapT).toFixed(1)}) rotate(${(-24 * snapT).toFixed(1)} 14 8)">
+            <path d="M 12 9.5 C 19 15.5, 29 14.5, 35 6 C 37.8 2, 36.2 -3.8, 31.8 -4.4 C 28.4 -4.8, 26.2 -1.8, 27.6 1.4 C 28.8 4, 24 7.5, 18.5 6.2 L 13.5 5.2 Z" fill="#233d5e" stroke="#a7f3d0" stroke-width="1.6" stroke-linejoin="round"/>
+          </g>
+          <g transform="rotate(${(-snapT * 19).toFixed(1)} 8 -6)">
+            <path d="M 3.5 -4 C 7 -11.5, 17 -12, 24.5 -8.5 C 29 -6.4, 33.8 -7.8, 33.6 -4.6 C 33.4 -1.6, 28.5 -1.4, 25 -3.2 C 21 -5.2, 16.5 -4.2, 12.5 -2.2 C 9 -0.5, 5.5 -1, 3.5 -4 Z" fill="#274469" stroke="#ecfdf5" stroke-width="1.6" stroke-linejoin="round"/>
+          </g>
+          ${snapImpactFx}
+        </g>
+      </g>
+    `;
+
+    let actVisuals = '';
+    if (isListen) {
+      const ringR = 14 + frac * 26;
+      actVisuals = `
+        <circle cx="62" cy="105" r="${ringR.toFixed(1)}" fill="none" stroke="#38bdf8" stroke-width="2" opacity="${(1 - frac).toFixed(2)}"/>
+        <circle cx="62" cy="105" r="${(10 + ((frac + 0.5) % 1) * 24).toFixed(1)}" fill="none" stroke="#7dd3fc" stroke-width="1.4" opacity="${(1 - ((frac + 0.5) % 1)).toFixed(2)}"/>
+        <text x="112" y="92" text-anchor="middle" fill="#7dd3fc" font-size="20" font-weight="800" opacity="${(0.45 + 0.55 * pulse).toFixed(2)}">♩</text>
+        <text x="166" y="74" text-anchor="middle" fill="#38bdf8" font-size="11" font-family="monospace" font-weight="700" letter-spacing="1.4">LISTEN · ${beatIdx}/4</text>
+      `;
+    } else if (isSnap) {
+      actVisuals = `
+        <text x="166" y="74" text-anchor="middle" fill="#6ee7b7" font-size="11" font-family="monospace" font-weight="700" letter-spacing="1.4">SNAP · ${beatIdx - 4}/4</text>
+      `;
+    } else {
+      const w1 = 100 + ((sec * 65) % 106);
+      const w2 = 100 + (((sec * 65) + 53) % 106);
+      let liveRecWave = '';
+      for (let i = 0; i < 22; i++) {
+        const wx = 86 + i * 7.5;
+        const wh = 4 + Math.abs(Math.sin(sec * 7 + i * 0.75)) * 10;
+        liveRecWave += `<line x1="${wx.toFixed(1)}" y1="${(198 - wh).toFixed(1)}" x2="${wx.toFixed(1)}" y2="${(198 + wh).toFixed(1)}" stroke="#f43f5e" stroke-width="2.7" stroke-linecap="round"/>`;
+      }
+      actVisuals = `
+        <path d="M ${w1.toFixed(1)} 102 Q ${(w1 + 8).toFixed(1)} 114 ${w1.toFixed(1)} 126" fill="none" stroke="#fb7185" stroke-width="2.5" stroke-linecap="round"/>
+        <path d="M ${w2.toFixed(1)} 98 Q ${(w2 + 9).toFixed(1)} 114 ${w2.toFixed(1)} 130" fill="none" stroke="#38bdf8" stroke-width="2.3" stroke-linecap="round"/>
+        <text x="${(116 + ((sec * 36) % 74)).toFixed(1)}" y="${(98 - ((sec * 18) % 12)).toFixed(1)}" fill="#fda4af" font-size="15" font-weight="700">♫</text>
+        <rect x="74" y="182" width="188" height="32" rx="8" fill="rgba(244,63,94,0.12)" stroke="rgba(244,63,94,0.45)"/>
+        ${liveRecWave}
+      `;
+    }
+
+    const mouthSvg = isRec
+      ? `<ellipse cx="85" cy="109" rx="4.2" ry="${(3.2 + 1.8 * Math.abs(Math.sin(sec * 8))).toFixed(1)}" fill="#fda4af"/>`
+      : `<line x1="81" y1="110" x2="87" y2="110" stroke="#94a3b8" stroke-width="1.8" stroke-linecap="round"/>`;
+
+    return `
+      <defs>
+        <clipPath id="wf2BodyBaseClip"><rect x="0" y="0" width="320" height="212"/></clipPath>
+      </defs>
+      <rect x="8" y="6" width="304" height="32" rx="10" fill="#0d1524" stroke="#1e2f4a"/>
+      ${topStrip}
+      <path d="M 60 121 L 60 137 L 73 137 L 72 122 Z" fill="#162538"/>
+      <path d="M 42 212 C 42 164 46 136 66 136 C 84 136 90 158 92 212" fill="#132338" stroke="#38bdf8" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="68" cy="105" r="20.5" fill="#18263b" stroke="#cbd5e1" stroke-width="1.8"/>
+      ${mouthSvg}
+      <path d="M 63 82 A 20 20 0 0 1 70 103" fill="none" stroke="#38bdf8" stroke-width="3.4" stroke-linecap="round"/>
+      <rect x="56" y="96" width="12" height="18" rx="5" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="1.4"/>
+      <g transform="translate(246, 122)">
+        <rect x="-8" y="-18" width="16" height="28" rx="8" fill="#172336" stroke="${isRec ? '#f43f5e' : (isSnap ? '#34d399' : '#64748b')}" stroke-width="2"/>
+        <line x1="-5" y1="-9" x2="5" y2="-9" stroke="#475569" stroke-width="1.2"/>
+        <line x1="-5" y1="-3" x2="5" y2="-3" stroke="#475569" stroke-width="1.2"/>
+        <path d="M -13 0 A 13 13 0 0 0 13 0" fill="none" stroke="#94a3b8" stroke-width="1.8"/>
+        <line x1="0" y1="13" x2="0" y2="50" stroke="#64748b" stroke-width="2.2"/>
+        <line x1="-12" y1="50" x2="12" y2="50" stroke="#64748b" stroke-width="2.2" stroke-linecap="round"/>
+      </g>
+      ${connectedArmAndHandSvg}
+      ${actVisuals}
+    `;
+  }
+
+  function renderWfOverdubScene(sec) {
+    const loopT = (sec * 0.24) % 1;
+    const playheadX = 56 + loopT * 210;
+    const dashOffset = -(sec * 28).toFixed(1);
+    const mouthAnimLive = (2.6 + 1.8 * Math.abs(Math.sin(sec * 8.4 + 1.1))).toFixed(1);
+    const mouthAnimGhost = (2.5 + 1.6 * Math.abs(Math.sin(sec * 7.2))).toFixed(1);
+
+    const pastPattern = [7, 13, 10, 15, 8, 12, 16, 11, 6, 14, 15, 9, 13, 16, 10, 7, 12, 15, 11, 8, 14, 12, 9, 6, 13, 15, 10];
+    const nowPattern = [9, 14, 16, 11, 7, 13, 15, 12, 8, 11, 16, 14, 9, 12, 15, 13, 7, 14, 16, 10, 12, 15, 8, 11, 14, 10, 13];
+
+    let topNowBars = '';
+    let bottomPastBars = '';
+    for (let i = 0; i < pastPattern.length; i++) {
+      const bx = 58 + i * 7.9;
+      const passed = bx <= playheadX;
+      if (passed) {
+        const hNow = nowPattern[i] * 0.8;
+        topNowBars += `<line x1="${bx.toFixed(1)}" y1="${(144 - hNow).toFixed(1)}" x2="${bx.toFixed(1)}" y2="${(144 + hNow).toFixed(1)}" stroke="#f43f5e" stroke-width="2.9" stroke-linecap="round"/>`;
+      }
+      const hPast = pastPattern[i] * 0.8;
+      bottomPastBars += `<line x1="${bx.toFixed(1)}" y1="${(194 - hPast).toFixed(1)}" x2="${bx.toFixed(1)}" y2="${(194 + hPast).toFixed(1)}" stroke="${passed ? '#38bdf8' : '#1e3a52'}" stroke-width="2.9" stroke-linecap="round"/>`;
+    }
+
+    return `
+      <path d="M 64 93 C 64 110, 22 110, 22 128 L 22 144 L 44 144" fill="none" stroke="#f43f5e" stroke-width="2.2" stroke-dasharray="4 4" stroke-dashoffset="${dashOffset}"/>
+      <circle cx="44" cy="144" r="2.8" fill="#f43f5e"/>
+      <path d="M 222 93 C 222 112, 298 112, 298 148 L 298 194 L 276 194" fill="none" stroke="#38bdf8" stroke-width="2" stroke-dasharray="4 4" stroke-dashoffset="${dashOffset}" opacity="0.88"/>
+      <circle cx="276" cy="194" r="2.8" fill="#38bdf8"/>
+      <g transform="translate(64, 50)">
+        <path d="M -20 42 C -20 22 16 22 16 42" fill="#17263c" stroke="#cbd5e1" stroke-width="1.7"/>
+        <circle cx="0" cy="0" r="16.5" fill="#1e293b" stroke="#f1f5f9" stroke-width="1.8"/>
+        <ellipse cx="13.5" cy="3.5" rx="3.5" ry="${mouthAnimLive}" fill="#fb7185"/>
+        <path d="M -4 -18.5 A 15.5 15.5 0 0 1 2 -2" fill="none" stroke="#38bdf8" stroke-width="2.8" stroke-linecap="round"/>
+        <rect x="-10" y="-7" width="9.5" height="14" rx="4" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="1.3"/>
+        <path d="M 23 -3 Q 29 4 23 11" fill="none" stroke="#f43f5e" stroke-width="2.1" stroke-linecap="round"/>
+        <path d="M 30 -7 Q 38 4 30 15" fill="none" stroke="#fda4af" stroke-width="1.7" stroke-linecap="round"/>
+        <text x="35" y="-9" fill="#fda4af" font-size="13" font-weight="700">♫</text>
+        <rect x="47" y="-5" width="9" height="16" rx="4.5" fill="#1e293b" stroke="#f43f5e" stroke-width="1.6"/>
+        <line x1="51.5" y1="11" x2="51.5" y2="25" stroke="#64748b" stroke-width="1.8"/>
+        <text x="6" y="-24" text-anchor="middle" fill="#fda4af" font-size="9.5" font-family="monospace" font-weight="700" letter-spacing="0.8">● YOU NOW</text>
+      </g>
+      <g transform="translate(222, 50)" opacity="0.72">
+        <circle cx="0" cy="4" r="32" fill="rgba(56,189,248,0.09)"/>
+        <path d="M -20 42 C -20 22 16 22 16 42" fill="rgba(14,165,233,0.16)" stroke="#38bdf8" stroke-width="1.6" stroke-dasharray="3.5 2.5"/>
+        <circle cx="0" cy="0" r="16.5" fill="rgba(14,165,233,0.15)" stroke="#7dd3fc" stroke-width="1.6" stroke-dasharray="3.5 2.5"/>
+        <ellipse cx="13.5" cy="3.5" rx="3.2" ry="${mouthAnimGhost}" fill="#7dd3fc"/>
+        <path d="M -4 -18.5 A 15.5 15.5 0 0 1 2 -2" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round"/>
+        <rect x="-10" y="-7" width="9.5" height="14" rx="4" fill="rgba(56,189,248,0.35)" stroke="#bae6fd" stroke-width="1.2"/>
+        <path d="M 23 -3 Q 29 4 23 11" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round"/>
+        <path d="M 30 -7 Q 38 4 30 15" fill="none" stroke="#7dd3fc" stroke-width="1.5" stroke-linecap="round" opacity="0.75"/>
+        <text x="37" y="-8" fill="#7dd3fc" font-size="12" font-weight="700">♪</text>
+        <text x="0" y="-24" text-anchor="middle" fill="#7dd3fc" font-size="9.5" font-family="monospace" font-weight="700" letter-spacing="0.8">PAST TAKE</text>
+      </g>
+      <rect x="44" y="123" width="232" height="42" rx="8" fill="#1a0d16" stroke="rgba(244,63,94,0.62)" stroke-width="1.45"/>
+      <line x1="${playheadX.toFixed(1)}" y1="144" x2="268" y2="144" stroke="#3b2030" stroke-width="1.3" stroke-dasharray="3 3"/>
+      ${topNowBars}
+      <rect x="44" y="173" width="232" height="42" rx="8" fill="#0b1826" stroke="rgba(56,189,248,0.48)" stroke-width="1.35"/>
+      ${bottomPastBars}
+      <line x1="${playheadX.toFixed(1)}" y1="118" x2="${playheadX.toFixed(1)}" y2="220" stroke="#f8fafc" stroke-width="1.8"/>
+      <circle cx="${playheadX.toFixed(1)}" cy="144" r="4" fill="#f43f5e" stroke="#fff" stroke-width="1.1"/>
+    `;
+  }
+
+  function renderWfTempoScene(sec) {
+    const beatFloat = (sec * 2.0) % 4;
+    const beatIdx = Math.floor(beatFloat);
+    const frac = beatFloat - beatIdx;
+    const pulse = Math.exp(-frac * 4.5);
+    const pendDeg = Math.cos(sec * 2.0 * Math.PI) * 25;
+
+    let beatLeds = '';
+    for (let b = 0; b < 4; b++) {
+      const cx = 56 + b * 22;
+      const on = b === beatIdx;
+      const col = b === 0 ? '#fbbf24' : '#38bdf8';
+      beatLeds += `<circle cx="${cx}" cy="196" r="${on ? 6.2 : 4.6}" fill="${on ? col : '#162336'}" stroke="${on ? '#fff' : '#2c4160'}" stroke-width="1.2"/>`;
+    }
+
+    const tapRippleR = 14 + frac * 24;
+    const tapRippleOp = (1 - frac) * 0.85;
+
+    return `
+      <rect x="10" y="8" width="300" height="34" rx="9" fill="#0d1524" stroke="#1f314d"/>
+      <rect x="18" y="15" width="22" height="20" rx="4.5" fill="#172338" stroke="#2a3c5c"/>
+      <polygon points="31,21 25,25 31,29" fill="#94a3b8"/>
+      <rect x="44" y="15" width="24" height="20" rx="4.5" fill="rgba(56,189,248,0.16)" stroke="rgba(56,189,248,0.45)"/>
+      <polygon points="53,21 61,25 53,29" fill="#38bdf8"/>
+      <rect x="72" y="15" width="24" height="20" rx="4.5" fill="rgba(244,63,94,0.16)" stroke="rgba(244,63,94,0.45)"/>
+      <circle cx="84" cy="25" r="4" fill="#f43f5e"/>
+      <rect x="100" y="15" width="22" height="20" rx="4.5" fill="#172338" stroke="#2a3c5c"/>
+      <path d="M107 19v12M107 19.5h7l-1.6 2.5 1.6 2.5h-7" fill="rgba(56,189,248,0.22)" stroke="#7dd3fc" stroke-width="1.3"/>
+      <g transform="translate(196, 25)">
+        <rect x="-66" y="-10" width="132" height="20" rx="5.5" fill="#090d14" stroke="#fbbf24" stroke-width="1.6"/>
+        <text x="-34" y="3.5" text-anchor="middle" fill="#67e8f9" font-size="9.5" font-family="monospace" font-weight="700">00:00.0</text>
+        <line x1="-2" y1="-6" x2="-2" y2="6" stroke="#243652" stroke-width="1.2"/>
+        <text x="31" y="3.2" text-anchor="middle" fill="#fde68a" font-size="8.8" font-family="monospace" font-weight="700">120·4/4</text>
+        <circle cx="31" cy="0" r="${(11 + pulse * 6).toFixed(1)}" fill="none" stroke="#fbbf24" stroke-width="1.3" opacity="${(pulse * 0.75).toFixed(2)}"/>
+      </g>
+      <g transform="translate(89, 120)">
+        <path d="M -36 56 L -18 -46 H 18 L 36 56 Z" fill="#141c2c" stroke="#fbbf24" stroke-width="1.8" stroke-linejoin="round"/>
+        <line x1="-29" y1="36" x2="29" y2="36" stroke="#2c3f5e" stroke-width="1.6"/>
+        <line x1="-5" y1="-28" x2="5" y2="-28" stroke="#334b6e" stroke-width="1.2"/>
+        <line x1="-5" y1="-12" x2="5" y2="-12" stroke="#334b6e" stroke-width="1.2"/>
+        <line x1="-5" y1="4" x2="5" y2="4" stroke="#334b6e" stroke-width="1.2"/>
+        <g transform="translate(0, 36) rotate(${pendDeg.toFixed(1)})">
+          <line x1="0" y1="4" x2="0" y2="-76" stroke="#fde68a" stroke-width="2.6" stroke-linecap="round"/>
+          <rect x="-6.5" y="-54" width="13" height="9" rx="2.5" fill="#38bdf8" stroke="#e0f2fe" stroke-width="1.1"/>
+          <circle cx="0" cy="0" r="4" fill="#fbbf24"/>
+        </g>
+        <circle cx="0" cy="-46" r="${(3 + pulse * 5).toFixed(1)}" fill="${beatIdx === 0 ? '#fbbf24' : '#38bdf8'}" opacity="${(0.35 + 0.65 * pulse).toFixed(2)}"/>
+      </g>
+      ${beatLeds}
+      <rect x="164" y="54" width="142" height="58" rx="10" fill="#0d1626" stroke="#2c4366" stroke-width="1.4"/>
+      <text x="208" y="84" text-anchor="middle" fill="#f8fafc" font-size="22" font-family="monospace" font-weight="800">120</text>
+      <text x="208" y="100" text-anchor="middle" fill="#7dd3fc" font-size="9.5" font-family="monospace" font-weight="700">BPM</text>
+      <line x1="250" y1="64" x2="250" y2="102" stroke="#1f324f" stroke-width="1.3"/>
+      <text x="277" y="88" text-anchor="middle" fill="#fde68a" font-size="16" font-family="monospace" font-weight="800">4/4</text>
+      <g transform="translate(235, 164)">
+        <rect x="-71" y="-36" width="142" height="72" rx="12" fill="rgba(56,189,248,0.1)" stroke="${pulse > 0.5 ? '#38bdf8' : '#284569'}" stroke-width="1.6"/>
+        <circle cx="0" cy="-2" r="${tapRippleR.toFixed(1)}" fill="none" stroke="#38bdf8" stroke-width="1.6" opacity="${tapRippleOp.toFixed(2)}"/>
+        <circle cx="0" cy="-2" r="8" fill="rgba(56,189,248,0.28)" stroke="#7dd3fc" stroke-width="1.4"/>
+        <text x="0" y="24" text-anchor="middle" fill="#bae6fd" font-size="10" font-family="monospace" font-weight="700" letter-spacing="1.2">TAP TEMPO</text>
+      </g>
+    `;
+  }
+
+  function renderWfDeleteTrackScene(sec) {
+    const t = (sec / 3.8) % 1;
+    const isPhaseSelect = t < 0.34;
+    const isPhaseTrash = t >= 0.34 && t < 0.64;
+    const isPhaseCollapse = t >= 0.64;
+
+    let t2Op = 1;
+    let t2ScaleY = 1;
+    let t3Y = 166;
+    if (isPhaseCollapse) {
+      const u = Math.min(1, (t - 0.64) / 0.24);
+      const ease = u * u * (3 - 2 * u);
+      t2Op = Math.max(0, 1 - ease * 1.25);
+      t2ScaleY = Math.max(0.1, 1 - ease * 0.9);
+      t3Y = 166 - ease * 52;
+    }
+
+    const t2Selected = t >= 0.14 && !isPhaseCollapse;
+    const selRingP = isPhaseSelect ? ((t / 0.34) % 1) : 0;
+    const trashRingP = isPhaseTrash ? ((t - 0.34) / 0.30) : 0;
+
+    return `
+      <rect x="10" y="10" width="300" height="38" rx="10" fill="#0e1726" stroke="${t2Selected ? '#334e75' : '#1d2b42'}" stroke-width="1.4"/>
+      <circle cx="26" cy="29" r="5" fill="${isPhaseCollapse ? '#34d399' : '#f43f5e'}"/>
+      <text x="38" y="33" fill="#e2e8f0" font-size="11" font-weight="700">${isPhaseCollapse ? 'Track 3' : 'Track 2'}</text>
+      <rect x="158" y="18" width="24" height="22" rx="5" fill="#172338" stroke="#2c3e5e"/>
+      <text x="170" y="33" text-anchor="middle" fill="#94a3b8" font-size="10" font-weight="700">M</text>
+      <rect x="186" y="18" width="24" height="22" rx="5" fill="#172338" stroke="#2c3e5e"/>
+      <text x="198" y="33" text-anchor="middle" fill="#94a3b8" font-size="10" font-weight="700">S</text>
+      <g transform="translate(231, 29)">
+        <rect x="-15" y="-11" width="30" height="22" rx="6" fill="${isPhaseTrash ? 'rgba(244,63,94,0.34)' : 'rgba(244,63,94,0.14)'}" stroke="#f43f5e" stroke-width="${isPhaseTrash ? 1.9 : 1.3}"/>
+        <g stroke="#fda4af" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none" transform="scale(0.85)">
+          <line x1="-6" y1="-5" x2="6" y2="-5"/>
+          <path d="M -2.5 -5 V -7 H 2.5 V -5"/>
+          <path d="M -4.5 -5 L -3.6 6 H 3.6 L 4.5 -5"/>
+        </g>
+        ${isPhaseTrash ? `<circle r="${(10 + trashRingP * 18).toFixed(1)}" fill="none" stroke="#fb7185" stroke-width="1.8" opacity="${(1 - trashRingP).toFixed(2)}"/>` : ''}
+      </g>
+      <line x1="254" y1="29" x2="298" y2="29" stroke="#2b3f5e" stroke-width="4" stroke-linecap="round"/>
+      <circle cx="282" cy="29" r="6" fill="#cbd5e1"/>
+      <g transform="translate(12, 62)">
+        <rect x="0" y="0" width="296" height="42" rx="8" fill="#0b1826" stroke="rgba(56,189,248,0.42)" stroke-width="1.3"/>
+        <circle cx="18" cy="21" r="7.5" fill="rgba(56,189,248,0.2)" stroke="#38bdf8" stroke-width="1.4"/>
+        <text x="18" y="24.5" text-anchor="middle" fill="#bae6fd" font-size="9.5" font-family="monospace" font-weight="700">1</text>
+        <path d="M 42 21 Q 62 9 82 21 T 122 21 T 162 21 T 202 21 T 242 21 T 280 21" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round"/>
+      </g>
+      <g transform="translate(12, 114)" opacity="${t2Op.toFixed(2)}">
+        <g transform="translate(0, 21) scale(1, ${t2ScaleY.toFixed(2)}) translate(0, -21)">
+          <rect x="0" y="0" width="296" height="42" rx="8" fill="${t2Selected ? '#26111b' : '#190e15'}" stroke="#f43f5e" stroke-width="${t2Selected ? 2 : 1.3}"/>
+          <circle cx="18" cy="21" r="7.5" fill="${t2Selected ? '#f43f5e' : 'rgba(244,63,94,0.24)'}" stroke="#fda4af" stroke-width="1.4"/>
+          <text x="18" y="24.5" text-anchor="middle" fill="#fff" font-size="9.5" font-family="monospace" font-weight="700">2</text>
+          <path d="M 42 21 Q 58 7 74 21 T 106 21 T 138 21 T 170 21 T 202 21 T 234 21 T 274 21" fill="none" stroke="#fb7185" stroke-width="2.2" stroke-linecap="round"/>
+        </g>
+        ${isPhaseSelect ? `<circle cx="18" cy="21" r="${(8 + selRingP * 18).toFixed(1)}" fill="none" stroke="#fda4af" stroke-width="1.8" opacity="${(1 - selRingP).toFixed(2)}"/>` : ''}
+      </g>
+      <g transform="translate(12, ${t3Y.toFixed(1)})">
+        <rect x="0" y="0" width="296" height="42" rx="8" fill="#0a1e1a" stroke="rgba(52,211,153,0.48)" stroke-width="1.35"/>
+        <circle cx="18" cy="21" r="7.5" fill="rgba(52,211,153,0.22)" stroke="#34d399" stroke-width="1.4"/>
+        <text x="18" y="24.5" text-anchor="middle" fill="#a7f3d0" font-size="9.5" font-family="monospace" font-weight="700">3</text>
+        <path d="M 42 21 Q 66 10 90 21 T 138 21 T 186 21 T 234 21 T 280 21" fill="none" stroke="#34d399" stroke-width="2.2" stroke-linecap="round"/>
+      </g>
+    `;
+  }
+
+  function renderWfMarkersScene(sec) {
+    const t = (sec / 4.5) % 1;
+    let playheadX = 108;
+    const showM1 = t >= 0.14;
+    const showM2 = t >= 0.48;
+    let pencilPulse = 0;
+    let jumpRipple = 0;
+
+    if (t < 0.34) {
+      const u = Math.min(1, t / 0.14);
+      playheadX = 52 + u * 56;
+      if (t >= 0.12 && t < 0.30) pencilPulse = 1 - ((t - 0.12) / 0.18);
+    } else if (t < 0.68) {
+      const u = Math.min(1, (t - 0.34) / 0.14);
+      playheadX = 108 + u * 118;
+      if (t >= 0.46 && t < 0.64) pencilPulse = 1 - ((t - 0.46) / 0.18);
+    } else {
+      playheadX = t < 0.74 ? 226 : 108;
+      if (t >= 0.72 && t < 0.94) jumpRipple = (t - 0.72) / 0.22;
+    }
+
+    return `
+      <rect x="10" y="12" width="300" height="34" rx="9" fill="#0d1524" stroke="#1f314d"/>
+      <rect x="18" y="18" width="22" height="22" rx="5" fill="#172338" stroke="#2a3c5c"/>
+      <polygon points="31,24 25,29 31,34" fill="#94a3b8"/>
+      <rect x="44" y="18" width="26" height="22" rx="5" fill="rgba(56,189,248,0.16)" stroke="rgba(56,189,248,0.45)"/>
+      <polygon points="54,24 63,29 54,34" fill="#38bdf8"/>
+      <rect x="74" y="18" width="26" height="22" rx="5" fill="rgba(244,63,94,0.16)" stroke="rgba(244,63,94,0.45)"/>
+      <circle cx="87" cy="29" r="4.2" fill="#f43f5e"/>
+      <g transform="translate(121, 29)">
+        <rect x="-14" y="-11" width="28" height="22" rx="6" fill="${pencilPulse > 0 ? 'rgba(56,189,248,0.32)' : '#1a2942'}" stroke="#38bdf8" stroke-width="1.7"/>
+        <path d="M -5 -6 V 7 M -5 -5.5 H 5 L 2.8 -2 L 5 1.5 H -5" fill="rgba(56,189,248,0.28)" stroke="#bae6fd" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        ${pencilPulse > 0 ? `<circle r="${(12 + (1 - pencilPulse) * 14).toFixed(1)}" fill="none" stroke="#38bdf8" stroke-width="1.6" opacity="${pencilPulse.toFixed(2)}"/>` : ''}
+      </g>
+      <rect x="142" y="18" width="118" height="22" rx="5.5" fill="#090d14" stroke="#1f2e47"/>
+      <text x="172" y="32.5" text-anchor="middle" fill="#67e8f9" font-size="9.5" font-family="monospace" font-weight="700">00:00.0</text>
+      <line x1="204" y1="22" x2="204" y2="36" stroke="#1f2e47" stroke-width="1.2"/>
+      <text x="232" y="32.2" text-anchor="middle" fill="#fcd34d" font-size="8.5" font-family="monospace" font-weight="700">120·4/4</text>
+      <rect x="12" y="62" width="296" height="32" rx="8" fill="#0a121f" stroke="#1e2f4a"/>
+      <line x1="24" y1="86" x2="296" y2="86" stroke="#263a59" stroke-width="1.3"/>
+      <rect x="12" y="102" width="296" height="106" rx="10" fill="#0b1624" stroke="#1d304d"/>
+      <path d="M 28 134 Q 44 116 60 134 T 92 134 T 124 134 T 156 134 T 188 134 T 220 134 T 252 134 T 288 134" fill="none" stroke="#38bdf8" stroke-width="2.2" opacity="0.8"/>
+      <path d="M 28 176 Q 48 160 68 176 T 108 176 T 148 176 T 188 176 T 228 176 T 268 176 T 292 176" fill="none" stroke="#34d399" stroke-width="2.2" opacity="0.8"/>
+      ${showM1 ? `
+        <g>
+          <line x1="108" y1="84" x2="108" y2="206" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="3 3"/>
+          <rect x="92" y="67" width="38" height="17" rx="5" fill="#0e2a3f" stroke="#38bdf8" stroke-width="1.4"/>
+          <polygon points="100,75.5 104,71.5 108,75.5 104,79.5" fill="#38bdf8"/>
+          <text x="118" y="79" text-anchor="middle" fill="#e0f2fe" font-size="9.5" font-family="monospace" font-weight="700">A</text>
+          ${jumpRipple > 0 ? `<circle cx="111" cy="75.5" r="${(10 + jumpRipple * 18).toFixed(1)}" fill="none" stroke="#7dd3fc" stroke-width="1.8" opacity="${(1 - jumpRipple).toFixed(2)}"/>` : ''}
+        </g>
+      ` : ''}
+      ${showM2 ? `
+        <g>
+          <line x1="226" y1="84" x2="226" y2="206" stroke="#34d399" stroke-width="1.5" stroke-dasharray="3 3"/>
+          <rect x="210" y="67" width="38" height="17" rx="5" fill="#0c2922" stroke="#34d399" stroke-width="1.4"/>
+          <polygon points="218,75.5 222,71.5 226,75.5 222,79.5" fill="#34d399"/>
+          <text x="236" y="79" text-anchor="middle" fill="#d1fae5" font-size="9.5" font-family="monospace" font-weight="700">B</text>
+        </g>
+      ` : ''}
+      <line x1="${playheadX.toFixed(1)}" y1="64" x2="${playheadX.toFixed(1)}" y2="208" stroke="#f8fafc" stroke-width="2"/>
+      <polygon points="${(playheadX - 5).toFixed(1)},64 ${(playheadX + 5).toFixed(1)},64 ${playheadX.toFixed(1)},72" fill="#f8fafc"/>
+    `;
+  }
+
+  function renderWfMarkerEditScene(sec) {
+    const t = (sec / 5.2) % 1;
+    const pin1 = t >= 0.08;
+    const pin2 = t >= 0.28;
+    const crosshairReady = t >= 0.46;
+    const editApplied = t >= 0.72;
+    const pullProg = editApplied ? Math.min(1, (t - 0.72) / 0.18) : 0;
+    const pullShift = pullProg * 94;
+
+    return `
+      <path d="M 10 21 H 79 A 4 4 0 0 0 83 17 V 7 A 4 4 0 0 1 87 3 H 127 A 4 4 0 0 1 131 7 V 17 A 4 4 0 0 0 135 21 H 310 V 48 H 10 Z" fill="#0e1929" stroke="#22d3ee" stroke-width="1.35" stroke-linejoin="round"/>
+      <text x="16" y="15.5" fill="#cbd5e1" font-size="9.5" font-weight="800" letter-spacing="-0.2">NANOdaw</text>
+      <g transform="translate(96, 5) scale(0.75)">
+        <g transform="translate(16.0, 3.8) rotate(-42)" fill="none" stroke="rgba(165, 205, 245, 0.44)" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M 0 0 L 2.35 4.2 V 13.5 A 0.9 0.9 0 0 1 1.45 14.4 H -1.45 A 0.9 0.9 0 0 1 -2.35 13.5 V 4.2 Z"/>
+          <line x1="-2.35" y1="4.2" x2="2.35" y2="4.2"/>
+          <line x1="-2.35" y1="11.5" x2="2.35" y2="11.5"/>
+        </g>
+        <path d="M 2.4 10.1 L 7.4 15.1 L 15.28 4.76" fill="none" stroke="#34d399" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+      <rect x="20" y="24.5" width="26" height="20" rx="5" fill="rgba(34,211,238,0.18)" stroke="#22d3ee" stroke-width="1.3"/>
+      <polygon points="33,29.5 37.5,34.5 33,39.5 28.5,34.5" fill="#67e8f9"/>
+      <rect x="54" y="24.5" width="44" height="20" rx="5" fill="#182438" stroke="#2c3e5c"/>
+      <path d="M 72 38 L 80 30 L 76.5 26.5 L 68.5 34.5 Z" fill="none" stroke="#cbd5e1" stroke-width="1.35"/>
+      <rect x="104" y="24.5" width="48" height="20" rx="5" fill="${t >= 0.66 ? 'rgba(34,211,238,0.26)' : '#182438'}" stroke="${t >= 0.66 ? '#22d3ee' : '#2c3e5c'}" stroke-width="${t >= 0.66 ? 1.8 : 1}"/>
+      <g transform="translate(128, 34.5)" stroke="#e2e8f0" stroke-width="1.35" stroke-linecap="round">
+        <line x1="-10" y1="-5" x2="-10" y2="5" stroke-dasharray="2 2"/>
+        <line x1="10" y1="-5" x2="10" y2="5"/>
+        <line x1="-2.5" y1="-4.5" x2="2.5" y2="-0.5" stroke="#f87171" stroke-width="1.6"/>
+        <line x1="2.5" y1="-4.5" x2="-2.5" y2="-0.5" stroke="#f87171" stroke-width="1.6"/>
+        <line x1="5.5" y1="3.5" x2="-4.5" y2="3.5"/>
+        <polyline points="-1.5,1.5 -4.8,3.5 -1.5,5.5" fill="none"/>
+      </g>
+      <rect x="158" y="24.5" width="44" height="20" rx="5" fill="#182438" stroke="#2c3e5c"/>
+      <path d="M 174 32 H 186 L 183 29.5 M 186 37 H 174 L 177 39.5" fill="none" stroke="#cbd5e1" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="208" y="24.5" width="44" height="20" rx="5" fill="#182438" stroke="#2c3e5c"/>
+      <line x1="222" y1="29.5" x2="222" y2="39.5" stroke="#cbd5e1" stroke-width="1.35"/>
+      <line x1="238" y1="29.5" x2="238" y2="39.5" stroke="#cbd5e1" stroke-width="1.35" stroke-dasharray="2 2"/>
+      <path d="M 226 34.5 H 234 M 231 32 L 234.5 34.5 L 231 37" fill="none" stroke="#cbd5e1" stroke-width="1.35" stroke-linecap="round"/>
+      <rect x="258" y="24.5" width="44" height="20" rx="5" fill="#182438" stroke="#2c3e5c"/>
+      <path d="M 272 33 H 278 V 29.8 L 287 34.5 L 278 39.2 V 36 H 272 Z" fill="#38bdf8"/>
+      <line x1="48" y1="74" x2="306" y2="74" stroke="#243754" stroke-width="1.3"/>
+      <rect x="102" y="55" width="36" height="16" rx="4.5" fill="${pin1 ? '#0e3647' : '#111c2e'}" stroke="${pin1 ? '#22d3ee' : '#2a3d5c'}" stroke-width="1.3"/>
+      <polygon points="110,63 114,59 118,63 114,67" fill="${pin1 ? '#22d3ee' : '#64748b'}"/>
+      <text x="127" y="66.5" text-anchor="middle" fill="#e0f2fe" font-size="9" font-family="monospace" font-weight="700">M2</text>
+      <rect x="196" y="55" width="36" height="16" rx="4.5" fill="${pin2 ? '#0e3647' : '#111c2e'}" stroke="${pin2 ? '#22d3ee' : '#2a3d5c'}" stroke-width="1.3"/>
+      <polygon points="204,63 208,59 212,63 208,67" fill="${pin2 ? '#22d3ee' : '#64748b'}"/>
+      <text x="221" y="66.5" text-anchor="middle" fill="#e0f2fe" font-size="9" font-family="monospace" font-weight="700">M3</text>
+      <circle cx="26" cy="108" r="10.5" fill="rgba(244,63,94,0.28)" stroke="#fda4af" stroke-width="1.6"/>
+      <path d="M 21.5 108 L 24.8 111.3 L 30.8 104.8" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="48" y="84" width="256" height="48" rx="8" fill="#101826" stroke="#fb7185" stroke-width="1.4"/>
+      <path d="M 56 108 Q 72 94 88 108 T 118 108" fill="none" stroke="#fb7185" stroke-width="2.1"/>
+      ${!editApplied ? `<path d="M 118 108 Q 142 96 165 108 T 212 108" fill="none" stroke="#fb7185" stroke-width="2.1"/>` : ''}
+      <g transform="translate(${(-pullShift).toFixed(1)}, 0)">
+        <path d="M 212 108 Q 234 91 256 108 T 296 108" fill="none" stroke="#fb7185" stroke-width="2.1"/>
+      </g>
+      <circle cx="26" cy="168" r="10.5" fill="rgba(52,211,153,0.24)" stroke="#6ee7b7" stroke-width="1.6"/>
+      <path d="M 21.5 168 L 24.8 171.3 L 30.8 164.8" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="48" y="144" width="256" height="48" rx="8" fill="#101826" stroke="#34d399" stroke-width="1.4"/>
+      <path d="M 56 168 Q 72 155 88 168 T 118 168" fill="none" stroke="#34d399" stroke-width="2.1"/>
+      ${!editApplied ? `<path d="M 118 168 Q 142 154 165 168 T 212 168" fill="none" stroke="#34d399" stroke-width="2.1"/>` : ''}
+      <g transform="translate(${(-pullShift).toFixed(1)}, 0)">
+        <path d="M 212 168 Q 234 152 256 168 T 296 168" fill="none" stroke="#34d399" stroke-width="2.1"/>
+      </g>
+      ${pin1 ? `<line x1="118" y1="71" x2="118" y2="202" stroke="#22d3ee" stroke-width="1.6"/>` : ''}
+      ${pin2 && !editApplied ? `<line x1="212" y1="71" x2="212" y2="202" stroke="#22d3ee" stroke-width="1.6"/>` : ''}
+      ${crosshairReady && !editApplied ? `
+        <rect x="118" y="84" width="94" height="48" fill="rgba(34,211,238,0.2)" stroke="#22d3ee" stroke-width="1.8"/>
+        <rect x="118" y="144" width="94" height="48" fill="rgba(34,211,238,0.2)" stroke="#22d3ee" stroke-width="1.8"/>
+        <polygon points="118,102 128,108 118,114" fill="#38bdf8"/>
+        <polygon points="118,162 128,168 118,174" fill="#38bdf8"/>
+      ` : ''}
+    `;
+  }
+
+  function renderActiveWorkflowScene(nowMs) {
+    if (!activeWfTopic || !wfConceptStageSvg) return;
+    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const sec = reduced ? 1.35 : (nowMs - wfAnimT0) / 1000;
+    if (activeWfTopic === 'headphones') wfConceptStageSvg.innerHTML = renderWfHeadphonesScene(sec);
+    else if (activeWfTopic === 'syncrec') wfConceptStageSvg.innerHTML = renderWfSyncRecScene(sec);
+    else if (activeWfTopic === 'overdub') wfConceptStageSvg.innerHTML = renderWfOverdubScene(sec);
+    else if (activeWfTopic === 'tempo') wfConceptStageSvg.innerHTML = renderWfTempoScene(sec);
+    else if (activeWfTopic === 'deletetrack') wfConceptStageSvg.innerHTML = renderWfDeleteTrackScene(sec);
+    else if (activeWfTopic === 'markers') wfConceptStageSvg.innerHTML = renderWfMarkersScene(sec);
+    else if (activeWfTopic === 'markeredit') wfConceptStageSvg.innerHTML = renderWfMarkerEditScene(sec);
+  }
+
+  function tickWorkflowPopupAnim(nowMs) {
+    if (!wfConceptModalOverlay || wfConceptModalOverlay.hidden || !activeWfTopic) {
+      wfAnimRafId = null;
+      return;
+    }
+    renderActiveWorkflowScene(nowMs);
+    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!reduced) {
+      wfAnimRafId = requestAnimationFrame(tickWorkflowPopupAnim);
+    }
+  }
+
+  function openWorkflowConceptModal(topicKey, invokerEl = null) {
+    if (!WF_META[topicKey] || !wfConceptModalOverlay) return;
+    if (invokerEl) lastWfInvoker = invokerEl;
+    activeWfTopic = topicKey;
+    wfAnimT0 = performance.now();
+    const srcBtn = wfTriggerButtons[topicKey];
+    if (wfPopupTopIconHost) wfPopupTopIconHost.innerHTML = srcBtn ? srcBtn.innerHTML : '';
+    if (wfPopupOneLiner) wfPopupOneLiner.textContent = WF_META[topicKey].oneLiner;
+    wfConceptModalOverlay.hidden = false;
+    if (wfConceptModalCard) wfConceptModalCard.focus();
+    if (wfAnimRafId !== null) cancelAnimationFrame(wfAnimRafId);
+    renderActiveWorkflowScene(wfAnimT0);
+    wfAnimRafId = requestAnimationFrame(tickWorkflowPopupAnim);
+  }
+
+  function closeWorkflowConceptModal(restoreFocus = true) {
+    if (!wfConceptModalOverlay || wfConceptModalOverlay.hidden) return;
+    wfConceptModalOverlay.hidden = true;
+    activeWfTopic = null;
+    if (wfAnimRafId !== null) {
+      cancelAnimationFrame(wfAnimRafId);
+      wfAnimRafId = null;
+    }
+    if (restoreFocus && lastWfInvoker && typeof lastWfInvoker.focus === 'function') {
+      lastWfInvoker.focus();
+    }
+  }
+
+  Object.entries(wfTriggerButtons).forEach(([topicKey, btn]) => {
+    if (!btn) return;
+    btn.addEventListener('click', () => openWorkflowConceptModal(topicKey, btn));
+  });
+
+  if (wfConceptModalOverlay) {
+    wfConceptModalOverlay.addEventListener('click', () => closeWorkflowConceptModal(true));
+  }
+
   // --- Keyboard Shortcuts ---
   window.addEventListener('keydown', (e) => {
     // Allow native modal <dialog> controls (Esc, Enter, Space) to work without interference
     if (document.querySelector('dialog[open]')) return;
 
-    // Treat div-based modals (#recordSetupModal, #toolsOverlay, #shareModal) as full modals for keyboard shortcuts (H3)
+    if (wfConceptModalOverlay && !wfConceptModalOverlay.hidden) {
+      if (e.code === 'Escape' || e.code === 'Enter' || e.code === 'Space') {
+        e.preventDefault();
+        closeWorkflowConceptModal(true);
+      }
+      return;
+    }
+
+    // Treat div-based modals (#recordSetupModal, #shareModal) as full modals for keyboard shortcuts (H3)
     if (isRecordSetupModalOpen()) {
       if (e.code === 'Escape') {
         e.preventDefault();
         closeRecordSetupModalCleanly('escape_key');
-      }
-      return;
-    }
-    const toolsOverlayEl = document.getElementById('toolsOverlay');
-    if (toolsOverlayEl && !toolsOverlayEl.classList.contains('hidden') && toolsOverlayEl.style.display !== 'none') {
-      if (e.code === 'Escape') {
-        e.preventDefault();
-        document.getElementById('btnCloseToolsOverlay')?.click();
       }
       return;
     }

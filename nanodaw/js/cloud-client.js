@@ -171,6 +171,36 @@
     let pendingDeleteAction = null;
     let cachedAdminUsers = [];
     let isNetworkOffline = Boolean(typeof navigator !== 'undefined' && navigator.onLine === false);
+    const authStateListeners = new Set();
+
+    function getAuthSnapshot() {
+      const signedIn = Boolean(currentUser);
+      const isPremium = Boolean(
+        currentUser && (
+          currentUser.planLevel === 'prepaid_active' ||
+          Number(currentUser.walletBalanceMicros || 0) > 0
+        )
+      );
+      return {
+        signedIn,
+        isPremium,
+        isAdmin: Boolean(currentUser && currentUser.isAdmin),
+        email: currentUser ? (currentUser.email || '') : '',
+        displayName: currentUser ? (currentUser.displayName || '') : '',
+        providers: {
+          google: Boolean(sessionConfig.providers && sessionConfig.providers.google),
+          facebook: Boolean(sessionConfig.providers && sessionConfig.providers.facebook)
+        },
+        offline: isNetworkOffline
+      };
+    }
+
+    function notifyAuthStateListeners() {
+      const snap = getAuthSnapshot();
+      authStateListeners.forEach((fn) => {
+        try { fn(snap); } catch (_) {}
+      });
+    }
 
     if (typeof root !== 'undefined' && typeof root.addEventListener === 'function') {
       root.addEventListener('offline', () => {
@@ -325,55 +355,13 @@
     attachLightDismissFallback(adminConsoleDialog);
 
     // =========================================================================
-    // 1. MASTER CONTROLS 2-TAB SWITCHER (Account [default] | Controls)
+    // 1. UNIFIED FILES AND SETTINGS TAB HELPER (Project | Account)
     // =========================================================================
-    function setToolsTab(tabName, moveFocus = false) {
-      const isControls = tabName === 'controls';
-      activeToolsTab = isControls ? 'controls' : 'account';
-
-      if (toolsTabAccount) {
-        toolsTabAccount.setAttribute('aria-selected', isControls ? 'false' : 'true');
-        toolsTabAccount.tabIndex = isControls ? -1 : 0;
-      }
-      if (toolsTabControls) {
-        toolsTabControls.setAttribute('aria-selected', isControls ? 'true' : 'false');
-        toolsTabControls.tabIndex = isControls ? 0 : -1;
-      }
-      if (toolsPanelAccount) toolsPanelAccount.hidden = isControls;
-      if (toolsPanelControls) toolsPanelControls.hidden = !isControls;
-
-      if (isControls) {
-        if (typeof refreshProfileBadgeCount === 'function') refreshProfileBadgeCount();
-        if (typeof syncOverlayTimingUI === 'function') syncOverlayTimingUI(true);
-      }
-
-      if (moveFocus) {
-        const target = isControls ? toolsTabControls : toolsTabAccount;
-        if (target) target.focus();
-      }
+    function setToolsTab(tabName) {
+      const targetTab = (tabName === 'controls' || tabName === 'project') ? 'project' : 'account';
+      activeToolsTab = targetTab === 'project' ? 'controls' : 'account';
+      openFileDialog(targetTab);
     }
-
-    if (toolsTabAccount) {
-      toolsTabAccount.addEventListener('click', () => setToolsTab('account', false));
-    }
-    if (toolsTabControls) {
-      toolsTabControls.addEventListener('click', () => setToolsTab('controls', false));
-    }
-    [toolsTabAccount, toolsTabControls].forEach((tabEl) => {
-      if (!tabEl) return;
-      tabEl.addEventListener('keydown', (e) => {
-        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-          e.preventDefault();
-          setToolsTab(activeToolsTab === 'account' ? 'controls' : 'account', true);
-        } else if (e.key === 'Home') {
-          e.preventDefault();
-          setToolsTab('account', true);
-        } else if (e.key === 'End') {
-          e.preventDefault();
-          setToolsTab('controls', true);
-        }
-      });
-    });
 
     function setAuthFormMode(mode) {
       const isLogin = mode === 'login';
@@ -430,7 +418,6 @@
 
     function openAccountSignInFlow(returnSpec = null, promptMsg = '') {
       pendingAuthReturn = returnSpec;
-      closeFileDialog();
       if (accountReturnPrompt) {
         if (promptMsg) {
           accountReturnPrompt.textContent = promptMsg;
@@ -440,10 +427,10 @@
           accountReturnPrompt.hidden = true;
         }
       }
-      setToolsTab('account', false);
       if (!currentUser) {
         setAuthFormMode(pendingResetToken ? 'reset' : 'login');
       }
+      openFileDialog('account');
       if (toolsOverlay) {
         toolsOverlay.classList.remove('hidden');
       }
@@ -579,6 +566,7 @@
         }
         updateCloudSaveOverwriteNotice();
       }
+      notifyAuthStateListeners();
     }
 
     function renderRecentCloudShortcuts() {
@@ -690,11 +678,14 @@
       if (!ret) return;
 
       if (toolsOverlay) toolsOverlay.classList.add('hidden');
-      if (ret.target === 'cloud-save') {
+      if (ret.target === 'close') {
+        closeFileDialog();
+      } else if (ret.target === 'cloud-save') {
         openFileDialog('cloud-save');
       } else if (ret.target === 'cloud-open') {
         openFileDialog('open');
       } else if (ret.target === 'cloud-url' && ret.cloudProjectName) {
+        closeFileDialog();
         await loadCloudProjectByName(ret.cloudProjectName, { preserveCurrentHash: true });
       }
     }
@@ -1736,6 +1727,7 @@
     if (btnAccountManageProjects) {
       btnAccountManageProjects.addEventListener('click', () => {
         if (toolsOverlay) toolsOverlay.classList.add('hidden');
+        closeFileDialog();
         openCloudProjectsManager(true);
       });
     }
@@ -1953,6 +1945,7 @@
       btnOpenAdminConsole.addEventListener('click', async () => {
         if (!currentUser || !currentUser.isAdmin || !adminConsoleDialog) return;
         if (toolsOverlay) toolsOverlay.classList.add('hidden');
+        closeFileDialog();
         adminConsoleDialog.returnValue = '';
         if (!adminConsoleDialog.open) adminConsoleDialog.showModal();
         await loadAdminConsoleData();
@@ -2043,6 +2036,24 @@
       loadSharedCapabilityProject,
       handleHeaderShareClick,
       setToolsTab,
+      openAccountSignInFlow,
+      startOAuthSignIn: (provider, returnSpec = { target: 'close' }) => {
+        const snap = getAuthSnapshot();
+        if (snap.providers && snap.providers[provider]) {
+          pendingAuthReturn = returnSpec;
+          startPopupOAuth(provider);
+        } else {
+          openAccountSignInFlow(returnSpec);
+        }
+      },
+      getAuthSnapshot,
+      onAuthStateChange: (fn) => {
+        if (typeof fn === 'function') {
+          authStateListeners.add(fn);
+          try { fn(getAuthSnapshot()); } catch (_) {}
+        }
+        return () => authStateListeners.delete(fn);
+      },
       isCloudSaveBusy: () => cloudSaveInFlight
     };
   }

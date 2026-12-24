@@ -3566,7 +3566,6 @@ body.is-wave-edit-mode {
   --ruler-height: 52px;
 }
 
-body.is-wave-edit-mode .transport-left-group,
 body.is-wave-edit-mode .marker-nav-bar,
 body.is-wave-edit-mode:not(.is-edit-preview-playing) #playheadLine,
 body.is-wave-edit-mode .ruler-corner-play-only {
@@ -5556,6 +5555,1108 @@ dialog::backdrop {
   .admin-users-table td:nth-child(5)::before { content: var(--col-5) ": "; color: var(--text-muted); font-weight: 600; }
   .admin-users-table td:nth-child(6)::before { content: var(--col-6) ": "; color: var(--text-muted); font-weight: 600; }
 }
+
+/* ==========================================================================
+   Alpha2 Round 1 UX: Stationary Header + 3D Flipping Controls Drawer +
+   File-Drawer Tab + Nested Rename Accessory + Wide Mobile Track Fader +
+   5-Tab Files And Settings + 3D ♫ Paperclip Landing Card & Workflow Popups
+   ========================================================================== */
+
+.nd-hidden-svg-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.nd-block-svg {
+  display: block;
+}
+
+/* --- 1. Stationary Top App Header & Nested Rename Accessory --- */
+.app-header#ndStaticHeaderRow {
+  position: relative;
+  border-bottom: none;
+  background: transparent;
+  padding-left: 0;
+  padding-right: 0;
+  z-index: auto;
+}
+
+.app-header-backdrop {
+  position: absolute;
+  inset: 0;
+  background: var(--bg-surface);
+  z-index: 5;
+  pointer-events: none;
+}
+
+.app-header-fg {
+  position: relative;
+  z-index: 55;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: max(12px, env(safe-area-inset-left, 0px));
+  padding-right: max(12px, env(safe-area-inset-right, 0px));
+  pointer-events: none;
+}
+
+.app-header-fg .brand-section,
+.app-header-fg .header-actions,
+.app-header-fg .nd-rename-tab-accessory {
+  pointer-events: auto;
+}
+
+/* Precision-nested Rename I-beam cursor accessory right next to the protruding file-drawer tab */
+.nd-rename-tab-accessory {
+  position: absolute;
+  left: 209px;
+  bottom: 2.5px;
+  width: 30px;
+  height: 28.3px;
+  padding: 0;
+  border-radius: 6px;
+  border-bottom-left-radius: 3.5px;
+  background: #131e31;
+  border: 1px solid #2b3f5e;
+  color: #cbd5e1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+@media (hover: hover) {
+  .nd-rename-tab-accessory:hover {
+    background: #1a2942;
+    border-color: rgba(56, 189, 248, 0.58);
+  }
+}
+
+.nd-rename-tab-accessory:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+/* --- 2. 3D Vertically-Flipping Controls Drawer & Protruding File-Drawer Tab --- */
+.nd-controls-flip-stage {
+  perspective: 1100px;
+  position: relative;
+  z-index: 42;
+  height: 64px;
+  flex-shrink: 0;
+  overflow: visible;
+  background: #070b12;
+  box-shadow: inset 0 1px 0 rgba(30, 41, 59, 0.55);
+  transition: height 480ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (max-width: 768px) {
+  .nd-controls-flip-stage {
+    height: 60px;
+  }
+  .nd-controls-flip-stage.is-edit-mode {
+    height: 108px;
+  }
+}
+
+.nd-controls-flip-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+
+.nd-controls-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+}
+
+.nd-controls-face-play {
+  transform: translateZ(1px);
+  background: var(--bg-surface-elevated);
+}
+
+.nd-controls-face-edit {
+  transform: rotateX(180deg) translateZ(1px);
+  background: #0e1726;
+}
+
+/* Continuous folder contour rising into straight-sided file-drawer tab */
+.nd-drawer-tab-cap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -33px;
+  height: 35px;
+  pointer-events: none;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.nd-drawer-tab-cap-svg {
+  display: block;
+  overflow: visible;
+}
+
+.nd-drawer-top-stroke {
+  transition: stroke 160ms ease-out, stroke-opacity 160ms ease-out, filter 160ms ease-out;
+}
+
+.nd-drawer-tab-glow {
+  opacity: 0;
+  transition: opacity 160ms ease-out;
+}
+
+.nd-controls-face-play .nd-drawer-top-stroke {
+  stroke: #38bdf8;
+  stroke-width: 1.5;
+  stroke-opacity: 0.44;
+}
+
+.nd-controls-face-edit .nd-drawer-top-stroke {
+  stroke: #22d3ee;
+  stroke-width: 1.65;
+  stroke-opacity: 0.64;
+}
+
+.nd-controls-face-play:has(#btnTopFlipIntoEdit:hover) .nd-drawer-top-stroke,
+.nd-controls-face-play:has(#btnTopFlipIntoEdit:focus-visible) .nd-drawer-top-stroke {
+  stroke: #7dd3fc;
+  stroke-opacity: 0.95;
+  filter: drop-shadow(0 0 5px rgba(56, 189, 248, 0.45));
+}
+
+.nd-controls-face-play:has(#btnTopFlipIntoEdit:hover) .nd-drawer-tab-glow,
+.nd-controls-face-play:has(#btnTopFlipIntoEdit:focus-visible) .nd-drawer-tab-glow,
+.nd-controls-face-edit:has(#btnExitWaveEdit:hover) .nd-drawer-tab-glow,
+.nd-controls-face-edit:has(#btnExitWaveEdit:focus-visible) .nd-drawer-tab-glow {
+  opacity: 1;
+}
+
+.nd-controls-face-edit:has(#btnExitWaveEdit:hover) .nd-drawer-top-stroke,
+.nd-controls-face-edit:has(#btnExitWaveEdit:focus-visible) .nd-drawer-top-stroke {
+  stroke: #67e8f9;
+  stroke-opacity: 1;
+  filter: drop-shadow(0 0 6px rgba(34, 211, 238, 0.55));
+}
+
+/* Clickable File-Drawer Tab Button (center = 181px, matching translate(144,0) + 37px) */
+.nd-drawer-tab-btn {
+  position: absolute;
+  top: -31px;
+  left: 152px;
+  width: 58px;
+  height: 31px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px 9px 0 0;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 10;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transition: color 150ms ease-out;
+}
+
+.nd-drawer-tab-btn-play {
+  color: #7dd3fc;
+}
+
+.nd-drawer-tab-btn-play:hover,
+.nd-drawer-tab-btn-play:focus-visible {
+  color: #e0f2fe;
+}
+
+.nd-drawer-tab-btn:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: -2px;
+}
+
+/* Dedicated Thin Read-Only Project Name Strip (Right-aligned flush with Rename button right edge at x = 239px) */
+.nd-project-name-row {
+  width: 239px;
+  max-width: 100%;
+  height: 16px;
+  min-height: 16px;
+  padding: 2px 0 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.015em;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.nd-project-name-play {
+  color: #94a3b8;
+}
+
+.nd-project-name-edit {
+  color: rgba(165, 243, 252, 0.88);
+}
+
+.nd-project-name-trunc {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nd-project-name-edit-flex {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.nd-project-title-main {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.nd-project-edit-suffix {
+  flex-shrink: 0;
+  font-weight: 600;
+  color: rgba(103, 232, 249, 0.92);
+}
+
+/* Ensure Transport & Edit bars fit cleanly below the 16px project-name row on both 3D faces */
+.nd-controls-face .transport-bar {
+  flex: 1;
+  min-height: 0;
+  height: 48px;
+}
+
+@media (max-width: 768px) {
+  .nd-controls-face-play .transport-bar {
+    height: 44px;
+    padding: 0 8px;
+  }
+  .nd-controls-face-edit .transport-bar {
+    height: 46px;
+    min-height: 46px;
+    flex: 0 0 46px;
+    padding: 0 8px;
+  }
+  /* Keep mobile Row 2 edit ops painted on Face B during the entire 3D vertical flip */
+  .nd-controls-face-edit .wave-edit-mobile-ops-bar {
+    display: flex;
+    height: 46px;
+    flex: 0 0 46px;
+  }
+}
+
+/* --- 3. Add-Marker Flag Button & Combined Time + Stacked Tempo/Signature Shortcut --- */
+.btn-add-marker {
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.32);
+  background: rgba(56, 189, 248, 0.1);
+}
+
+@media (hover: hover) {
+  .btn-add-marker:hover {
+    background: rgba(56, 189, 248, 0.2);
+    border-color: #38bdf8;
+    color: #e0f2fe;
+  }
+}
+
+.time-tempo-shortcut-btn {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 32px;
+  padding: 0 7px;
+  min-width: 0;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+@media (hover: hover) {
+  .time-tempo-shortcut-btn:hover {
+    border-color: rgba(251, 191, 36, 0.55);
+    background: #0a0f18;
+  }
+}
+
+.time-tempo-shortcut-btn:focus-visible,
+.wave-edit-inline-tempo-btn:focus-visible {
+  outline: 2px solid #fbbf24;
+  outline-offset: 2px;
+}
+
+.time-tempo-divider {
+  width: 1px;
+  height: 18px;
+  background: rgba(148, 163, 184, 0.22);
+  flex-shrink: 0;
+}
+
+.time-tempo-stack {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  line-height: 1.02;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.time-tempo-bpm {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #fcd34d;
+}
+
+.time-tempo-sig {
+  font-size: 8.5px;
+  font-weight: 600;
+  color: rgba(253, 224, 71, 0.78);
+}
+
+.wave-edit-inline-tempo-btn {
+  appearance: none;
+  background: rgba(251, 191, 36, 0.09);
+  border: 1px solid rgba(251, 191, 36, 0.3);
+  border-radius: 5px;
+  padding: 2px 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+@media (hover: hover) {
+  .wave-edit-inline-tempo-btn:hover {
+    background: rgba(251, 191, 36, 0.18);
+    border-color: rgba(251, 191, 36, 0.6);
+  }
+}
+
+@media (max-width: 480px) {
+  .transport-left-group {
+    --transport-gap: 4px;
+    --play-btn-w: 48px;
+    --rec-btn-w: 30px;
+  }
+  .transport-left-group .transport-btn:not(.btn-play-hero) {
+    width: 30px;
+    height: 30px;
+  }
+  .transport-play-rec-slot,
+  .btn-play-hero,
+  .time-tempo-shortcut-btn {
+    height: 30px;
+  }
+  .time-tempo-shortcut-btn {
+    padding: 0 5px;
+    gap: 4px;
+  }
+  .time-tempo-shortcut-btn .time-readout {
+    font-size: 12px;
+    letter-spacing: 0;
+  }
+  .transport-right-group .transport-btn {
+    width: 28px;
+    height: 30px;
+  }
+}
+
+/* --- 4. Mobile Track Bar: Narrow Vertical VU, Delete Button & Wide Volume Slider --- */
+.track-vu-meter.pane-vu-vertical {
+  flex-direction: column-reverse;
+  width: 5px;
+  gap: 1.5px;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.track-vu-meter.pane-vu-vertical .vu-led {
+  width: 5px;
+  height: 3.5px;
+  border-radius: 1px;
+}
+
+.pane-btn-delete:disabled {
+  opacity: 0.32;
+  pointer-events: none;
+}
+
+@media (max-width: 768px) {
+  .selected-track-pane {
+    gap: 6px;
+    padding: 0 8px;
+  }
+
+  .pane-track-identity {
+    flex: 0 1 auto;
+    gap: 6px;
+    max-width: 98px;
+  }
+
+  .pane-track-name {
+    max-width: 68px;
+    font-size: 11px;
+  }
+
+  .pane-track-controls {
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 6px;
+  }
+
+  .pane-track-controls .btn-group {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+
+  .pane-fader-group {
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 6px;
+  }
+
+  .pane-fader-group .track-vol-slider {
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 84px;
+    height: 6px;
+    border-radius: 999px;
+  }
+
+  .pane-fader-group .track-vol-slider::-webkit-slider-thumb {
+    width: 18px;
+    height: 18px;
+  }
+
+  .pane-fader-group .vol-label {
+    min-width: 36px;
+    font-size: 9.5px;
+    flex-shrink: 0;
+  }
+
+  .pane-nav-btns {
+    flex-shrink: 0;
+  }
+}
+
+/* --- 5. Five-Tab "Files And Settings" Unified Dialog --- */
+.file-dialog {
+  width: min(calc(100vw - 20px), 516px);
+  max-width: 516px;
+}
+
+.file-settings-tablist .file-tab-btn {
+  padding: 10px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+@media (max-width: 420px) {
+  .file-dialog .export-dialog-card {
+    padding: 14px;
+  }
+  .file-settings-tablist .file-tab-btn {
+    padding: 9px 5px;
+    font-size: 11px;
+  }
+}
+
+/* --- 6. Zero-Scroll 3D ♫-Paperclip Studio Landing Card & Workflow Popups --- */
+.nd-landing-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 32;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 14px;
+  overflow-y: auto;
+  background-color: rgba(6, 10, 18, 0.92);
+  background-image:
+    linear-gradient(to right, rgba(56, 189, 248, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(56, 189, 248, 0.045) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+.nd-landing-overlay[hidden] {
+  display: none !important;
+}
+
+.nd-flip-stage {
+  perspective: 1100px;
+  width: 100%;
+  max-width: 420px;
+  padding-top: 38px;
+  margin: auto;
+}
+
+.nd-flip-inner {
+  display: grid;
+  position: relative;
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+
+.nd-flip-face {
+  grid-area: 1 / 1;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  position: relative;
+  padding: 58px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.nd-flip-front {
+  transform: translateZ(1px);
+}
+
+.nd-flip-back {
+  transform: rotateY(180deg) translateZ(1px);
+  justify-content: center;
+  gap: 15px;
+}
+
+/* 3D Beamed-Note Paperclip Planes Straddling Card Top Edge */
+.nd-note-clip-plane {
+  position: absolute;
+  top: -37.125px;
+  left: calc(50% - 50.875px);
+  width: 101.75px;
+  height: 88px;
+  pointer-events: none;
+  transform-origin: 50% 37.125px;
+  will-change: transform;
+}
+
+.nd-note-clip-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.nd-clip-front-over {
+  transform: translateZ(10px);
+}
+
+.nd-clip-front-behind {
+  transform: translateZ(-10px);
+}
+
+.nd-clip-back-over {
+  transform: rotateY(180deg) translateZ(10px);
+}
+
+.nd-clip-back-behind {
+  transform: rotateY(180deg) translateZ(-10px);
+}
+
+.nd-paperclip-hit {
+  position: absolute;
+  top: -42px;
+  left: calc(50% - 52px);
+  width: 104px;
+  height: 86px;
+  background: transparent;
+  border: none;
+  border-radius: 16px;
+  cursor: pointer;
+  padding: 0;
+  z-index: 5;
+}
+
+.nd-paperclip-hit-front {
+  transform: translateZ(14px);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.nd-paperclip-hit-back {
+  transform: rotateY(180deg) translateZ(14px);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.nd-paperclip-hit:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .nd-note-clip-svg {
+    transition: filter 180ms ease-out;
+  }
+  .nd-note-hover-mover,
+  .nd-note-shadow-mover {
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform-origin: 74px 54px;
+  }
+  .nd-flip-inner.is-clip-hovered .nd-note-clip-svg {
+    filter: drop-shadow(0 0 7px rgba(63, 169, 245, 0.45));
+  }
+  .nd-flip-inner.is-clip-hovered .nd-note-hover-mover {
+    transform: translateY(-4px) rotate(-2.4deg);
+  }
+  .nd-flip-inner.is-clip-hovered .nd-note-shadow-mover {
+    transform: translate(1.5px, -1.5px) rotate(-2.4deg);
+  }
+}
+
+/* Clippable Card Background Shell with Stylized Logged-Out Top-Right Diagonal Fold */
+.nd-card-shell {
+  position: absolute;
+  inset: 0;
+  border-radius: 16px;
+  background: #101826;
+  border: 1px solid #2d4060;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  pointer-events: none;
+  transition: clip-path 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nd-card-shell-back {
+  border-color: #2f4568;
+}
+
+.nd-card-shell-front.is-corner-folded {
+  clip-path: polygon(
+    -48px -48px,
+    calc(100% - 56px) -48px,
+    calc(100% - 56px) 0,
+    100% 56px,
+    calc(100% + 48px) 56px,
+    calc(100% + 48px) calc(100% + 64px),
+    -48px calc(100% + 64px)
+  );
+}
+
+.nd-card-shell-back.is-corner-folded {
+  clip-path: polygon(
+    56px -48px,
+    calc(100% + 48px) -48px,
+    calc(100% + 48px) calc(100% + 64px),
+    -48px calc(100% + 64px),
+    -48px 56px,
+    0 56px,
+    56px 0
+  );
+}
+
+.nd-back-fold-rim {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+.nd-fold-login-btn {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  clip-path: polygon(-4px -4px, 4px -4px, 60px 52px, 60px 60px, -4px 60px);
+}
+
+.nd-fold-login-btn .nd-fold-tri-shape {
+  fill: #162338;
+  stroke: rgba(56, 189, 248, 0.48);
+  transition: fill 160ms ease-out, stroke 160ms ease-out;
+}
+
+.nd-fold-login-btn:hover .nd-fold-tri-shape,
+.nd-fold-login-btn:focus-visible .nd-fold-tri-shape {
+  fill: #1c2e4a;
+  stroke: #38bdf8;
+}
+
+/* Top-Left Crown & Top-Right Signed-In Completion Squares */
+.nd-corner-square-btn {
+  position: absolute;
+  top: 10px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.nd-corner-square-btn[hidden],
+.nd-fold-login-btn[hidden],
+.nd-back-fold-rim[hidden],
+#landSignInGroup[hidden] {
+  display: none !important;
+}
+
+.nd-corner-premium-btn {
+  left: 12px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.38);
+  color: #fcd34d;
+  box-shadow: 0 0 12px rgba(251, 191, 36, 0.12);
+}
+
+.nd-corner-premium-btn:hover {
+  background: rgba(245, 158, 11, 0.22);
+}
+
+.nd-corner-signedin-btn {
+  right: 12px;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.4);
+  color: #6ee7b7;
+  box-shadow: 0 0 12px rgba(52, 211, 153, 0.16);
+}
+
+.nd-corner-signedin-btn.is-premium-tier {
+  background: rgba(245, 158, 11, 0.13);
+  border-color: rgba(251, 191, 36, 0.46);
+  color: #fcd34d;
+  box-shadow: 0 0 12px rgba(251, 191, 36, 0.18);
+}
+
+/* Discreet Gray "↑ flip" Guidance Near Upper Card Edge */
+.nd-clip-flip-cue {
+  position: absolute;
+  top: 6px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  line-height: 1;
+  color: rgba(100, 116, 139, 0.82);
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.nd-clip-flip-cue-front {
+  left: calc(50% + 16px);
+}
+
+.nd-clip-flip-cue-back {
+  left: calc(50% + 18px);
+}
+
+.nd-clip-cue-arrow {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.nd-clip-cue-word {
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.025em;
+}
+
+/* Landing Card Content Rows */
+.nd-land-primary-grid {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.nd-land-hero-btn {
+  height: 60px;
+  padding: 10px 8px;
+  border-radius: 12px;
+  font-family: var(--font-main);
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: transform 0.12s ease, filter 0.15s ease, border-color 0.15s ease;
+}
+
+.nd-land-hero-btn:active {
+  transform: scale(0.98);
+}
+
+.nd-land-hero-record {
+  background: linear-gradient(180deg, #f43f5e 0%, #e11d48 100%);
+  border: 1px solid rgba(251, 113, 133, 0.55);
+  color: #ffffff;
+  box-shadow: 0 10px 22px rgba(136, 19, 55, 0.45);
+}
+
+.nd-land-hero-record:hover {
+  filter: brightness(1.06);
+}
+
+.nd-land-rec-dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 10px #ffffff;
+}
+
+.nd-land-hero-open {
+  background: #162133;
+  border: 1px solid #2c3d59;
+  color: #f1f5f9;
+  font-weight: 600;
+}
+
+.nd-land-hero-open:hover {
+  border-color: #47628c;
+  background: #1b2940;
+}
+
+.nd-land-group-box {
+  position: relative;
+  border-radius: 12px;
+  background: #0a0f18;
+  border: 1px solid #1e2c44;
+  padding: 11px 12px 9px;
+}
+
+.nd-land-5col-grid {
+  display: grid;
+  grid-template-columns: 1fr 32px 1fr 32px 1fr;
+  align-items: center;
+  justify-items: center;
+  padding: 0 4px;
+}
+
+.nd-land-spacer-col {
+  width: 32px;
+}
+
+.nd-land-flow-arrow {
+  flex-shrink: 0;
+  color: #526582;
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+.nd-land-back-pair {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  padding: 0 6px;
+}
+
+.nd-land-vert-sep {
+  width: 1px;
+  height: 32px;
+  background: #1e2c44;
+}
+
+.nd-group-pill {
+  position: absolute;
+  left: 30%;
+  top: 0;
+  transform: translate(-50%, -50%);
+  padding: 1px 7px 2px;
+  border-radius: 999px;
+  background: #0e1625;
+  border: 1px solid #1e2c44;
+  font-size: 9px;
+  line-height: 1.15;
+  letter-spacing: 0.14em;
+  font-weight: 600;
+  color: rgba(100, 116, 139, 0.96);
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+}
+
+.nd-wf-illust-btn {
+  min-width: 46px;
+  height: 42px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.nd-wf-illust-btn:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .nd-wf-illust-btn svg {
+    transition: filter 160ms ease-out, transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .nd-wf-illust-btn:hover svg,
+  .nd-wf-illust-btn:focus-visible svg {
+    transform: translateY(-1.5px) scale(1.04);
+  }
+}
+
+.nd-wf-illust-cyan:hover svg,
+.nd-wf-illust-cyan:focus-visible svg {
+  filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.45));
+}
+.nd-wf-illust-mint:hover svg,
+.nd-wf-illust-mint:focus-visible svg {
+  filter: drop-shadow(0 0 8px rgba(52, 211, 153, 0.45));
+}
+.nd-wf-illust-rose:hover svg,
+.nd-wf-illust-rose:focus-visible svg {
+  filter: drop-shadow(0 0 8px rgba(244, 63, 94, 0.45));
+}
+.nd-wf-illust-amber:hover svg,
+.nd-wf-illust-amber:focus-visible svg {
+  filter: drop-shadow(0 0 8px rgba(251, 191, 36, 0.45));
+}
+.nd-wf-illust-white:hover svg,
+.nd-wf-illust-white:focus-visible svg {
+  filter: drop-shadow(0 0 8px rgba(226, 232, 240, 0.4));
+}
+.nd-wf-illust-fb:hover svg,
+.nd-wf-illust-fb:focus-visible svg {
+  filter: drop-shadow(0 0 8px rgba(24, 119, 242, 0.55));
+}
+
+.nd-land-demo-btn {
+  position: relative;
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 11px;
+  background: rgba(6, 182, 212, 0.1);
+  border: 1px solid rgba(34, 211, 238, 0.3);
+  color: #a5f3fc;
+  font-family: var(--font-main);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.nd-land-demo-btn:hover {
+  background: rgba(6, 182, 212, 0.17);
+  border-color: rgba(34, 211, 238, 0.52);
+}
+
+.nd-land-demo-btn:active {
+  transform: scale(0.99);
+}
+
+/* Full-Stage Animated Workflow Concept Popup (Tap Anywhere to Dismiss) */
+.nd-wf-popup-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1400;
+  background: rgba(5, 8, 17, 0.88);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  padding: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.nd-wf-popup-overlay[hidden] {
+  display: none !important;
+}
+
+.nd-wf-popup-card {
+  width: 100%;
+  max-width: 372px;
+  border-radius: 16px;
+  background: #0e1625;
+  border: 1px solid #2d4366;
+  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  outline: none;
+}
+
+.nd-wf-popup-card * {
+  pointer-events: none;
+}
+
+.nd-wf-popup-top-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nd-wf-popup-stage-wrap {
+  width: 100%;
+  border-radius: 12px;
+  background: #080d16;
+  border: 1px solid #1d2c45;
+  padding: 8px;
+  overflow: hidden;
+}
+
+.nd-wf-popup-stage-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.nd-wf-popup-caption {
+  margin: 0;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #cbd5e1;
+  padding: 0 6px;
+  user-select: none;
+}
+
 
 
 

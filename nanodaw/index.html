@@ -18,274 +18,512 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=b9">
+  <link rel="stylesheet" href="styles.css?v=a2">
 </head>
 <body>
-  <!-- Top App Navigation -->
-  <header class="app-header">
-    <div class="brand-section">
-      <div class="app-logo">
-        <div class="logo-icon-wrap" title="NANOdaw">
-          <img src="nanodaw_logo.svg" alt="NANOdaw" class="app-logo-img">
+  <!-- Stationary Top App Header (Does NOT flip; File icon & version badge removed) -->
+  <header class="app-header" id="ndStaticHeaderRow">
+    <div class="app-header-backdrop" aria-hidden="true"></div>
+
+    <!-- Shared File-Drawer Nametag Tab Geometry (Straight vertical walls at x=144+11.5..144+62.5, y=33 folder line) -->
+    <svg width="0" height="0" class="nd-hidden-svg-defs" aria-hidden="true">
+      <defs>
+        <path
+          id="ndDrawerTabFillPath"
+          d="M 0 35 L 0 33 H 5.5 A 6 6 0 0 0 11.5 27 V 9 A 6 6 0 0 1 17.5 3 H 56.5 A 6 6 0 0 1 62.5 9 V 27 A 6 6 0 0 0 68.5 33 H 74 L 74 35 Z"
+        />
+        <path
+          id="ndDrawerTabArchStroke"
+          d="M 1.5 33 H 5.5 A 6 6 0 0 0 11.5 27 V 9 A 6 6 0 0 1 17.5 3 H 56.5 A 6 6 0 0 1 62.5 9 V 27 A 6 6 0 0 0 68.5 33 H 72.5"
+        />
+      </defs>
+    </svg>
+
+    <div class="app-header-fg">
+      <div class="brand-section">
+        <div class="app-logo">
+          <div class="logo-icon-wrap" title="NANOdaw">
+            <img src="nanodaw_logo.svg" alt="NANOdaw" class="app-logo-img">
+          </div>
+          <span class="app-title">NANOdaw</span>
         </div>
-        <span class="app-title">NANOdaw</span>
-        <span class="version-badge" id="appVersionBadge">b9</span>
       </div>
-      <button type="button" class="project-title-badge" id="projectTitle" title="Rename Project">Loading...</button>
-      <span class="wave-edit-mode-pill" id="waveEditModeBadge" hidden>WAVE EDIT MODE</span>
-    </div>
 
-    <div class="header-actions">
-      <!-- Unified File button (Open / Save Project .nanodaw or Audio Mixdown) -->
-      <button type="button" class="btn btn-secondary btn-header-action" id="btnFile" title="File — Open or Save Project">
-        <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
-          <path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
+      <!-- Precision-Nested Rename Accessory Button (Top-aligned with file tab; ~1.7px concentric channel to tab wall, fillet & folder line) -->
+      <button
+        type="button"
+        class="nd-rename-tab-accessory"
+        id="projectTitle"
+        title="Rename Project"
+        aria-label="Rename Project"
+      >
+        <svg width="18" height="13" viewBox="0 0 22 16" fill="none" aria-hidden="true">
+          <path d="M 12.2 4.2 H 3.3 A 1.8 1.8 0 0 0 1.5 6.0 V 10.0 A 1.8 1.8 0 0 0 3.3 11.8 H 12.2" stroke="#94a3b8" stroke-width="1.35" stroke-linecap="round"/>
+          <path d="M 18.2 4.2 H 18.8 A 1.7 1.7 0 0 1 20.5 5.9 V 10.1 A 1.7 1.7 0 0 1 18.8 11.8 H 18.2" stroke="#94a3b8" stroke-width="1.35" stroke-linecap="round"/>
+          <line x1="4.5" y1="8" x2="10.8" y2="8" stroke="#e2e8f0" stroke-width="1.6" stroke-linecap="round"/>
+          <line x1="15.2" y1="2.0" x2="15.2" y2="14.0" stroke="#38bdf8" stroke-width="1.75" stroke-linecap="round"/>
+          <line x1="13.1" y1="2.0" x2="17.3" y2="2.0" stroke="#7dd3fc" stroke-width="1.5" stroke-linecap="round"/>
+          <line x1="13.1" y1="14.0" x2="17.3" y2="14.0" stroke="#7dd3fc" stroke-width="1.5" stroke-linecap="round"/>
         </svg>
-        <span class="btn-label-desktop">File</span>
       </button>
 
-      <!-- Share button always visible -->
-      <button class="btn btn-share btn-header-action" id="btnShare" title="Share Mix & Markers via URL">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-          <path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92 1.61 0 2.92-1.31 2.92-2.92s-1.31-2.92-2.92-2.92z"/>
-        </svg>
-        <span class="btn-label-desktop">Share</span>
-      </button>
+      <div class="header-actions">
+        <!-- Share button always visible -->
+        <button type="button" class="btn btn-share btn-header-action" id="btnShare" title="Share Mix &amp; Markers via URL">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92 1.61 0 2.92-1.31 2.92-2.92s-1.31-2.92-2.92-2.92z"/>
+          </svg>
+          <span class="btn-label-desktop">Share</span>
+        </button>
 
-      <!-- Mobile / Extra Tools & Account Menu Toggle -->
-      <button class="btn btn-secondary btn-header-action btn-tools-account" id="btnToggleTools" title="Account, Cloud Storage &amp; Master Controls">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
-          <path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/>
-        </svg>
-        <span class="account-status-dot" id="headerAccountDot" hidden aria-hidden="true"></span>
-      </button>
+        <!-- Files And Settings Menu Toggle -->
+        <button type="button" class="btn btn-secondary btn-header-action btn-tools-account" id="btnToggleTools" title="Files And Settings" aria-label="Files And Settings">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/>
+          </svg>
+          <span class="account-status-dot" id="headerAccountDot" hidden aria-hidden="true"></span>
+        </button>
+      </div>
     </div>
   </header>
 
-  <!-- Transport Controls Bar -->
-  <section class="transport-bar">
-    <div class="transport-left-group">
-      <!-- Key Transport Buttons: Rewind and Play/Stop Toggle -->
-      <button class="transport-btn" id="btnRewind" title="Rewind to Start (Enter)">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-          <polygon points="11 18 2 12 11 6 11 18"/>
-          <polygon points="20 18 11 12 20 6 20 18"/>
-        </svg>
-      </button>
+  <!-- 3D Vertically-Flipping Controls Drawer (Transport Row <-> Wave Edit Controls + Protruding File-Drawer Tab) -->
+  <div class="nd-controls-flip-stage" id="ndControlsFlipStage">
+    <div class="nd-controls-flip-inner" id="ndControlsFlipInner">
 
-      <!-- Fixed-width Play + Record slot: during recording, REC disappears and Play/Stop expands to full combined width with zero shift -->
-      <div class="transport-play-rec-slot" id="transportPlayRecSlot">
-        <!-- Play / Stop Toggle Hero Button (No text, green triangle when stopped, red square when playing/recording) -->
-        <button class="transport-btn btn-play-hero" id="btnPlay" title="Play (Space)">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-            <polygon points="6 4 20 12 6 20 6 4"/>
+      <!-- ================================================================== -->
+      <!-- FACE A (0°): PLAY / RECORD TRANSPORT + PENCIL FILE-DRAWER TAB      -->
+      <!-- ================================================================== -->
+      <div class="nd-controls-face nd-controls-face-play" id="ndControlsFacePlay">
+        <!-- Continuous Stylized Top Folder Line Rising Into Straight-Sided File-Drawer Tab -->
+        <div class="nd-drawer-tab-cap" aria-hidden="true">
+          <svg width="100%" height="35" class="nd-drawer-tab-cap-svg">
+            <g transform="translate(144, 0)">
+              <use href="#ndDrawerTabFillPath" fill="#101827"/>
+              <use href="#ndDrawerTabFillPath" fill="rgba(56, 189, 248, 0.12)" class="nd-drawer-tab-glow"/>
+            </g>
+            <line class="nd-drawer-top-stroke" x1="0" y1="33" x2="145.5" y2="33" stroke-linecap="round"/>
+            <g transform="translate(144, 0)">
+              <use href="#ndDrawerTabArchStroke" fill="none" class="nd-drawer-top-stroke" stroke-linecap="round" stroke-linejoin="round"/>
+            </g>
+            <line class="nd-drawer-top-stroke" x1="216.5" y1="33" x2="100%" y2="33" stroke-linecap="round"/>
           </svg>
-        </button>
-
-        <!-- Record Button (Record onto New Track) -->
-        <button class="transport-btn btn-record" id="btnRecord" title="Record onto New Track (R)">
-          <span class="record-dot"></span>
-        </button>
-      </div>
-
-      <!-- Compact Pencil Edit & Marker Launcher Button -->
-      <button type="button" class="btn btn-secondary btn-compact-marker btn-edit-launcher" id="btnEditMenu" title="Edit &amp; Markers (Shift+M to quick-add marker)" aria-label="Edit and Markers">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1.003 1.003 0 0 0 0-1.42l-2.34-2.34a1.003 1.003 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.84-1.82z"/>
-        </svg>
-      </button>
-
-      <!-- Spacer: width of rewind button plus gap between rewind and play -->
-      <div class="transport-spacer" aria-hidden="true"></div>
-
-      <!-- Timecode Readout (Immediately to the right of the spacer) -->
-      <div class="time-display-box">
-        <span class="time-label">Time</span>
-        <span class="time-readout" id="timeDisplay">00:00.000</span>
-      </div>
-
-      <!-- Marker Jumps (Desktop & Tablet) -->
-      <div class="marker-jump-group desktop-only">
-        <button class="transport-btn" id="btnPrevMarker" title="Previous Marker ([)">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-            <polygon points="18 18 8 12 18 6 18 18"/>
-            <rect x="4" y="6" width="2" height="12"/>
-          </svg>
-        </button>
-        <button class="transport-btn" id="btnNextMarker" title="Next Marker (])">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-            <polygon points="6 6 16 12 6 18 6 6"/>
-            <rect x="18" y="6" width="2" height="12"/>
-          </svg>
-        </button>
-      </div>
-
-      <!-- Master Volume & Loop (Desktop Only) -->
-      <div class="transport-secondary desktop-only">
-        <div class="fader-control-wrap" title="Master Output Volume">
-          <span class="fader-icon">
-            <svg viewBox="0 0 24 24">
-              <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/>
-            </svg>
-          </span>
-          <input type="range" class="slider-styled" id="masterVolSlider" min="0" max="1.5" step="0.01" value="1.0">
-          <span class="fader-val-text" id="masterVolVal">0.0 dB</span>
         </div>
 
-        <button class="transport-btn" id="btnLoop" title="Toggle Loop Mode (L)">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/>
+        <!-- File-Drawer Tab Button INTO Wave Edit Mode (Pencil) -->
+        <button
+          type="button"
+          id="btnTopFlipIntoEdit"
+          class="nd-drawer-tab-btn nd-drawer-tab-btn-play"
+          title="Flip controls into Wave Edit Mode"
+          aria-label="Enter Wave Edit Mode"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.42l-2.34-2.34a1 1 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.84-1.82z"/>
           </svg>
         </button>
-      </div>
-    </div>
 
-    <!-- Wave Editing Mode Primary Toolbar (Desktop Full Row / Mobile Row 1) -->
-    <div id="waveEditToolbar" class="wave-edit-toolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Waveform editing controls" hidden>
-      <!-- End Editing Mode (Plain text "Done" — no checkmark per UX spec) -->
-      <button type="button" class="wave-edit-btn wave-edit-btn-done" id="btnExitWaveEdit" title="End Wave Editing Mode and return to Playback / Record">Done</button>
-
-      <!-- Start + Duration Selection Readout -->
-      <div class="wave-edit-time-box" role="group" aria-label="Selection start and duration">
-        <div class="wave-edit-time-col wave-edit-time-desktop">
-          <span class="wave-edit-time-cap">Start</span>
-          <span class="wave-edit-time-val" id="editSelStartDisplay">--:--.---</span>
-        </div>
-        <span class="wave-edit-time-short" id="editSelStartShort">--:--.-</span>
-        <span class="wave-edit-time-plus" aria-hidden="true">+</span>
-        <div class="wave-edit-time-col wave-edit-time-desktop">
-          <span class="wave-edit-time-cap wave-edit-time-cap-dur">Duration</span>
-          <span class="wave-edit-time-val wave-edit-time-val-dur" id="editSelDurDisplay">--:--.---</span>
-        </div>
-        <span class="wave-edit-time-short wave-edit-time-val-dur" id="editSelDurShort">--.-s</span>
-        <button type="button" class="wave-edit-clear-pins-btn" id="btnClearEditPins" title="Unpin selected markers" aria-label="Unpin selected markers">&times;</button>
-      </div>
-
-      <span class="wave-edit-sep desktop-only" role="separator" aria-orientation="vertical"></span>
-
-      <!-- Tempo / Tap Tempo / Time Signature Button -->
-      <button type="button" class="wave-edit-btn wave-edit-tempo-btn" id="btnEditTempoMeter" title="Change Project Tempo (with Tap Tempo) &amp; Time Signature">
-        <span class="wave-edit-tempo-note desktop-only" aria-hidden="true">&#9833;</span>
-        <span class="wave-edit-tempo-full desktop-only" id="editTempoMeterFull">120 BPM &middot; 4/4</span>
-        <span class="wave-edit-tempo-short mobile-only-inline" id="editTempoMeterShort">120&middot;4/4</span>
-      </button>
-
-      <!-- Narrow Selection Loop Play / Stop Button (same 30px width as zoom trio buttons; visible only when a selection is present) -->
-      <button type="button" class="transport-btn btn-zoom-action wave-edit-preview-play-btn" id="btnEditPreviewPlay" aria-label="Loop play selected range and tracks" title="Loop Play Selection (Space)" hidden>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <polygon points="6 4 20 12 6 20 6 4"/>
-        </svg>
-      </button>
-
-      <!-- Desktop Icon-Only Light-Blue Grid Toggles: Bars (◆) & Single-Dot Beats (•) -->
-      <div class="wave-edit-grid-group desktop-only" role="group" aria-label="Grid markers">
-        <button type="button" class="wave-edit-btn wave-edit-icon-toggle" id="btnToggleBarsDesktop" aria-pressed="true" aria-label="Toggle Measure Markers (Bars)" title="Measure Markers (Bars)">
-          <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-            <polygon points="12,5 19,12 12,19 5,12" fill="currentColor"/>
-          </svg>
-        </button>
-        <button type="button" class="wave-edit-btn wave-edit-icon-toggle" id="btnToggleBeatsDesktop" aria-pressed="false" aria-label="Toggle Beat Markers (Beats)" title="Beat Markers (Beats)">
-          <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="12" cy="12" r="4.5" fill="currentColor"/>
-          </svg>
-        </button>
-      </div>
-
-      <span class="wave-edit-sep desktop-only" role="separator" aria-orientation="vertical"></span>
-
-      <!-- Desktop Operations Slot: Strictly Mutually Exclusive between [5 Edit Buttons] and ["xxx applied" + Undo/Keep] -->
-      <div class="wave-edit-desktop-ops-slot desktop-only">
-        <div id="desktopEdit5BtnGroup" class="wave-edit-5btn-row" role="group" aria-label="Waveform edit actions">
-          <button type="button" class="wave-edit-btn wave-edit-op-btn" id="btnEditClear" aria-disabled="true" title="Clear selection to silence in-place">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M20 20H7L3 16c-.8-.8-.8-2 0-2.8L13.8 2.4c.8-.8 2-.8 2.8 0L21 6.8c.8.8.8 2 0 2.8L11 19.6"/>
-              <path d="M6.5 12.5l5 5"/>
-            </svg>
-            <span>Clear</span>
-          </button>
-
-          <button type="button" class="wave-edit-btn wave-edit-btn-delete-op wave-edit-op-btn" id="btnEditDelete" aria-disabled="true" title="Delete selection and pull right audio earlier">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <line x1="4" y1="4" x2="4" y2="20" stroke-dasharray="2.5 2.5"/>
-              <line x1="20" y1="4" x2="20" y2="20"/>
-              <line x1="9.4" y1="4.65" x2="14.6" y2="9.85" stroke="#f87171" stroke-width="2.2"/>
-              <line x1="14.6" y1="4.65" x2="9.4" y2="9.85" stroke="#f87171" stroke-width="2.2"/>
-              <line x1="16.4" y1="16.5" x2="7.8" y2="16.5"/>
-              <polyline points="11 13.6 7.5 16.5 11 19.4"/>
-            </svg>
-            <span>Delete</span>
-          </button>
-
-          <button type="button" class="wave-edit-btn wave-edit-op-btn" id="btnEditLoop" aria-disabled="true" title="Insert n additional copies of selection">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="17 1 21 5 17 9"/>
-              <path d="M3 11V9a4 4 0 0 1 4-4h14"/>
-              <polyline points="7 23 3 19 7 15"/>
-              <path d="M21 13v2a4 4 0 0 1-4 4H3"/>
-            </svg>
-            <span>Loop&hellip;</span>
-          </button>
-
-          <button type="button" class="wave-edit-btn wave-edit-op-btn" id="btnEditGap" aria-disabled="true" title="Insert n &times; selection duration of blank silence">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <line x1="4" y1="4" x2="4" y2="20"/>
-              <line x1="20" y1="4" x2="20" y2="20" stroke-dasharray="2.5 2.5"/>
-              <line x1="8" y1="12" x2="16.5" y2="12"/>
-              <polyline points="13 8.5 16.8 12 13 15.5"/>
-            </svg>
-            <span>Gap&hellip;</span>
-          </button>
-
-          <button type="button" class="wave-edit-btn wave-edit-op-btn" id="btnEditMove" aria-disabled="true" title="Move selected tracks from 1st marker (From) to 2nd marker (To)">
-            <svg class="move-tri-svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M 3.65 9.3 H 9.75 V 5 L 21.25 12 L 9.75 19 V 14.7 H 3.65 A 0.9 0.9 0 0 1 2.75 13.8 V 10.2 A 0.9 0.9 0 0 1 3.65 9.3 Z"/>
-            </svg>
-            <span>Move</span>
-          </button>
+        <!-- Dedicated Thin Read-Only Project Name Row (Right-aligned flush with Rename accessory button!) -->
+        <div class="nd-project-name-row nd-project-name-play">
+          <span class="nd-project-name-trunc"><span class="nd-project-title-text">New Project</span></span>
         </div>
 
-        <div id="desktopEditUndoKeepGroup" class="wave-edit-undo-keep-stack" hidden>
-          <span class="wave-edit-applied-label" id="desktopAppliedOpLabel">Clear applied</span>
-          <div class="wave-edit-undo-keep-row">
-            <button type="button" class="wave-edit-btn wave-edit-btn-undo" id="btnDesktopEditUndo" title="Revert the edit just applied">&#8630; Undo</button>
-            <button type="button" class="wave-edit-btn wave-edit-btn-keep" id="btnDesktopEditKeep" title="Confirm and keep this edit">&#10003; Keep</button>
+        <!-- Transport Controls Bar -->
+        <section class="transport-bar transport-bar-play">
+          <div class="transport-left-group">
+            <!-- Key Transport Buttons: Rewind and Play/Stop Toggle -->
+            <button type="button" class="transport-btn" id="btnRewind" title="Rewind to Start (Enter)">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <polygon points="11 18 2 12 11 6 11 18"/>
+                <polygon points="20 18 11 12 20 6 20 18"/>
+              </svg>
+            </button>
+
+            <!-- Fixed-width Play + Record slot -->
+            <div class="transport-play-rec-slot" id="transportPlayRecSlot">
+              <button type="button" class="transport-btn btn-play-hero" id="btnPlay" title="Play (Space)">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <polygon points="6 4 20 12 6 20 6 4"/>
+                </svg>
+              </button>
+
+              <button type="button" class="transport-btn btn-record" id="btnRecord" title="Record onto New Track (R)">
+                <span class="record-dot"></span>
+              </button>
+            </div>
+
+            <!-- Add Marker Button (Right of Record, Left of Time Display) -->
+            <button
+              type="button"
+              class="transport-btn btn-add-marker"
+              id="btnAddMarker"
+              title="Add Marker at Playhead (Shift+M)"
+              aria-label="Add Marker at Playhead"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 3v18"/>
+                <path d="M5 4h11l-2.5 4L16 12H5" fill="rgba(56, 189, 248, 0.22)"/>
+              </svg>
+            </button>
+
+            <!-- Combined Timecode + Vertically-Stacked Tempo/Signature Shortcut Button -->
+            <button
+              type="button"
+              class="time-display-box time-tempo-shortcut-btn"
+              id="btnTimeTempoBox"
+              title="Change Project Tempo (with Tap Tempo) &amp; Time Signature"
+              aria-label="Playhead time and project tempo — click to change tempo or time signature"
+            >
+              <span class="time-readout" id="timeDisplay">00:00.000</span>
+              <span class="time-tempo-divider" aria-hidden="true"></span>
+              <span class="time-tempo-stack">
+                <span class="time-tempo-bpm" id="timeBoxBpmVal">120</span>
+                <span class="time-tempo-sig" id="timeBoxSigVal">4/4</span>
+              </span>
+            </button>
+
+            <!-- Marker Jumps (Desktop & Tablet) -->
+            <div class="marker-jump-group desktop-only">
+              <button type="button" class="transport-btn" id="btnPrevMarker" title="Previous Marker ([)">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <polygon points="18 18 8 12 18 6 18 18"/>
+                  <rect x="4" y="6" width="2" height="12"/>
+                </svg>
+              </button>
+              <button type="button" class="transport-btn" id="btnNextMarker" title="Next Marker (])">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <polygon points="6 6 16 12 6 18 6 6"/>
+                  <rect x="18" y="6" width="2" height="12"/>
+                </svg>
+              </button>
+            </div>
+
+            <!-- Master Volume & Loop (Desktop Only) -->
+            <div class="transport-secondary desktop-only">
+              <div class="fader-control-wrap" title="Master Output Volume">
+                <span class="fader-icon">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/>
+                  </svg>
+                </span>
+                <input type="range" class="slider-styled" id="masterVolSlider" min="0" max="1.5" step="0.01" value="1.0">
+                <span class="fader-val-text" id="masterVolVal">0.0 dB</span>
+              </div>
+
+              <button type="button" class="transport-btn" id="btnLoop" title="Toggle Loop Mode (L)">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/>
+                </svg>
+              </button>
+            </div>
           </div>
-        </div>
-      </div>
-    </div>
 
-    <!-- Right-justified Cluster: Zoom Controls Trio -->
-    <div class="transport-right-group">
-      <!-- Zoom Controls Trio (Right-justified, constant size and gap) -->
-      <div class="zoom-controls">
-        <button class="transport-btn btn-zoom-action" id="btnZoomOut" title="Zoom Out (-)">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="11" cy="11" r="6"/>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"/>
-            <line x1="8.5" y1="11" x2="13.5" y2="11"/>
-          </svg>
-        </button>
-        <button class="transport-btn btn-zoom-action" id="btnZoomFit" title="Fit All (F)">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M4 6v12M20 6v12M8 12h8M11 9l-3 3 3 3M13 9l3 3-3 3"/>
-          </svg>
-        </button>
-        <button class="transport-btn btn-zoom-action" id="btnZoomIn" title="Zoom In (+)">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="11" cy="11" r="7"/>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"/>
-            <line x1="11" y1="7.5" x2="11" y2="14.5"/>
-            <line x1="7.5" y1="11" x2="14.5" y2="11"/>
-          </svg>
-        </button>
+          <!-- Right-justified Cluster: Zoom Controls Trio -->
+          <div class="transport-right-group">
+            <div class="zoom-controls">
+              <button type="button" class="transport-btn btn-zoom-action" id="btnZoomOut" title="Zoom Out (-)">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <circle cx="11" cy="11" r="6"/>
+                  <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                  <line x1="8.5" y1="11" x2="13.5" y2="11"/>
+                </svg>
+              </button>
+              <button type="button" class="transport-btn btn-zoom-action" id="btnZoomFit" title="Fit All (F)">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M4 6v12M20 6v12M8 12h8M11 9l-3 3 3 3M13 9l3 3-3 3"/>
+                </svg>
+              </button>
+              <button type="button" class="transport-btn btn-zoom-action" id="btnZoomIn" title="Zoom In (+)">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7"/>
+                  <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                  <line x1="11" y1="7.5" x2="11" y2="14.5"/>
+                  <line x1="7.5" y1="11" x2="14.5" y2="11"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </section>
       </div>
+
+      <!-- ================================================================== -->
+      <!-- FACE B (180°): WAVE EDIT CONTROLS + CHECKMARK/PENCIL FILE TAB      -->
+      <!-- ================================================================== -->
+      <div class="nd-controls-face nd-controls-face-edit" id="ndControlsFaceEdit" style="visibility: hidden;">
+        <!-- Continuous Stylized Top Folder Line Rising Into Straight-Sided File-Drawer Tab -->
+        <div class="nd-drawer-tab-cap" aria-hidden="true">
+          <svg width="100%" height="35" class="nd-drawer-tab-cap-svg">
+            <g transform="translate(144, 0)">
+              <use href="#ndDrawerTabFillPath" fill="#0e1929"/>
+              <use href="#ndDrawerTabFillPath" fill="rgba(34, 211, 238, 0.14)" class="nd-drawer-tab-glow"/>
+            </g>
+            <line class="nd-drawer-top-stroke" x1="0" y1="33" x2="145.5" y2="33" stroke-linecap="round"/>
+            <g transform="translate(144, 0)">
+              <use href="#ndDrawerTabArchStroke" fill="none" class="nd-drawer-top-stroke" stroke-linecap="round" stroke-linejoin="round"/>
+            </g>
+            <line class="nd-drawer-top-stroke" x1="216.5" y1="33" x2="100%" y2="33" stroke-linecap="round"/>
+          </svg>
+        </div>
+
+        <!-- File-Drawer Tab Button OUT OF Wave Edit Mode (Bold Green Checkmark + Faint-Outlined Thicker Diagonal Upward-Tipped Pencil) -->
+        <button
+          type="button"
+          id="btnExitWaveEdit"
+          class="nd-drawer-tab-btn nd-drawer-tab-btn-edit"
+          title="End Wave Editing Mode and flip back to Playback / Record"
+          aria-label="Done — Exit Wave Edit Mode"
+        >
+          <svg width="27" height="19" viewBox="0 0 29 20" class="nd-block-svg" aria-hidden="true">
+            <g
+              transform="translate(16.0, 3.8) rotate(-42)"
+              fill="none"
+              stroke="rgba(165, 205, 245, 0.44)"
+              stroke-width="1.2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M 0 0 L 2.35 4.2 V 13.5 A 0.9 0.9 0 0 1 1.45 14.4 H -1.45 A 0.9 0.9 0 0 1 -2.35 13.5 V 4.2 Z"/>
+              <line x1="-2.35" y1="4.2" x2="2.35" y2="4.2"/>
+              <line x1="-2.35" y1="11.5" x2="2.35" y2="11.5"/>
+            </g>
+            <path
+              d="M 2.4 10.1 L 7.4 15.1 L 15.28 4.76"
+              fill="none"
+              stroke="#34d399"
+              stroke-width="2.45"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
+
+        <!-- Dedicated Thin Project Name Row on Edit Face (Appends "(edit)" aligned to Rename accessory button!) -->
+        <div class="nd-project-name-row nd-project-name-edit">
+          <span class="nd-project-name-edit-flex">
+            <span class="nd-project-title-text nd-project-title-main">New Project</span><span class="nd-project-edit-suffix">&nbsp;(edit)</span>
+          </span>
+        </div>
+
+        <!-- Wave Editing Mode Primary Toolbar (Desktop Full Row / Mobile Sub-Row 1) -->
+        <section class="transport-bar transport-bar-edit">
+          <div id="waveEditToolbar" class="wave-edit-toolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Waveform editing controls">
+            <!-- Combined Start + Duration Selection Readout + Vertically-Stacked Tempo/Signature Shortcut -->
+            <div class="wave-edit-time-box" role="group" aria-label="Selection start, duration, and tempo">
+              <div class="wave-edit-time-col wave-edit-time-desktop">
+                <span class="wave-edit-time-cap">Start</span>
+                <span class="wave-edit-time-val" id="editSelStartDisplay">--:--.---</span>
+              </div>
+              <span class="wave-edit-time-short" id="editSelStartShort">--:--.-</span>
+              <span class="wave-edit-time-plus" aria-hidden="true">+</span>
+              <div class="wave-edit-time-col wave-edit-time-desktop">
+                <span class="wave-edit-time-cap wave-edit-time-cap-dur">Duration</span>
+                <span class="wave-edit-time-val wave-edit-time-val-dur" id="editSelDurDisplay">--:--.---</span>
+              </div>
+              <span class="wave-edit-time-short wave-edit-time-val-dur" id="editSelDurShort">--.-s</span>
+              <button type="button" class="wave-edit-clear-pins-btn" id="btnClearEditPins" title="Unpin selected markers" aria-label="Unpin selected markers">&times;</button>
+
+              <span class="time-tempo-divider" aria-hidden="true"></span>
+              <button type="button" class="wave-edit-inline-tempo-btn" id="btnEditTempoMeter" title="Change Project Tempo (with Tap Tempo) &amp; Time Signature">
+                <span class="time-tempo-stack">
+                  <span class="time-tempo-bpm" id="editTempoMeterFull">120</span>
+                  <span class="time-tempo-sig" id="editTempoMeterShort">4/4</span>
+                </span>
+              </button>
+            </div>
+
+            <!-- Narrow Selection Loop Play / Stop Button -->
+            <button type="button" class="transport-btn btn-zoom-action wave-edit-preview-play-btn" id="btnEditPreviewPlay" aria-label="Loop play selected range and tracks" title="Loop Play Selection (Space)" hidden>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <polygon points="6 4 20 12 6 20 6 4"/>
+              </svg>
+            </button>
+
+            <span class="wave-edit-sep desktop-only" role="separator" aria-orientation="vertical"></span>
+
+            <!-- Desktop Icon-Only Light-Blue Grid Toggles: Bars (◆) & Single-Dot Beats (•) -->
+            <div class="wave-edit-grid-group desktop-only" role="group" aria-label="Grid markers">
+              <button type="button" class="wave-edit-btn wave-edit-icon-toggle" id="btnToggleBarsDesktop" aria-pressed="true" aria-label="Toggle Measure Markers (Bars)" title="Measure Markers (Bars)">
+                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                  <polygon points="12,5 19,12 12,19 5,12" fill="currentColor"/>
+                </svg>
+              </button>
+              <button type="button" class="wave-edit-btn wave-edit-icon-toggle" id="btnToggleBeatsDesktop" aria-pressed="false" aria-label="Toggle Beat Markers (Beats)" title="Beat Markers (Beats)">
+                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="12" r="4.5" fill="currentColor"/>
+                </svg>
+              </button>
+            </div>
+
+            <span class="wave-edit-sep desktop-only" role="separator" aria-orientation="vertical"></span>
+
+            <!-- Desktop Operations Slot: Strictly Mutually Exclusive between [5 Edit Buttons] and ["xxx applied" + Undo/Keep] -->
+            <div class="wave-edit-desktop-ops-slot desktop-only">
+              <div id="desktopEdit5BtnGroup" class="wave-edit-5btn-row" role="group" aria-label="Waveform edit actions">
+                <button type="button" class="wave-edit-btn wave-edit-op-btn" id="btnEditClear" aria-disabled="true" title="Clear selection to silence in-place">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M20 20H7L3 16c-.8-.8-.8-2 0-2.8L13.8 2.4c.8-.8 2-.8 2.8 0L21 6.8c.8.8.8 2 0 2.8L11 19.6"/>
+                    <path d="M6.5 12.5l5 5"/>
+                  </svg>
+                  <span>Clear</span>
+                </button>
+
+                <button type="button" class="wave-edit-btn wave-edit-btn-delete-op wave-edit-op-btn" id="btnEditDelete" aria-disabled="true" title="Delete selection and pull right audio earlier">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="4" y1="4" x2="4" y2="20" stroke-dasharray="2.5 2.5"/>
+                    <line x1="20" y1="4" x2="20" y2="20"/>
+                    <line x1="9.4" y1="4.65" x2="14.6" y2="9.85" stroke="#f87171" stroke-width="2.2"/>
+                    <line x1="14.6" y1="4.65" x2="9.4" y2="9.85" stroke="#f87171" stroke-width="2.2"/>
+                    <line x1="16.4" y1="16.5" x2="7.8" y2="16.5"/>
+                    <polyline points="11 13.6 7.5 16.5 11 19.4"/>
+                  </svg>
+                  <span>Delete</span>
+                </button>
+
+                <button type="button" class="wave-edit-btn wave-edit-op-btn" id="btnEditLoop" aria-disabled="true" title="Insert n additional copies of selection">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="17 1 21 5 17 9"/>
+                    <path d="M3 11V9a4 4 0 0 1 4-4h14"/>
+                    <polyline points="7 23 3 19 7 15"/>
+                    <path d="M21 13v2a4 4 0 0 1-4 4H3"/>
+                  </svg>
+                  <span>Loop&hellip;</span>
+                </button>
+
+                <button type="button" class="wave-edit-btn wave-edit-op-btn" id="btnEditGap" aria-disabled="true" title="Insert n &times; selection duration of blank silence">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="4" y1="4" x2="4" y2="20"/>
+                    <line x1="20" y1="4" x2="20" y2="20" stroke-dasharray="2.5 2.5"/>
+                    <line x1="8" y1="12" x2="16.5" y2="12"/>
+                    <polyline points="13 8.5 16.8 12 13 15.5"/>
+                  </svg>
+                  <span>Gap&hellip;</span>
+                </button>
+
+                <button type="button" class="wave-edit-btn wave-edit-op-btn" id="btnEditMove" aria-disabled="true" title="Move selected tracks from 1st marker (From) to 2nd marker (To)">
+                  <svg class="move-tri-svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M 3.65 9.3 H 9.75 V 5 L 21.25 12 L 9.75 19 V 14.7 H 3.65 A 0.9 0.9 0 0 1 2.75 13.8 V 10.2 A 0.9 0.9 0 0 1 3.65 9.3 Z"/>
+                  </svg>
+                  <span>Move</span>
+                </button>
+              </div>
+
+              <div id="desktopEditUndoKeepGroup" class="wave-edit-undo-keep-stack" hidden>
+                <span class="wave-edit-applied-label" id="desktopAppliedOpLabel">Clear applied</span>
+                <div class="wave-edit-undo-keep-row">
+                  <button type="button" class="wave-edit-btn wave-edit-btn-undo" id="btnDesktopEditUndo" title="Revert the edit just applied">&#8630; Undo</button>
+                  <button type="button" class="wave-edit-btn wave-edit-btn-keep" id="btnDesktopEditKeep" title="Confirm and keep this edit">&#10003; Keep</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right-justified Cluster: Zoom Controls Trio on Edit Face -->
+          <div class="transport-right-group">
+            <div class="zoom-controls">
+              <button type="button" class="transport-btn btn-zoom-action" data-zoom-proxy="out" title="Zoom Out (-)" aria-label="Zoom Out">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <circle cx="11" cy="11" r="6"/>
+                  <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                  <line x1="8.5" y1="11" x2="13.5" y2="11"/>
+                </svg>
+              </button>
+              <button type="button" class="transport-btn btn-zoom-action" data-zoom-proxy="fit" title="Fit All (F)" aria-label="Fit All">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M4 6v12M20 6v12M8 12h8M11 9l-3 3 3 3M13 9l3 3-3 3"/>
+                </svg>
+              </button>
+              <button type="button" class="transport-btn btn-zoom-action" data-zoom-proxy="in" title="Zoom In (+)" aria-label="Zoom In">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7"/>
+                  <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                  <line x1="11" y1="7.5" x2="11" y2="14.5"/>
+                  <line x1="7.5" y1="11" x2="14.5" y2="11"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Mobile Sub-Row 2 inside Edit Face (Flips together with the edit drawer on <= 768px) -->
+        <section id="waveEditMobileOpsBar" class="wave-edit-mobile-ops-bar" role="toolbar" focusgroup="toolbar wrap" aria-label="Mobile waveform editing actions">
+          <div class="wave-edit-grid-group" role="group" aria-label="Grid markers">
+            <button type="button" class="wave-edit-btn wave-edit-icon-toggle" id="btnToggleBarsMobile" aria-pressed="true" aria-label="Toggle Measure Markers (Bars)" title="Measure Markers (Bars)">
+              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                <polygon points="12,5 19,12 12,19 5,12" fill="currentColor"/>
+              </svg>
+            </button>
+            <button type="button" class="wave-edit-btn wave-edit-icon-toggle" id="btnToggleBeatsMobile" aria-pressed="false" aria-label="Toggle Beat Markers (Beats)" title="Beat Markers (Beats)">
+              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="4.5" fill="currentColor"/>
+              </svg>
+            </button>
+          </div>
+
+          <span class="wave-edit-sep" role="separator" aria-orientation="vertical"></span>
+
+          <div class="wave-edit-mobile-ops-slot">
+            <div id="mobileEdit5BtnGroup" class="wave-edit-mobile-op-grid" role="group" aria-label="Waveform edit actions">
+              <button type="button" class="wave-edit-btn wave-edit-mobile-op-btn wave-edit-op-btn" id="btnMobileEditClear" aria-disabled="true" aria-label="Clear selection to silence" title="Clear (Silence)">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M20 20H7L3 16c-.8-.8-.8-2 0-2.8L13.8 2.4c.8-.8 2-.8 2.8 0L21 6.8c.8.8.8 2 0 2.8L11 19.6"/>
+                  <path d="M6.5 12.5l5 5"/>
+                </svg>
+              </button>
+
+              <button type="button" class="wave-edit-btn wave-edit-btn-delete-op wave-edit-mobile-op-btn wave-edit-op-btn" id="btnMobileEditDelete" aria-disabled="true" aria-label="Delete selection and pull left" title="Delete (Ripple Left)">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="4" y1="4" x2="4" y2="20" stroke-dasharray="2.5 2.5"/>
+                  <line x1="20" y1="4" x2="20" y2="20"/>
+                  <line x1="9.4" y1="4.65" x2="14.6" y2="9.85" stroke="#f87171" stroke-width="2.2"/>
+                  <line x1="14.6" y1="4.65" x2="9.4" y2="9.85" stroke="#f87171" stroke-width="2.2"/>
+                  <line x1="16.4" y1="16.5" x2="7.8" y2="16.5"/>
+                  <polyline points="11 13.6 7.5 16.5 11 19.4"/>
+                </svg>
+              </button>
+
+              <button type="button" class="wave-edit-btn wave-edit-mobile-op-btn wave-edit-op-btn" id="btnMobileEditLoop" aria-disabled="true" aria-label="Loop selection" title="Loop Selection">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="17 1 21 5 17 9"/>
+                  <path d="M3 11V9a4 4 0 0 1 4-4h14"/>
+                  <polyline points="7 23 3 19 7 15"/>
+                  <path d="M21 13v2a4 4 0 0 1-4 4H3"/>
+                </svg>
+              </button>
+
+              <button type="button" class="wave-edit-btn wave-edit-mobile-op-btn wave-edit-op-btn" id="btnMobileEditGap" aria-disabled="true" aria-label="Insert blank gap" title="Insert Gap">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="4" y1="4" x2="4" y2="20"/>
+                  <line x1="20" y1="4" x2="20" y2="20" stroke-dasharray="2.5 2.5"/>
+                  <line x1="8" y1="12" x2="16.5" y2="12"/>
+                  <polyline points="13 8.5 16.8 12 13 15.5"/>
+                </svg>
+              </button>
+
+              <button type="button" class="wave-edit-btn wave-edit-mobile-op-btn wave-edit-op-btn" id="btnMobileEditMove" aria-disabled="true" aria-label="Move selected tracks from From marker to To marker" title="Move (Shift From &rarr; To)">
+                <svg class="move-tri-svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M 3.65 9.3 H 9.75 V 5 L 21.25 12 L 9.75 19 V 14.7 H 3.65 A 0.9 0.9 0 0 1 2.75 13.8 V 10.2 A 0.9 0.9 0 0 1 3.65 9.3 Z"/>
+                </svg>
+              </button>
+            </div>
+
+            <div id="mobileEditUndoKeepGroup" class="wave-edit-undo-keep-stack" hidden>
+              <span class="wave-edit-applied-label" id="mobileAppliedOpLabel">Clear applied</span>
+              <div class="wave-edit-undo-keep-row">
+                <button type="button" class="wave-edit-btn wave-edit-btn-undo" id="btnMobileEditUndo">&#8630; Undo</button>
+                <button type="button" class="wave-edit-btn wave-edit-btn-keep" id="btnMobileEditKeep">&#10003; Keep</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
     </div>
-  </section>
+  </div>
 
   <!-- Quick Marker Jump Bar (Hidden when no markers exist) -->
   <nav class="marker-nav-bar hidden">
     <div class="marker-bar-label">
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
         <path d="M14.4 6L14 4H5v17h2v-7h5.6l.4 2h7V6z"/>
       </svg>
       <span>Markers:</span>
@@ -295,7 +533,7 @@
     </div>
   </nav>
 
-  <!-- Selected Track Inspector Pane (Mobile & Desktop Inspector) -->
+  <!-- Selected Track Controls Bar (Mobile Inspector: narrow vertical VU, Delete button, wide volume slider) -->
   <section class="selected-track-pane" id="selectedTrackPane">
     <div class="pane-track-identity">
       <div class="pane-track-badge">
@@ -304,7 +542,7 @@
         <span class="pane-offset-badge" id="paneOffsetBadge">+0.00s</span>
       </div>
       <div class="pane-vu-wrap">
-        <span class="track-vu-meter" id="paneVuMeter">
+        <span class="track-vu-meter pane-vu-vertical" id="paneVuMeter" aria-hidden="true">
           <span class="vu-led"></span>
           <span class="vu-led"></span>
           <span class="vu-led"></span>
@@ -316,88 +554,25 @@
 
     <div class="pane-track-controls">
       <div class="btn-group">
-        <button class="btn-ctrl btn-mute" id="paneBtnMute" title="Mute Track (M)">M</button>
-        <button class="btn-ctrl btn-solo" id="paneBtnSolo" title="Solo Track (S)">S</button>
+        <button type="button" class="btn-ctrl btn-mute" id="paneBtnMute" title="Mute Track (M)">M</button>
+        <button type="button" class="btn-ctrl btn-solo" id="paneBtnSolo" title="Solo Track (S)">S</button>
+        <button type="button" class="btn-ctrl btn-delete-track pane-btn-delete" id="paneBtnDelete" title="Delete Selected Track" aria-label="Delete Selected Track">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="3 6 5 6 21 6"></polyline>
+            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+            <path d="M10 11v6"></path>
+            <path d="M14 11v6"></path>
+            <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+          </svg>
+        </button>
       </div>
       <div class="pane-fader-group">
-        <input type="range" class="track-vol-slider" id="paneVolSlider" min="0" max="1.5" step="0.01" value="1.0">
+        <input type="range" class="track-vol-slider" id="paneVolSlider" min="0" max="1.5" step="0.01" value="1.0" aria-label="Selected track volume">
         <span class="vol-label" id="paneVolLabel">0.0 dB</span>
       </div>
       <div class="pane-nav-btns">
-        <button class="pane-nav-btn" id="panePrevTrack" title="Select Previous Track">&lsaquo;</button>
-        <button class="pane-nav-btn" id="paneNextTrack" title="Select Next Track">&rsaquo;</button>
-      </div>
-    </div>
-  </section>
-
-  <!-- Mobile Row 2 Wave Edit Action Bar (Replaces Selected Track Inspector on <= 768px in Wave Editing Mode) -->
-  <section id="waveEditMobileOpsBar" class="wave-edit-mobile-ops-bar" role="toolbar" focusgroup="toolbar wrap" aria-label="Mobile waveform editing actions" hidden>
-    <div class="wave-edit-grid-group" role="group" aria-label="Grid markers">
-      <button type="button" class="wave-edit-btn wave-edit-icon-toggle" id="btnToggleBarsMobile" aria-pressed="true" aria-label="Toggle Measure Markers (Bars)" title="Measure Markers (Bars)">
-        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-          <polygon points="12,5 19,12 12,19 5,12" fill="currentColor"/>
-        </svg>
-      </button>
-      <button type="button" class="wave-edit-btn wave-edit-icon-toggle" id="btnToggleBeatsMobile" aria-pressed="false" aria-label="Toggle Beat Markers (Beats)" title="Beat Markers (Beats)">
-        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="12" cy="12" r="4.5" fill="currentColor"/>
-        </svg>
-      </button>
-    </div>
-
-    <span class="wave-edit-sep" role="separator" aria-orientation="vertical"></span>
-
-    <div class="wave-edit-mobile-ops-slot">
-      <div id="mobileEdit5BtnGroup" class="wave-edit-mobile-op-grid" role="group" aria-label="Waveform edit actions">
-        <button type="button" class="wave-edit-btn wave-edit-mobile-op-btn wave-edit-op-btn" id="btnMobileEditClear" aria-disabled="true" aria-label="Clear selection to silence" title="Clear (Silence)">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M20 20H7L3 16c-.8-.8-.8-2 0-2.8L13.8 2.4c.8-.8 2-.8 2.8 0L21 6.8c.8.8.8 2 0 2.8L11 19.6"/>
-            <path d="M6.5 12.5l5 5"/>
-          </svg>
-        </button>
-
-        <button type="button" class="wave-edit-btn wave-edit-btn-delete-op wave-edit-mobile-op-btn wave-edit-op-btn" id="btnMobileEditDelete" aria-disabled="true" aria-label="Delete selection and pull left" title="Delete (Ripple Left)">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="4" y1="4" x2="4" y2="20" stroke-dasharray="2.5 2.5"/>
-            <line x1="20" y1="4" x2="20" y2="20"/>
-            <line x1="9.4" y1="4.65" x2="14.6" y2="9.85" stroke="#f87171" stroke-width="2.2"/>
-            <line x1="14.6" y1="4.65" x2="9.4" y2="9.85" stroke="#f87171" stroke-width="2.2"/>
-            <line x1="16.4" y1="16.5" x2="7.8" y2="16.5"/>
-            <polyline points="11 13.6 7.5 16.5 11 19.4"/>
-          </svg>
-        </button>
-
-        <button type="button" class="wave-edit-btn wave-edit-mobile-op-btn wave-edit-op-btn" id="btnMobileEditLoop" aria-disabled="true" aria-label="Loop selection" title="Loop Selection">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="17 1 21 5 17 9"/>
-            <path d="M3 11V9a4 4 0 0 1 4-4h14"/>
-            <polyline points="7 23 3 19 7 15"/>
-            <path d="M21 13v2a4 4 0 0 1-4 4H3"/>
-          </svg>
-        </button>
-
-        <button type="button" class="wave-edit-btn wave-edit-mobile-op-btn wave-edit-op-btn" id="btnMobileEditGap" aria-disabled="true" aria-label="Insert blank gap" title="Insert Gap">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="4" y1="4" x2="4" y2="20"/>
-            <line x1="20" y1="4" x2="20" y2="20" stroke-dasharray="2.5 2.5"/>
-            <line x1="8" y1="12" x2="16.5" y2="12"/>
-            <polyline points="13 8.5 16.8 12 13 15.5"/>
-          </svg>
-        </button>
-
-        <button type="button" class="wave-edit-btn wave-edit-mobile-op-btn wave-edit-op-btn" id="btnMobileEditMove" aria-disabled="true" aria-label="Move selected tracks from From marker to To marker" title="Move (Shift From &rarr; To)">
-          <svg class="move-tri-svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M 3.65 9.3 H 9.75 V 5 L 21.25 12 L 9.75 19 V 14.7 H 3.65 A 0.9 0.9 0 0 1 2.75 13.8 V 10.2 A 0.9 0.9 0 0 1 3.65 9.3 Z"/>
-          </svg>
-        </button>
-      </div>
-
-      <div id="mobileEditUndoKeepGroup" class="wave-edit-undo-keep-stack" hidden>
-        <span class="wave-edit-applied-label" id="mobileAppliedOpLabel">Clear applied</span>
-        <div class="wave-edit-undo-keep-row">
-          <button type="button" class="wave-edit-btn wave-edit-btn-undo" id="btnMobileEditUndo">&#8630; Undo</button>
-          <button type="button" class="wave-edit-btn wave-edit-btn-keep" id="btnMobileEditKeep">&#10003; Keep</button>
-        </div>
+        <button type="button" class="pane-nav-btn" id="panePrevTrack" title="Select Previous Track">&lsaquo;</button>
+        <button type="button" class="pane-nav-btn" id="paneNextTrack" title="Select Next Track">&rsaquo;</button>
       </div>
     </div>
   </section>
@@ -442,401 +617,535 @@
         </div>
       </div>
     </div>
-  </main>
 
-  <!-- Stackable Tools & Master Controls Overlay (Default Tab: Account | Controls) -->
-  <div class="tools-overlay-backdrop hidden" id="toolsOverlay">
-    <div class="tools-overlay-card">
-      <div class="tools-overlay-header">
-        <h4>Master Controls</h4>
-        <button type="button" class="btn-close-modal" id="btnCloseToolsOverlay" aria-label="Close Master Controls">&times;</button>
-      </div>
+    <!-- ==================================================================== -->
+    <!-- ZERO-SCROLL 3D FLIP-CARD STUDIO LANDING PAD (Shown when 0 tracks)    -->
+    <!-- ==================================================================== -->
+    <div id="studioLandingOverlay" class="nd-landing-overlay">
+      <!-- Shared Seamless ♫ Paperclip Vector & Clip-Path Definitions -->
+      <svg width="0" height="0" class="nd-hidden-svg-defs" aria-hidden="true">
+        <defs>
+          <path
+            id="ndUnifiedNotePath"
+            d="M 49.2,84.4
+               L 53.0,32.7
+               C 53.7,22.5 54.4,12.8 55.6,3.2
+               C 56.4,-3.1 66.8,-1.5 76.2,1.2
+               C 89.2,5.0 103.8,9.9 116.8,16.5
+               C 120.8,18.5 123.5,22.8 123.1,28.1
+               L 118.0,96.4
+               C 117.3,108.6 111.7,120.1 101.4,127.4
+               C 93.7,132.8 84.4,135.7 75.1,133.9
+               C 60.5,131.1 52.2,116.9 56.4,102.7
+               C 59.7,91.5 68.4,82.5 79.6,78.9
+               C 88.1,76.1 96.8,77.2 104.6,81.9
+               L 108.5,35.4
+               L 64.9,22.4
+               L 60.5,84.8
+               C 59.9,93.7 55.6,102.0 47.8,107.3
+               C 41.8,111.3 34.5,113.5 27.2,112.1
+               C 15.8,109.9 9.3,98.9 12.6,87.8
+               C 15.2,79.1 22.0,72.1 30.7,69.3
+               C 37.3,67.1 43.1,68.0 49.2,84.4
+               Z"
+          />
 
-      <!-- Two-Tab Switcher: Account (Default) | Controls -->
-      <div class="file-tablist tools-tablist" role="tablist" aria-label="Master Controls sections">
-        <button type="button" role="tab" id="toolsTabAccount" class="file-tab-btn" aria-selected="true">Account</button>
-        <button type="button" role="tab" id="toolsTabControls" class="file-tab-btn" aria-selected="false" tabindex="-1">Controls</button>
-      </div>
+          <g id="ndSeamlessNoteFront">
+            <use href="#ndUnifiedNotePath" fill="#010102" stroke="#010102" stroke-width="5.2" stroke-linejoin="round" transform="translate(-1.5, 1.8)"/>
+            <use href="#ndUnifiedNotePath" fill="#010102" stroke="#010102" stroke-width="3.6" stroke-linejoin="round"/>
+            <use href="#ndUnifiedNotePath" fill="#3fa9f5"/>
+          </g>
 
-      <!-- Tab Panel 1 (Default): Account, Cloud Storage & Billing -->
-      <div role="tabpanel" id="toolsPanelAccount" aria-labelledby="toolsTabAccount">
-        <div class="account-panel-inner">
-          <div id="accountReturnPrompt" class="account-return-banner" role="status" aria-live="polite" hidden></div>
+          <g id="ndSeamlessNoteReversed">
+            <g transform="translate(-1.5, 1.8)">
+              <g transform="translate(148, 0) scale(-1, 1)">
+                <use href="#ndUnifiedNotePath" fill="#010102" stroke="#010102" stroke-width="5.2" stroke-linejoin="round"/>
+              </g>
+            </g>
+            <g transform="translate(148, 0) scale(-1, 1)">
+              <use href="#ndUnifiedNotePath" fill="#010102" stroke="#010102" stroke-width="3.6" stroke-linejoin="round"/>
+              <use href="#ndUnifiedNotePath" fill="#3fa9f5"/>
+            </g>
+          </g>
 
-          <!-- Signed-Out View -->
-          <div id="accountSignedOutView" class="account-section-stack">
-            <div class="account-pitch-card">
-              <div class="account-pitch-title">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="color:var(--accent-cyan);">
-                  <path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/>
-                </svg>
-                <span>NANOdaw Cloud</span>
-              </div>
-              <p class="account-pitch-sub">
-                150 MB free multitrack cloud storage with automatic <code>.v1</code>, <code>.v2</code> version backups.
-              </p>
-            </div>
+          <clipPath id="clipFrontOverMask">
+            <path d="M -16,-16 H 164 V 54 H 74 V 136 H -16 Z"/>
+          </clipPath>
+          <clipPath id="clipFrontBehindMask">
+            <rect x="74" y="54.5" width="82" height="80"/>
+          </clipPath>
+          <clipPath id="clipFrontLeftShadowMask">
+            <rect x="0" y="54" width="74" height="80"/>
+          </clipPath>
 
-            <!-- Federated OAuth Providers (Shown automatically once Google / Facebook credentials are configured) -->
-            <div id="accountOAuthGroup" class="account-oauth-stack" hidden>
-              <button type="button" class="btn-oauth btn-oauth-google" id="btnAuthGoogle" hidden>
-                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-                  <path fill="#EA4335" d="M12 10.2v3.9h5.4c-.24 1.26-.97 2.33-2.06 3.05l3.33 2.58c1.94-1.79 3.06-4.43 3.06-7.55 0-.73-.07-1.43-.19-2.1H12z"/>
-                  <path fill="#34A853" d="M12 22c2.7 0 4.97-.9 6.63-2.42l-3.33-2.58c-.92.62-2.1.99-3.3.99-2.54 0-4.69-1.71-5.46-4.02H3.1v2.66A9.99 9.99 0 0 0 12 22z"/>
-                  <path fill="#FBBC05" d="M6.54 13.97A5.99 5.99 0 0 1 6.22 12c0-.68.12-1.35.32-1.97V7.37H3.1A9.99 9.99 0 0 0 2 12c0 1.61.39 3.14 1.1 4.63l3.44-2.66z"/>
-                  <path fill="#4285F4" d="M12 5.98c1.47 0 2.79.51 3.83 1.5l2.87-2.87C16.96 2.98 14.7 2 12 2A9.99 9.99 0 0 0 3.1 7.37l3.44 2.66C7.31 7.69 9.46 5.98 12 5.98z"/>
-                </svg>
-                <span>Continue with Google</span>
-              </button>
-              <button type="button" class="btn-oauth btn-oauth-facebook" id="btnAuthFacebook" hidden>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="#1877F2" aria-hidden="true">
-                  <path d="M22 12a10 10 0 1 0-11.56 9.88v-6.99H7.9V12h2.54V9.8c0-2.5 1.49-3.89 3.78-3.89 1.09 0 2.24.2 2.24.2v2.46H15.2c-1.24 0-1.63.77-1.63 1.56V12h2.77l-.44 2.89h-2.33v6.99A10 10 0 0 0 22 12z"/>
-                </svg>
-                <span>Continue with Facebook</span>
-              </button>
-              <div class="divider-text" id="accountOAuthDivider">OR</div>
-            </div>
+          <clipPath id="clipBackOverMask">
+            <path d="M -16,-16 H 164 V 54 H 76 V 136 H -16 Z"/>
+          </clipPath>
+          <clipPath id="clipBackBehindMask">
+            <rect x="76" y="54.5" width="88" height="80"/>
+          </clipPath>
+          <clipPath id="clipBackLeftShadowMask">
+            <rect x="0" y="54" width="76" height="80"/>
+          </clipPath>
 
-            <!-- Email Auth Mode Switcher (Sign In vs Create Account) -->
-            <div class="account-auth-mode-pills" id="accountAuthModePills" role="group" aria-label="Email authentication mode">
-              <button type="button" class="account-mode-pill active" id="btnAuthModeLogin" aria-pressed="true">Sign In</button>
-              <button type="button" class="account-mode-pill" id="btnAuthModeRegister" aria-pressed="false">Create Account</button>
-            </div>
+          <filter id="cardSurfaceShadow" x="-25%" y="-20%" width="160%" height="160%">
+            <feDropShadow dx="2.5" dy="5" stdDeviation="3.2" flood-color="#020617" flood-opacity="0.72"/>
+          </filter>
+        </defs>
+      </svg>
 
-            <!-- Form 1: Email & Password Sign In -->
-            <form id="authSignInForm" class="account-auth-form">
-              <div class="account-field">
-                <label for="authLoginEmail" class="export-field-label">Email</label>
-                <input
-                  type="email"
-                  id="authLoginEmail"
-                  name="email"
-                  class="input-styled export-text-input"
-                  autocomplete="username"
-                  spellcheck="false"
-                  enterkeyhint="next"
-                  placeholder="you@example.com"
-                  required
-                >
-              </div>
-              <div class="account-field">
-                <label for="authLoginPassword" class="export-field-label">Password</label>
-                <div class="account-pw-wrap">
-                  <input
-                    type="password"
-                    id="authLoginPassword"
-                    name="password"
-                    class="input-styled export-text-input account-pw-input"
-                    autocomplete="current-password"
-                    enterkeyhint="done"
-                    required
-                  >
-                  <button type="button" class="btn-pw-toggle" id="btnToggleLoginPw" aria-label="Show password">Show</button>
-                </div>
-              </div>
-              <p id="authLoginError" class="export-field-error" role="alert" hidden></p>
-              <button type="submit" class="btn btn-primary export-submit-btn account-submit-btn" id="btnSubmitLogin">Sign In</button>
-              <div class="account-aux-links">
-                <button type="button" class="btn-link-subtle" id="btnShowForgotPw">Forgot password?</button>
-              </div>
-            </form>
+      <div class="nd-flip-stage">
+        <div id="landingFlipInner" class="nd-flip-inner">
 
-            <!-- Form 2: Email & Password Sign Up -->
-            <form id="authSignUpForm" class="account-auth-form" hidden>
-              <div class="account-field">
-                <label for="authRegName" class="export-field-label">Name <small style="font-weight:400; color:var(--text-muted);">(optional)</small></label>
-                <input
-                  type="text"
-                  id="authRegName"
-                  name="fullname"
-                  class="input-styled export-text-input"
-                  autocomplete="name"
-                  maxlength="80"
-                  enterkeyhint="next"
-                  placeholder="Alex"
-                >
-              </div>
-              <div class="account-field">
-                <label for="authRegEmail" class="export-field-label">Email</label>
-                <input
-                  type="email"
-                  id="authRegEmail"
-                  name="email"
-                  class="input-styled export-text-input"
-                  autocomplete="username"
-                  spellcheck="false"
-                  enterkeyhint="next"
-                  placeholder="you@example.com"
-                  required
-                >
-              </div>
-              <div class="account-field">
-                <label for="authRegPassword" class="export-field-label">Password <small style="font-weight:400; color:var(--text-muted);">(8+ characters)</small></label>
-                <div class="account-pw-wrap">
-                  <input
-                    type="password"
-                    id="authRegPassword"
-                    name="new-password"
-                    class="input-styled export-text-input account-pw-input"
-                    autocomplete="new-password"
-                    minlength="8"
-                    maxlength="128"
-                    enterkeyhint="done"
-                    required
-                  >
-                  <button type="button" class="btn-pw-toggle" id="btnToggleRegPw" aria-label="Show password">Show</button>
-                </div>
-              </div>
-              <p id="authRegError" class="export-field-error" role="alert" hidden></p>
-              <button type="submit" class="btn btn-primary export-submit-btn account-submit-btn" id="btnSubmitRegister">Create Account</button>
-            </form>
-
-            <!-- Form 3: Forgot Password -->
-            <form id="authForgotForm" class="account-auth-form" hidden>
-              <div class="account-field">
-                <label for="authForgotEmail" class="export-field-label">Account Email</label>
-                <input
-                  type="email"
-                  id="authForgotEmail"
-                  name="email"
-                  class="input-styled export-text-input"
-                  autocomplete="username"
-                  spellcheck="false"
-                  enterkeyhint="done"
-                  placeholder="you@example.com"
-                  required
-                >
-              </div>
-              <p id="authForgotNotice" class="account-inline-notice" role="status" hidden></p>
-              <button type="submit" class="btn btn-primary export-submit-btn account-submit-btn" id="btnSubmitForgot">Send Reset Link</button>
-              <div class="account-aux-links">
-                <button type="button" class="btn-link-subtle" id="btnBackToLogin">Back to Sign In</button>
-              </div>
-            </form>
-
-            <!-- Form 4: Set New Password (via ?reset_token=...) -->
-            <form id="authResetForm" class="account-auth-form" hidden>
-              <div class="account-field">
-                <label for="authResetPassword" class="export-field-label">New Password <small style="font-weight:400; color:var(--text-muted);">(8+ characters)</small></label>
-                <div class="account-pw-wrap">
-                  <input
-                    type="password"
-                    id="authResetPassword"
-                    name="new-password"
-                    class="input-styled export-text-input account-pw-input"
-                    autocomplete="new-password"
-                    minlength="8"
-                    maxlength="128"
-                    enterkeyhint="done"
-                    required
-                  >
-                  <button type="button" class="btn-pw-toggle" id="btnToggleResetPw" aria-label="Show password">Show</button>
-                </div>
-              </div>
-              <p id="authResetError" class="export-field-error" role="alert" hidden></p>
-              <button type="submit" class="btn btn-primary export-submit-btn account-submit-btn" id="btnSubmitReset">Save New Password</button>
-            </form>
+          <!-- 3D Paperclip Rig — Front State (0°..90°, Balls LEFT: Left leg ABOVE, Right leg BEHIND) -->
+          <div id="clipRigFrontBehind" class="nd-note-clip-plane nd-clip-front-behind" aria-hidden="true">
+            <svg viewBox="0 0 148 128" style="overflow: visible;" class="nd-note-clip-svg">
+              <g clip-path="url(#clipFrontBehindMask)">
+                <g class="nd-note-hover-mover">
+                  <use href="#ndSeamlessNoteFront"/>
+                </g>
+              </g>
+            </svg>
           </div>
 
-          <!-- Signed-In View -->
-          <div id="accountSignedInView" class="account-section-stack" hidden>
-            <div class="account-profile-card">
-              <div class="account-profile-main">
-                <div class="account-avatar" id="accountAvatarInitial">A</div>
-                <div class="account-profile-text">
-                  <div class="account-name-row">
-                    <span class="account-display-name" id="accountDisplayName">User</span>
-                    <span class="account-plan-pill" id="accountPlanPill">Free Tier</span>
-                  </div>
-                  <div class="account-email-text" id="accountEmailText">user@example.com</div>
-                  <div class="account-verify-row">
-                    <span class="account-verify-badge" id="accountVerifyBadge">Verified</span>
-                    <button type="button" class="btn-link-subtle" id="btnResendVerification" hidden>Verify email</button>
-                  </div>
-                </div>
-              </div>
-              <button type="button" class="btn btn-secondary account-signout-btn" id="btnAuthLogout">Sign Out</button>
-            </div>
+          <div id="clipRigFrontOver" class="nd-note-clip-plane nd-clip-front-over" aria-hidden="true">
+            <svg viewBox="0 0 148 128" style="overflow: visible;" class="nd-note-clip-svg">
+              <g clip-path="url(#clipFrontLeftShadowMask)" filter="url(#cardSurfaceShadow)">
+                <g class="nd-note-shadow-mover">
+                  <use href="#ndSeamlessNoteFront"/>
+                </g>
+              </g>
+              <g clip-path="url(#clipFrontOverMask)">
+                <g class="nd-note-hover-mover">
+                  <use href="#ndSeamlessNoteFront"/>
+                </g>
+              </g>
+            </svg>
+          </div>
 
-            <!-- Exclusive Founder Admin Console Launcher (Visible ONLY when verified alex.xandyboy@gmail.com) -->
-            <button type="button" class="btn account-admin-btn" id="btnOpenAdminConsole" hidden>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/>
+          <!-- 3D Paperclip Rig — Back State (90°..180°, Reversed: Balls RIGHT, Left leg ABOVE, Right leg BEHIND) -->
+          <div id="clipRigBackBehind" class="nd-note-clip-plane nd-clip-back-behind" style="visibility: hidden;" aria-hidden="true">
+            <svg viewBox="0 0 148 128" style="overflow: visible;" class="nd-note-clip-svg">
+              <g clip-path="url(#clipBackBehindMask)">
+                <g class="nd-note-hover-mover">
+                  <use href="#ndSeamlessNoteReversed"/>
+                </g>
+              </g>
+            </svg>
+          </div>
+
+          <div id="clipRigBackOver" class="nd-note-clip-plane nd-clip-back-over" style="visibility: hidden;" aria-hidden="true">
+            <svg viewBox="0 0 148 128" style="overflow: visible;" class="nd-note-clip-svg">
+              <g clip-path="url(#clipBackLeftShadowMask)" filter="url(#cardSurfaceShadow)">
+                <g class="nd-note-shadow-mover">
+                  <use href="#ndSeamlessNoteReversed"/>
+                </g>
+              </g>
+              <g clip-path="url(#clipBackOverMask)">
+                <g class="nd-note-hover-mover">
+                  <use href="#ndSeamlessNoteReversed"/>
+                </g>
+              </g>
+            </svg>
+          </div>
+
+          <!-- Interactive ♫ Paperclip Hit Targets -->
+          <button
+            type="button"
+            id="btnPaperclipFront"
+            class="nd-paperclip-hit nd-paperclip-hit-front"
+            title="Flip card for Timing, Tracks &amp; Marker Edit guides"
+            aria-label="Flip card to Timing, Tracks, and Marker Edit guides"
+          ></button>
+          <button
+            type="button"
+            id="btnPaperclipBack"
+            class="nd-paperclip-hit nd-paperclip-hit-back"
+            title="Flip card back to Studio Launchpad"
+            aria-label="Flip card back to Studio Launchpad"
+          ></button>
+
+          <!-- FRONT FACE (CARD A): Record / Open+Import, Workflow, Sign In (when logged out), Demo -->
+          <div class="nd-flip-face nd-flip-front">
+            <div id="landFrontShell" class="nd-card-shell nd-card-shell-front is-corner-folded" aria-hidden="true"></div>
+
+            <!-- TOP-LEFT: Crown Icon Square (Shown ONLY for Signed-In Free users -> opens Account / Premium details) -->
+            <button
+              type="button"
+              id="landPremiumBtn"
+              hidden
+              title="Premium Cloud Storage &amp; Credits"
+              aria-label="Premium Cloud Storage and Credits"
+              class="nd-corner-square-btn nd-corner-premium-btn"
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M3.5 17.2h17l1.3-9.5-5.1 3.8L12 4.5l-4.7 7-5.1-3.8 1.3 9.5Z" fill="rgba(251,191,36,0.22)" stroke="#fbbf24" stroke-width="1.75" stroke-linejoin="round"/>
+                <line x1="4.2" y1="20" x2="19.8" y2="20" stroke="#fbbf24" stroke-width="1.85" stroke-linecap="round"/>
               </svg>
-              <span>Open Founder Admin Console</span>
             </button>
 
-            <!-- Cloud Storage & Quota Meter Card -->
-            <div class="account-info-card">
-              <div class="account-card-header">
-                <span class="account-card-label">CLOUD STORAGE</span>
-                <span class="account-card-metric" id="accountStorageSummaryText">0.0 MB / 150.0 MB</span>
-              </div>
-              <div class="account-quota-track" role="progressbar" id="accountQuotaProgressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Cloud storage usage">
-                <div class="account-quota-fill" id="accountQuotaBarFill" style="width: 0%;"></div>
-              </div>
-              <div class="account-storage-breakdown" id="accountStorageBreakdown">
-                Active: 0.0 MB (0) &middot; Backups (.v1&hellip;): 0.0 MB (0)
-              </div>
-              <div class="account-storage-footer">
-                <span class="account-tier-hint" id="accountTierHintText">Up to 10 min/track on Free Tier</span>
-                <button type="button" class="btn btn-secondary account-mini-btn" id="btnAccountManageProjects">Manage Files&hellip;</button>
-              </div>
-            </div>
+            <!-- TOP-CENTER: Discreet "↑ flip" right near the upper edge of the card -->
+            <span id="landClipCueFront" class="nd-clip-flip-cue nd-clip-flip-cue-front">
+              <span class="nd-clip-cue-arrow">&#8593;</span><span class="nd-clip-cue-word">flip</span>
+            </span>
 
-            <!-- Prepaid Audio Credits & Billing Card -->
-            <div class="account-info-card">
-              <div class="account-card-header">
-                <span class="account-card-label">PREPAID AUDIO CREDITS</span>
-                <span class="account-wallet-balance" id="accountWalletBalanceText">$0.00</span>
-              </div>
-              <p class="account-billing-note" id="accountBillingRateNote">
-                First 150 MB always free &middot; $0.05/GB-month above 150 MB (no fixed subscriptions).
-              </p>
-
-              <!-- Beta Free-Tier Notice when Merchant Gateways are not yet enabled -->
-              <div id="accountBillingComingSoonBox" class="account-beta-billing-box">
-                <strong>Free Beta Tier Active:</strong> 150 MB cloud storage is included free. Prepaid wallet top-ups (PayPal, PayPay, Apple/Google Pay) will open soon.
-              </div>
-
-              <!--Expandable Credit & Usage Ledger -->
-              <details class="account-ledger-details" id="accountLedgerDetails">
-                <summary class="account-ledger-summary">Credit &amp; Usage History</summary>
-                <div class="account-ledger-list" id="accountLedgerList">
-                  <div class="account-ledger-empty">No credit transactions yet.</div>
-                </div>
-              </details>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Tab Panel 2: Master Audio, Zoom, Timing & Diagnostics Controls -->
-      <div role="tabpanel" id="toolsPanelControls" aria-labelledby="toolsTabControls" hidden>
-        <div class="tools-overlay-body">
-          <!-- Master Volume in Overlay -->
-          <div class="tools-row">
-            <label class="tools-row-label" for="overlayMasterVol">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/>
+            <!-- TOP-RIGHT (LOGGED OUT): Stylized Flat-Vector Diagonal Fold Triangle with Login Icon -->
+            <button
+              type="button"
+              id="landFoldLoginBtn"
+              class="nd-fold-login-btn"
+              title="Sign in to NANOdaw Cloud"
+              aria-label="Sign in to NANOdaw Cloud"
+            >
+              <svg viewBox="0 0 56 56" width="56" height="56" style="overflow: visible;" class="nd-block-svg" aria-hidden="true">
+                <path
+                  class="nd-fold-tri-shape"
+                  d="M 0.7 0.7 L 55.3 55.3 H 8.7 A 8 8 0 0 1 0.7 47.3 Z"
+                  stroke-width="1.4"
+                  stroke-linejoin="round"
+                />
+                <g fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M 17.5 33.5 H 20.5 A 2 2 0 0 1 22.5 35.5 V 43.5 A 2 2 0 0 1 20.5 45.5 H 17.5" stroke="#38bdf8"/>
+                  <path d="M 9.5 39.5 H 18.8" stroke="#7dd3fc"/>
+                  <path d="M 15.6 36.3 L 18.8 39.5 L 15.6 42.7" stroke="#7dd3fc"/>
+                </g>
               </svg>
-              Master Volume:
-            </label>
-            <div class="tools-fader-wrap">
-              <input type="range" class="slider-styled" id="overlayMasterVol" min="0" max="1.5" step="0.01" value="1.0" style="width: 140px;">
-              <span class="fader-val-text" id="overlayMasterVolVal">0.0 dB</span>
-            </div>
-          </div>
-
-          <!-- Loop Toggle in Overlay -->
-          <div class="tools-row">
-            <label class="tools-row-label">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/>
-              </svg>
-              Loop Mode:
-            </label>
-            <button type="button" class="btn btn-secondary" id="overlayBtnLoop">Toggle Loop</button>
-          </div>
-
-          <!-- Zoom Controls in Overlay -->
-          <div class="tools-row">
-            <label class="tools-row-label">Timeline Zoom:</label>
-            <div class="tools-btn-group">
-              <button type="button" class="transport-btn" id="overlayZoomOut" title="Zoom Out">-</button>
-              <button type="button" class="transport-btn" id="overlayZoomIn" title="Zoom In">+</button>
-              <button type="button" class="btn btn-secondary" id="overlayZoomFit" style="padding: 6px 12px; font-size: 11px;">Fit</button>
-            </div>
-          </div>
-
-          <!-- Pinch Feedback Runtime Toggle -->
-          <div class="tools-row">
-            <label class="tools-row-label">Pinch Feedback:</label>
-            <button type="button" class="btn btn-secondary" id="overlayBtnTogglePinchStretch" style="padding: 6px 12px; font-size: 11px;">
-              Waveform Stretch: ON
             </button>
-          </div>
 
-          <div class="divider-text" style="margin: 10px 0 6px 0;">TIMING</div>
+            <!-- TOP-RIGHT (SIGNED IN): Unfolded Complete Corner — ✓ Badge (Free) OR single Crown Badge (Premium) -->
+            <button
+              type="button"
+              id="landSignedInBtn"
+              hidden
+              class="nd-corner-square-btn nd-corner-signedin-btn"
+              title="Account signed in"
+              aria-label="Account signed in"
+            >
+              <svg width="25" height="25" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+                <g id="landSignedInTierFree">
+                  <circle cx="11.2" cy="8.2" r="3.8" stroke="#a7f3d0" stroke-width="1.85"/>
+                  <path d="M4.2 20.5c0-3.5 3.1-6 7-6 1.3 0 2.5.28 3.5.78" stroke="#a7f3d0" stroke-width="1.85" stroke-linecap="round"/>
+                  <circle cx="20.2" cy="19.6" r="5.6" fill="#10b981" stroke="#0c1824" stroke-width="1.25"/>
+                  <path d="M17.8 19.6l1.7 1.7 3.3-3.4" stroke="#ecfdf5" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+                </g>
+                <g id="landSignedInTierPremium" hidden>
+                  <circle cx="11.2" cy="8.2" r="3.8" stroke="#fde68a" stroke-width="1.85"/>
+                  <path d="M4.2 20.5c0-3.5 3.1-6 7-6 1.3 0 2.5.28 3.5.78" stroke="#fde68a" stroke-width="1.85" stroke-linecap="round"/>
+                  <circle cx="20.2" cy="19.6" r="5.8" fill="#fbbf24" stroke="#0c1824" stroke-width="1.25"/>
+                  <path d="M17.0 21.5h6.4l.65-4.2-2.2 1.65-1.65-2.45-1.65 2.45-2.2-1.65.65 4.2Z" fill="#1c1102"/>
+                </g>
+              </svg>
+            </button>
 
-          <!-- Inline Project Tempo, Tap Tempo & Time Signature inside Master Controls -->
-          <div class="tools-timing-section" role="group" aria-label="Project timing settings">
-            <div class="wave-edit-tempo-row">
-              <div class="wave-edit-dialog-field" style="flex: 1; min-width: 0;">
-                <label for="overlayTempoBpmInput" class="wave-edit-dialog-label">Tempo (BPM)</label>
-                <input
-                  type="number"
-                  id="overlayTempoBpmInput"
-                  name="overlayTempoBpm"
-                  class="export-text-input wave-edit-mono-input tools-timing-input"
-                  min="30"
-                  max="260"
-                  step="1"
-                  value="120"
-                  inputmode="numeric"
-                  enterkeyhint="done"
-                >
-              </div>
-              <button type="button" class="wave-edit-tap-pad tools-tap-pad" id="btnOverlayTapTempoPad">
-                <span class="wave-edit-tap-title">TAP TEMPO</span>
-                <span class="wave-edit-tap-sub" id="overlayTapTempoSub">Tap 3+ times</span>
+            <!-- 1. TOP ROW: Record & Open / Import Tactile Pads -->
+            <div class="nd-land-primary-grid">
+              <button type="button" id="landBtnGoRecord" class="nd-land-hero-btn nd-land-hero-record">
+                <span class="nd-land-rec-dot"></span>
+                <span>Record</span>
+              </button>
+
+              <button type="button" id="landBtnOpenImport" class="nd-land-hero-btn nd-land-hero-open">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#7dd3fc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+                </svg>
+                <span>Open / Import</span>
               </button>
             </div>
 
-            <div class="wave-edit-dialog-field">
-              <label for="overlaySigNumInput" class="wave-edit-dialog-label">Time Signature</label>
-              <div class="wave-edit-sig-row">
-                <input
-                  type="number"
-                  id="overlaySigNumInput"
-                  name="overlaySigNum"
-                  class="export-text-input wave-edit-mono-input wave-edit-sig-num tools-timing-input"
-                  min="1"
-                  max="12"
-                  step="1"
-                  value="4"
-                  inputmode="numeric"
-                  enterkeyhint="done"
-                  aria-label="Beats per measure"
+            <!-- 2. WORKFLOW ROW: Pure-Illustration Clickable 3-Step Strip -->
+            <div class="nd-land-group-box">
+              <div class="nd-land-5col-grid" role="group" aria-label="Interactive workflow illustrations — tap any icon to see how it works">
+                <button
+                  type="button"
+                  id="wfBtnHeadphones"
+                  data-wf-topic="headphones"
+                  class="nd-wf-illust-btn nd-wf-illust-cyan"
+                  title="Tap to view: Why headphones prevent audio bleed"
+                  aria-label="Step 1: Plug in headphones to prevent speaker bleed"
                 >
-                <span class="wave-edit-sig-slash" aria-hidden="true">/</span>
-                <select
-                  id="overlaySigDenSelect"
-                  name="overlaySigDen"
-                  class="export-select wave-edit-mono-input wave-edit-sig-den tools-timing-input"
-                  aria-label="Beat unit"
+                  <svg width="42" height="42" viewBox="0 0 44 44" class="nd-block-svg" aria-hidden="true">
+                    <g transform="translate(22, 22)">
+                      <circle r="19" fill="#0f1c2e" stroke="#38bdf8" stroke-width="1.65"/>
+                      <path d="M-8.5 3.8v-3.8a8.5 8.5 0 0 1 17 0v3.8" fill="none" stroke="#7dd3fc" stroke-width="2.1" stroke-linecap="round"/>
+                      <rect x="-11" y="1" width="4.3" height="7.6" rx="2" fill="#38bdf8"/>
+                      <rect x="6.7" y="1" width="4.3" height="7.6" rx="2" fill="#38bdf8"/>
+                    </g>
+                  </svg>
+                </button>
+
+                <svg width="32" height="14" viewBox="0 0 32 14" class="nd-land-flow-arrow" aria-hidden="true">
+                  <line x1="2" y1="7" x2="28" y2="7" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+                  <path d="M 24.2 3.8 L 28.8 7 L 24.2 10.2" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+
+                <button
+                  type="button"
+                  id="wfBtnSyncRec"
+                  data-wf-topic="syncrec"
+                  class="nd-wf-illust-btn nd-wf-illust-mint"
+                  title="Tap to view: Listen 4 beats, snap 4 beats, sing on REC"
+                  aria-label="Step 2: Listen 4 beats, snap fingers 4 beats, then sing on Record"
                 >
-                  <option value="2">2</option>
-                  <option value="4" selected>4</option>
-                  <option value="8">8</option>
-                </select>
+                  <svg width="56" height="42" viewBox="0 0 58 44" class="nd-block-svg" aria-hidden="true">
+                    <g transform="translate(31, 22)">
+                      <rect x="-24" y="-19" width="49" height="38" rx="11" fill="#0d211d" stroke="#34d399" stroke-width="1.65"/>
+                      <rect x="-12.5" y="-5.5" width="4.6" height="13" rx="2" fill="#34d399"/>
+                      <rect x="-3.5" y="-9.5" width="4.6" height="17" rx="2" fill="#34d399"/>
+                      <rect x="5.5" y="-6.5" width="4.6" height="14" rx="2" fill="#34d399"/>
+                      <rect x="14.5" y="-10.5" width="4.6" height="18" rx="2" fill="#6ee7b7"/>
+                      <circle cx="-24" cy="0" r="4.8" fill="#f43f5e"/>
+                      <circle cx="-24" cy="0" r="4.8" fill="none" stroke="#fda4af" stroke-width="0.7" opacity="0.75"/>
+                    </g>
+                  </svg>
+                </button>
+
+                <svg width="32" height="14" viewBox="0 0 32 14" class="nd-land-flow-arrow" aria-hidden="true">
+                  <line x1="2" y1="7" x2="28" y2="7" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+                  <path d="M 24.2 3.8 L 28.8 7 L 24.2 10.2" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+
+                <button
+                  type="button"
+                  id="wfBtnOverdub"
+                  data-wf-topic="overdub"
+                  class="nd-wf-illust-btn nd-wf-illust-rose"
+                  title="Tap to view: Sing alongside previous takes into stacked tracks"
+                  aria-label="Step 3: Overdub new tracks while hearing your previous takes"
+                >
+                  <svg width="50" height="42" viewBox="0 0 52 44" class="nd-block-svg" aria-hidden="true">
+                    <g transform="translate(26, 22)">
+                      <rect x="-24" y="-19" width="48" height="38" rx="11" fill="#1b1222" stroke="#f43f5e" stroke-width="1.6"/>
+                      <rect x="-15.5" y="-12" width="27" height="6.4" rx="2.3" fill="rgba(56,189,248,0.24)" stroke="#38bdf8" stroke-width="1.15"/>
+                      <line x1="-11.5" y1="-8.8" x2="7.5" y2="-8.8" stroke="#7dd3fc" stroke-width="1.1" stroke-linecap="round"/>
+                      <rect x="-15.5" y="-3.2" width="31" height="6.4" rx="2.3" fill="rgba(52,211,153,0.24)" stroke="#34d399" stroke-width="1.15"/>
+                      <line x1="-11.5" y1="0" x2="11.5" y2="0" stroke="#6ee7b7" stroke-width="1.1" stroke-linecap="round"/>
+                      <rect x="-12.5" y="5.6" width="28" height="6.4" rx="2.3" fill="rgba(244,63,94,0.34)" stroke="#fb7185" stroke-width="1.2"/>
+                      <circle cx="-8.2" cy="8.8" r="1.4" fill="#fda4af"/>
+                      <line x1="-4.5" y1="8.8" x2="11.5" y2="8.8" stroke="#fecdd3" stroke-width="1.15" stroke-linecap="round"/>
+                    </g>
+                  </svg>
+                </button>
               </div>
+              <span class="nd-group-pill">workflow</span>
+            </div>
+
+            <!-- 2b. SIGN-IN ROW (Logged-Out Only): Google / Facebook / Email (@) horizontally aligned with workflow icons -->
+            <div id="landSignInGroup" class="nd-land-group-box">
+              <div class="nd-land-5col-grid" role="group" aria-label="Sign in options">
+                <button
+                  type="button"
+                  id="signInBtnGoogle"
+                  data-signin="google"
+                  class="nd-wf-illust-btn nd-wf-illust-white"
+                  title="Sign in with Google"
+                  aria-label="Sign in with Google"
+                >
+                  <svg width="50" height="42" viewBox="0 0 52 44" class="nd-block-svg" aria-hidden="true">
+                    <g transform="translate(11, 7) scale(1.25)">
+                      <path fill="#EA4335" d="M12 10.2v3.9h5.4c-.24 1.26-.97 2.33-2.06 3.05l3.33 2.58c1.94-1.79 3.06-4.43 3.06-7.55 0-.73-.07-1.43-.19-2.1H12z"/>
+                      <path fill="#34A853" d="M12 22c2.7 0 4.97-.9 6.63-2.42l-3.33-2.58c-.92.62-2.1.99-3.3.99-2.54 0-4.69-1.71-5.46-4.02H3.1v2.66A9.99 9.99 0 0 0 12 22z"/>
+                      <path fill="#FBBC05" d="M6.54 13.97A5.99 5.99 0 0 1 6.22 12c0-.68.12-1.35.32-1.97V7.37H3.1A9.99 9.99 0 0 0 2 12c0 1.61.39 3.14 1.1 4.63l3.44-2.66z"/>
+                      <path fill="#4285F4" d="M12 5.98c1.47 0 2.79.51 3.83 1.5l2.87-2.87C16.96 2.98 14.7 2 12 2A9.99 9.99 0 0 0 3.1 7.37l3.44 2.66C7.31 7.69 9.46 5.98 12 5.98z"/>
+                    </g>
+                  </svg>
+                </button>
+
+                <span class="nd-land-spacer-col" aria-hidden="true"></span>
+
+                <button
+                  type="button"
+                  id="signInBtnFacebook"
+                  data-signin="facebook"
+                  class="nd-wf-illust-btn nd-wf-illust-fb"
+                  title="Sign in with Facebook"
+                  aria-label="Sign in with Facebook"
+                >
+                  <svg width="50" height="42" viewBox="0 0 52 44" class="nd-block-svg" aria-hidden="true">
+                    <g transform="translate(11, 7) scale(1.25)">
+                      <path fill="#1877F2" d="M22 12a10 10 0 1 0-11.56 9.88v-6.99H7.9V12h2.54V9.8c0-2.5 1.49-3.89 3.78-3.89 1.09 0 2.24.2 2.24.2v2.46H15.2c-1.24 0-1.63.77-1.63 1.56V12h2.77l-.44 2.89h-2.33v6.99A10 10 0 0 0 22 12z"/>
+                    </g>
+                  </svg>
+                </button>
+
+                <span class="nd-land-spacer-col" aria-hidden="true"></span>
+
+                <button
+                  type="button"
+                  id="signInBtnEmail"
+                  data-signin="email"
+                  class="nd-wf-illust-btn nd-wf-illust-cyan"
+                  title="Sign in with Email"
+                  aria-label="Sign in with Email"
+                >
+                  <svg width="50" height="42" viewBox="0 0 52 44" class="nd-block-svg" aria-hidden="true">
+                    <g transform="translate(11, 7) scale(1.25)" fill="none" stroke="#7dd3fc" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="12" cy="12" r="4"/>
+                      <path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/>
+                    </g>
+                  </svg>
+                </button>
+              </div>
+              <span class="nd-group-pill">sign in</span>
+            </div>
+
+            <!-- 3. BOTTOM ROW: Full-Width Cloud "Demo" Button -->
+            <button type="button" id="landCloudChip" class="nd-land-demo-btn">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M17.5 19H7a4.5 4.5 0 0 1-.4-8.98A6 6 0 0 1 18.3 8.3 4.2 4.2 0 0 1 17.5 19Z"/>
+              </svg>
+              <span>Demo</span>
+            </button>
+          </div>
+
+          <!-- BACK FACE (CARD B): Timing, Track Deletion, Markers & Marker-Centric Crosshair Wave Edit -->
+          <div class="nd-flip-face nd-flip-back">
+            <div id="landBackShell" class="nd-card-shell nd-card-shell-back is-corner-folded" aria-hidden="true"></div>
+
+            <svg id="landBackFoldRim" viewBox="0 0 56 56" width="56" height="56" class="nd-back-fold-rim" aria-hidden="true">
+              <line x1="0.7" y1="55.3" x2="55.3" y2="0.7" stroke="#2f4568" stroke-width="1.3"/>
+            </svg>
+
+            <span id="landClipCueBack" class="nd-clip-flip-cue nd-clip-flip-cue-back">
+              <span class="nd-clip-cue-arrow">&#8593;</span><span class="nd-clip-cue-word">flip</span>
+            </span>
+
+            <!-- BACK ROW 1: Metronome/Tempo & Delete Track -->
+            <div class="nd-land-group-box">
+              <div class="nd-land-back-pair" role="group" aria-label="Timing and track management guides">
+                <button
+                  type="button"
+                  id="wfBtnTempo"
+                  data-wf-topic="tempo"
+                  class="nd-wf-illust-btn nd-wf-illust-amber"
+                  title="Tap to view: Metronome, BPM &amp; Tap Tempo"
+                  aria-label="How to set Metronome, BPM, Tap Tempo, and Time Signature"
+                >
+                  <svg width="54" height="42" viewBox="0 0 56 44" class="nd-block-svg" aria-hidden="true">
+                    <g transform="translate(28, 22)">
+                      <rect x="-25" y="-19" width="50" height="38" rx="11" fill="#1b160b" stroke="#fbbf24" stroke-width="1.6"/>
+                      <path d="M -10 13 L -5 -11 H 5 L 10 13 Z" fill="rgba(251,191,36,0.16)" stroke="#fbbf24" stroke-width="1.5" stroke-linejoin="round"/>
+                      <line x1="-8" y1="8" x2="8" y2="8" stroke="#fbbf24" stroke-width="1.3"/>
+                      <line x1="0" y1="9" x2="10" y2="-10" stroke="#fde68a" stroke-width="2" stroke-linecap="round"/>
+                      <circle cx="6.8" cy="-3.8" r="2.4" fill="#38bdf8"/>
+                    </g>
+                  </svg>
+                </button>
+
+                <span class="nd-land-vert-sep" aria-hidden="true"></span>
+
+                <button
+                  type="button"
+                  id="wfBtnDeleteTrack"
+                  data-wf-topic="deletetrack"
+                  class="nd-wf-illust-btn nd-wf-illust-rose"
+                  title="Tap to view: How to select and delete a track"
+                  aria-label="How to select and delete tracks"
+                >
+                  <svg width="58" height="42" viewBox="0 0 60 44" class="nd-block-svg" aria-hidden="true">
+                    <g transform="translate(30, 22)">
+                      <rect x="-27" y="-19" width="54" height="38" rx="11" fill="#1c1017" stroke="#f43f5e" stroke-width="1.6"/>
+                      <rect x="-20" y="-6" width="21" height="12" rx="3" fill="rgba(56,189,248,0.16)" stroke="#38bdf8" stroke-width="1.15" stroke-dasharray="2.5 1.8"/>
+                      <line x1="-16" y1="0" x2="-3" y2="0" stroke="#7dd3fc" stroke-width="1.2" stroke-linecap="round"/>
+                      <g transform="translate(11, 0)" stroke="#fb7185" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none">
+                        <line x1="-6.5" y1="-5.5" x2="6.5" y2="-5.5"/>
+                        <path d="M -2.5 -5.5 V -7.5 H 2.5 V -5.5"/>
+                        <path d="M -5 -5.5 L -4 6.5 A 1.5 1.5 0 0 0 -2.5 8 H 2.5 A 1.5 1.5 0 0 0 4 6.5 L 5 -5.5" fill="rgba(244,63,94,0.22)"/>
+                        <line x1="-1.6" y1="-1.8" x2="-1.6" y2="4.5"/>
+                        <line x1="1.6" y1="-1.8" x2="1.6" y2="4.5"/>
+                      </g>
+                    </g>
+                  </svg>
+                </button>
+              </div>
+              <span class="nd-group-pill">timing &amp; tracks</span>
+            </div>
+
+            <!-- BACK ROW 2: Markers -> Crosshair Marker Edit -->
+            <div class="nd-land-group-box">
+              <div class="nd-land-back-pair" role="group" aria-label="Markers and crosshair wave edit guides">
+                <button
+                  type="button"
+                  id="wfBtnMarkers"
+                  data-wf-topic="markers"
+                  class="nd-wf-illust-btn nd-wf-illust-cyan"
+                  title="Tap to view: Drop &amp; jump to timeline markers"
+                  aria-label="How to add and jump to timeline markers"
+                >
+                  <svg width="54" height="42" viewBox="0 0 56 44" class="nd-block-svg" aria-hidden="true">
+                    <g transform="translate(28, 22)">
+                      <rect x="-25" y="-19" width="50" height="38" rx="11" fill="#0e1b2c" stroke="#38bdf8" stroke-width="1.6"/>
+                      <line x1="-18" y1="9" x2="18" y2="9" stroke="#334e73" stroke-width="1.4" stroke-linecap="round"/>
+                      <path d="M -8 -9 V 9" stroke="#7dd3fc" stroke-width="1.9" stroke-linecap="round"/>
+                      <path d="M -8 -8.5 H 3 L 0.5 -4.5 L 3 -0.5 H -8" fill="rgba(56,189,248,0.32)" stroke="#38bdf8" stroke-width="1.5" stroke-linejoin="round"/>
+                      <line x1="11" y1="-4.5" x2="17" y2="-4.5" stroke="#7dd3fc" stroke-width="1.8" stroke-linecap="round"/>
+                      <line x1="14" y1="-7.5" x2="14" y2="-1.5" stroke="#7dd3fc" stroke-width="1.8" stroke-linecap="round"/>
+                    </g>
+                  </svg>
+                </button>
+
+                <svg width="34" height="14" viewBox="0 0 34 14" class="nd-land-flow-arrow" aria-hidden="true">
+                  <line x1="2" y1="7" x2="30" y2="7" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+                  <path d="M 26.2 3.8 L 30.8 7 L 26.2 10.2" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+
+                <button
+                  type="button"
+                  id="wfBtnMarkerEdit"
+                  data-wf-topic="markeredit"
+                  class="nd-wf-illust-btn nd-wf-illust-mint"
+                  title="Tap to view: Marker-centric crosshair wave editing"
+                  aria-label="How marker-centric crosshair wave editing works"
+                >
+                  <svg width="60" height="42" viewBox="0 0 62 44" class="nd-block-svg" aria-hidden="true">
+                    <g transform="translate(31, 22)">
+                      <rect x="-28" y="-19" width="56" height="38" rx="11" fill="#0b1e24" stroke="#22d3ee" stroke-width="1.65"/>
+                      <circle cx="-18.5" cy="3.5" r="5" fill="rgba(244,63,94,0.28)" stroke="#fb7185" stroke-width="1.2"/>
+                      <path d="M -20.7 3.5 L -19 5.2 L -16.2 2" fill="none" stroke="#fff" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+                      <polygon points="-7,-12 -3.5,-8.5 -7,-5 -10.5,-8.5" fill="#22d3ee"/>
+                      <polygon points="15,-12 18.5,-8.5 15,-5 11.5,-8.5" fill="#22d3ee"/>
+                      <line x1="-7" y1="-5" x2="-7" y2="13" stroke="#22d3ee" stroke-width="1.4"/>
+                      <line x1="15" y1="-5" x2="15" y2="13" stroke="#22d3ee" stroke-width="1.4"/>
+                      <rect x="-7" y="-2" width="22" height="12" fill="rgba(34,211,238,0.24)" stroke="#22d3ee" stroke-width="1.2"/>
+                      <polygon points="-7,1.2 -1.8,4 -7,6.8" fill="#38bdf8"/>
+                    </g>
+                  </svg>
+                </button>
+              </div>
+              <span class="nd-group-pill">marker edit</span>
             </div>
           </div>
 
-          <div class="divider-text" style="margin: 10px 0 6px 0;">DIAGNOSTICS &amp; PROFILING</div>
-
-          <!-- Tracing Mode Runtime Toggle -->
-          <div class="tools-row">
-            <span class="tools-row-label" id="tracingModeRowLabel">Tracing Mode:</span>
-            <button type="button" class="btn btn-secondary" id="overlayBtnToggleTracingMode" aria-labelledby="tracingModeRowLabel overlayBtnToggleTracingMode" style="padding: 6px 12px; font-size: 11px;">
-              Interactive
-            </button>
-          </div>
-
-          <!-- Get Profile Button in Settings Overlay -->
-          <div class="tools-actions-stack">
-            <button type="button" class="btn btn-primary" id="overlayBtnGetProfile" style="width: 100%; justify-content: center; padding: 10px; background: linear-gradient(135deg, #0284c7, #4f46e5); border: none; font-weight: 600; box-shadow: 0 2px 8px rgba(2, 132, 199, 0.3);">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
-              </svg>
-              Get Profile (<span id="profileEventCount">0</span> events)
-            </button>
-          </div>
         </div>
       </div>
     </div>
-  </div>
+
+    <!-- Single-Concept Animated Graphic Popup (Tap anywhere on card or outside to close) -->
+    <div
+      id="wfConceptModalOverlay"
+      class="nd-wf-popup-overlay"
+      hidden
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="wfPopupOneLiner"
+      title="Tap anywhere to return"
+    >
+      <div id="wfConceptModalCard" tabindex="-1" class="nd-wf-popup-card">
+        <div id="wfPopupTopIconHost" class="nd-wf-popup-top-icon" aria-hidden="true"></div>
+        <div class="nd-wf-popup-stage-wrap">
+          <svg
+            id="wfConceptStageSvg"
+            viewBox="0 0 320 224"
+            class="nd-wf-popup-stage-svg"
+            role="img"
+            aria-label="Animated visual explanation"
+          ></svg>
+        </div>
+        <p id="wfPopupOneLiner" class="nd-wf-popup-caption">
+          Plug in headphones so only your clean audio enters the mic.
+        </p>
+      </div>
+    </div>
+  </main>
 
   <!-- Share Mix Modal (Includes Two-Tier Cloud Privacy & Unlisted Capability Links) -->
   <div class="modal-backdrop hidden" id="shareModal">
@@ -876,31 +1185,34 @@
     </div>
   </div>
 
-  <!-- Unified File Dialog (Tabs: Open | Local Save | Cloud Save) -->
+  <!-- Unified Files And Settings Dialog (Tabs: Open | Local Save | Cloud Save | Project | Account) -->
   <dialog id="fileDialog" class="export-dialog file-dialog" closedby="any" aria-labelledby="fileDialogTitle">
     <div class="export-dialog-card">
       <div class="modal-header">
         <h1 id="fileDialogTitle" class="export-dialog-heading">
           <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="color:var(--accent-cyan);">
-            <path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
+            <path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/>
           </svg>
-          <span>File</span>
+          <span>Files And Settings</span>
         </h1>
         <div class="modal-header-right-controls">
+          <span class="version-badge" id="appVersionBadge" title="NANOdaw Build Version">a2</span>
           <button type="button" class="btn-discreet-modal-log" data-download-diag-log="file_dialog" title="Download Diagnostic JSON Log" aria-label="Download diagnostic log">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
             </svg>
           </button>
-          <button type="button" class="btn-close-modal" id="btnCloseFileDialog" aria-label="Close File dialog">&times;</button>
+          <button type="button" class="btn-close-modal" id="btnCloseFileDialog" aria-label="Close Files And Settings dialog">&times;</button>
         </div>
       </div>
 
-      <!-- Accessible Three-Tab Switcher: Open | Local Save | Cloud Save -->
-      <div class="file-tablist" role="tablist" aria-label="File actions">
+      <!-- Accessible Five-Tab Switcher: Open | Local Save | Cloud Save | Project | Account -->
+      <div class="file-tablist file-settings-tablist" role="tablist" aria-label="Files And Settings sections">
         <button type="button" role="tab" id="fileTabOpen" class="file-tab-btn" aria-selected="true">Open</button>
         <button type="button" role="tab" id="fileTabSave" class="file-tab-btn" aria-selected="false" tabindex="-1">Local Save</button>
         <button type="button" role="tab" id="fileTabCloudSave" class="file-tab-btn" aria-selected="false" tabindex="-1">Cloud Save</button>
+        <button type="button" role="tab" id="toolsTabControls" class="file-tab-btn" aria-selected="false" tabindex="-1">Project</button>
+        <button type="button" role="tab" id="toolsTabAccount" class="file-tab-btn" aria-selected="false" tabindex="-1">Account</button>
       </div>
 
       <!-- Tab Panel 1: Open -->
@@ -1225,6 +1537,362 @@
               </button>
             </div>
           </form>
+        </div>
+      </div>
+
+      <!-- Tab Panel 4: Project (Master Audio, Timing & Diagnostics; Timeline Zoom removed) -->
+      <div role="tabpanel" id="toolsPanelControls" aria-labelledby="toolsTabControls" hidden>
+        <div class="file-tabpanel-inner tools-overlay-body">
+          <!-- Master Volume -->
+          <div class="tools-row">
+            <label class="tools-row-label" for="overlayMasterVol">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/>
+              </svg>
+              Master Volume:
+            </label>
+            <div class="tools-fader-wrap">
+              <input type="range" class="slider-styled" id="overlayMasterVol" min="0" max="1.5" step="0.01" value="1.0" style="width: 140px;">
+              <span class="fader-val-text" id="overlayMasterVolVal">0.0 dB</span>
+            </div>
+          </div>
+
+          <!-- Loop Toggle -->
+          <div class="tools-row">
+            <label class="tools-row-label">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/>
+              </svg>
+              Loop Mode:
+            </label>
+            <button type="button" class="btn btn-secondary" id="overlayBtnLoop">Toggle Loop</button>
+          </div>
+
+          <!-- Pinch Feedback Runtime Toggle -->
+          <div class="tools-row">
+            <label class="tools-row-label">Pinch Feedback:</label>
+            <button type="button" class="btn btn-secondary" id="overlayBtnTogglePinchStretch" style="padding: 6px 12px; font-size: 11px;">
+              Waveform Stretch: ON
+            </button>
+          </div>
+
+          <div class="divider-text" style="margin: 10px 0 6px 0;">TIMING</div>
+
+          <!-- Inline Project Tempo, Tap Tempo & Time Signature -->
+          <div class="tools-timing-section" role="group" aria-label="Project timing settings">
+            <div class="wave-edit-tempo-row">
+              <div class="wave-edit-dialog-field" style="flex: 1; min-width: 0;">
+                <label for="overlayTempoBpmInput" class="wave-edit-dialog-label">Tempo (BPM)</label>
+                <input
+                  type="number"
+                  id="overlayTempoBpmInput"
+                  name="overlayTempoBpm"
+                  class="export-text-input wave-edit-mono-input tools-timing-input"
+                  min="30"
+                  max="260"
+                  step="1"
+                  value="120"
+                  inputmode="numeric"
+                  enterkeyhint="done"
+                >
+              </div>
+              <button type="button" class="wave-edit-tap-pad tools-tap-pad" id="btnOverlayTapTempoPad">
+                <span class="wave-edit-tap-title">TAP TEMPO</span>
+                <span class="wave-edit-tap-sub" id="overlayTapTempoSub">Tap 3+ times</span>
+              </button>
+            </div>
+
+            <div class="wave-edit-dialog-field">
+              <label for="overlaySigNumInput" class="wave-edit-dialog-label">Time Signature</label>
+              <div class="wave-edit-sig-row">
+                <input
+                  type="number"
+                  id="overlaySigNumInput"
+                  name="overlaySigNum"
+                  class="export-text-input wave-edit-mono-input wave-edit-sig-num tools-timing-input"
+                  min="1"
+                  max="12"
+                  step="1"
+                  value="4"
+                  inputmode="numeric"
+                  enterkeyhint="done"
+                  aria-label="Beats per measure"
+                >
+                <span class="wave-edit-sig-slash" aria-hidden="true">/</span>
+                <select
+                  id="overlaySigDenSelect"
+                  name="overlaySigDen"
+                  class="export-select wave-edit-mono-input wave-edit-sig-den tools-timing-input"
+                  aria-label="Beat unit"
+                >
+                  <option value="2">2</option>
+                  <option value="4" selected>4</option>
+                  <option value="8">8</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="divider-text" style="margin: 10px 0 6px 0;">DIAGNOSTICS &amp; PROFILING</div>
+
+          <div class="tools-row">
+            <span class="tools-row-label" id="tracingModeRowLabel">Tracing Mode:</span>
+            <button type="button" class="btn btn-secondary" id="overlayBtnToggleTracingMode" aria-labelledby="tracingModeRowLabel overlayBtnToggleTracingMode" style="padding: 6px 12px; font-size: 11px;">
+              Interactive
+            </button>
+          </div>
+
+          <div class="tools-actions-stack">
+            <button type="button" class="btn btn-primary" id="overlayBtnGetProfile" style="width: 100%; justify-content: center; padding: 10px; background: linear-gradient(135deg, #0284c7, #4f46e5); border: none; font-weight: 600; box-shadow: 0 2px 8px rgba(2, 132, 199, 0.3);">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
+              </svg>
+              Get Profile (<span id="profileEventCount">0</span> events)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab Panel 5: Account, Cloud Storage & Billing -->
+      <div role="tabpanel" id="toolsPanelAccount" aria-labelledby="toolsTabAccount" hidden>
+        <div class="file-tabpanel-inner account-panel-inner">
+          <div id="accountReturnPrompt" class="account-return-banner" role="status" aria-live="polite" hidden></div>
+
+          <!-- Signed-Out View -->
+          <div id="accountSignedOutView" class="account-section-stack">
+            <div class="account-pitch-card">
+              <div class="account-pitch-title">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="color:var(--accent-cyan);">
+                  <path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/>
+                </svg>
+                <span>NANOdaw Cloud</span>
+              </div>
+              <p class="account-pitch-sub">
+                150 MB free multitrack cloud storage with automatic <code>.v1</code>, <code>.v2</code> version backups.
+              </p>
+            </div>
+
+            <!-- Federated OAuth Providers -->
+            <div id="accountOAuthGroup" class="account-oauth-stack" hidden>
+              <button type="button" class="btn-oauth btn-oauth-google" id="btnAuthGoogle" hidden>
+                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#EA4335" d="M12 10.2v3.9h5.4c-.24 1.26-.97 2.33-2.06 3.05l3.33 2.58c1.94-1.79 3.06-4.43 3.06-7.55 0-.73-.07-1.43-.19-2.1H12z"/>
+                  <path fill="#34A853" d="M12 22c2.7 0 4.97-.9 6.63-2.42l-3.33-2.58c-.92.62-2.1.99-3.3.99-2.54 0-4.69-1.71-5.46-4.02H3.1v2.66A9.99 9.99 0 0 0 12 22z"/>
+                  <path fill="#FBBC05" d="M6.54 13.97A5.99 5.99 0 0 1 6.22 12c0-.68.12-1.35.32-1.97V7.37H3.1A9.99 9.99 0 0 0 2 12c0 1.61.39 3.14 1.1 4.63l3.44-2.66z"/>
+                  <path fill="#4285F4" d="M12 5.98c1.47 0 2.79.51 3.83 1.5l2.87-2.87C16.96 2.98 14.7 2 12 2A9.99 9.99 0 0 0 3.1 7.37l3.44 2.66C7.31 7.69 9.46 5.98 12 5.98z"/>
+                </svg>
+                <span>Continue with Google</span>
+              </button>
+              <button type="button" class="btn-oauth btn-oauth-facebook" id="btnAuthFacebook" hidden>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="#1877F2" aria-hidden="true">
+                  <path d="M22 12a10 10 0 1 0-11.56 9.88v-6.99H7.9V12h2.54V9.8c0-2.5 1.49-3.89 3.78-3.89 1.09 0 2.24.2 2.24.2v2.46H15.2c-1.24 0-1.63.77-1.63 1.56V12h2.77l-.44 2.89h-2.33v6.99A10 10 0 0 0 22 12z"/>
+                </svg>
+                <span>Continue with Facebook</span>
+              </button>
+              <div class="divider-text" id="accountOAuthDivider">OR</div>
+            </div>
+
+            <div class="account-auth-mode-pills" id="accountAuthModePills" role="group" aria-label="Email authentication mode">
+              <button type="button" class="account-mode-pill active" id="btnAuthModeLogin" aria-pressed="true">Sign In</button>
+              <button type="button" class="account-mode-pill" id="btnAuthModeRegister" aria-pressed="false">Create Account</button>
+            </div>
+
+            <form id="authSignInForm" class="account-auth-form">
+              <div class="account-field">
+                <label for="authLoginEmail" class="export-field-label">Email</label>
+                <input
+                  type="email"
+                  id="authLoginEmail"
+                  name="email"
+                  class="input-styled export-text-input"
+                  autocomplete="username"
+                  spellcheck="false"
+                  enterkeyhint="next"
+                  placeholder="you@example.com"
+                  required
+                >
+              </div>
+              <div class="account-field">
+                <label for="authLoginPassword" class="export-field-label">Password</label>
+                <div class="account-pw-wrap">
+                  <input
+                    type="password"
+                    id="authLoginPassword"
+                    name="password"
+                    class="input-styled export-text-input account-pw-input"
+                    autocomplete="current-password"
+                    enterkeyhint="done"
+                    required
+                  >
+                  <button type="button" class="btn-pw-toggle" id="btnToggleLoginPw" aria-label="Show password">Show</button>
+                </div>
+              </div>
+              <p id="authLoginError" class="export-field-error" role="alert" hidden></p>
+              <button type="submit" class="btn btn-primary export-submit-btn account-submit-btn" id="btnSubmitLogin">Sign In</button>
+              <div class="account-aux-links">
+                <button type="button" class="btn-link-subtle" id="btnShowForgotPw">Forgot password?</button>
+              </div>
+            </form>
+
+            <form id="authSignUpForm" class="account-auth-form" hidden>
+              <div class="account-field">
+                <label for="authRegName" class="export-field-label">Name <small style="font-weight:400; color:var(--text-muted);">(optional)</small></label>
+                <input
+                  type="text"
+                  id="authRegName"
+                  name="fullname"
+                  class="input-styled export-text-input"
+                  autocomplete="name"
+                  maxlength="80"
+                  enterkeyhint="next"
+                  placeholder="Alex"
+                >
+              </div>
+              <div class="account-field">
+                <label for="authRegEmail" class="export-field-label">Email</label>
+                <input
+                  type="email"
+                  id="authRegEmail"
+                  name="email"
+                  class="input-styled export-text-input"
+                  autocomplete="username"
+                  spellcheck="false"
+                  enterkeyhint="next"
+                  placeholder="you@example.com"
+                  required
+                >
+              </div>
+              <div class="account-field">
+                <label for="authRegPassword" class="export-field-label">Password <small style="font-weight:400; color:var(--text-muted);">(8+ characters)</small></label>
+                <div class="account-pw-wrap">
+                  <input
+                    type="password"
+                    id="authRegPassword"
+                    name="new-password"
+                    class="input-styled export-text-input account-pw-input"
+                    autocomplete="new-password"
+                    minlength="8"
+                    maxlength="128"
+                    enterkeyhint="done"
+                    required
+                  >
+                  <button type="button" class="btn-pw-toggle" id="btnToggleRegPw" aria-label="Show password">Show</button>
+                </div>
+              </div>
+              <p id="authRegError" class="export-field-error" role="alert" hidden></p>
+              <button type="submit" class="btn btn-primary export-submit-btn account-submit-btn" id="btnSubmitRegister">Create Account</button>
+            </form>
+
+            <form id="authForgotForm" class="account-auth-form" hidden>
+              <div class="account-field">
+                <label for="authForgotEmail" class="export-field-label">Account Email</label>
+                <input
+                  type="email"
+                  id="authForgotEmail"
+                  name="email"
+                  class="input-styled export-text-input"
+                  autocomplete="username"
+                  spellcheck="false"
+                  enterkeyhint="done"
+                  placeholder="you@example.com"
+                  required
+                >
+              </div>
+              <p id="authForgotNotice" class="account-inline-notice" role="status" hidden></p>
+              <button type="submit" class="btn btn-primary export-submit-btn account-submit-btn" id="btnSubmitForgot">Send Reset Link</button>
+              <div class="account-aux-links">
+                <button type="button" class="btn-link-subtle" id="btnBackToLogin">Back to Sign In</button>
+              </div>
+            </form>
+
+            <form id="authResetForm" class="account-auth-form" hidden>
+              <div class="account-field">
+                <label for="authResetPassword" class="export-field-label">New Password <small style="font-weight:400; color:var(--text-muted);">(8+ characters)</small></label>
+                <div class="account-pw-wrap">
+                  <input
+                    type="password"
+                    id="authResetPassword"
+                    name="new-password"
+                    class="input-styled export-text-input account-pw-input"
+                    autocomplete="new-password"
+                    minlength="8"
+                    maxlength="128"
+                    enterkeyhint="done"
+                    required
+                  >
+                  <button type="button" class="btn-pw-toggle" id="btnToggleResetPw" aria-label="Show password">Show</button>
+                </div>
+              </div>
+              <p id="authResetError" class="export-field-error" role="alert" hidden></p>
+              <button type="submit" class="btn btn-primary export-submit-btn account-submit-btn" id="btnSubmitReset">Save New Password</button>
+            </form>
+          </div>
+
+          <!-- Signed-In View -->
+          <div id="accountSignedInView" class="account-section-stack" hidden>
+            <div class="account-profile-card">
+              <div class="account-profile-main">
+                <div class="account-avatar" id="accountAvatarInitial">A</div>
+                <div class="account-profile-text">
+                  <div class="account-name-row">
+                    <span class="account-display-name" id="accountDisplayName">User</span>
+                    <span class="account-plan-pill" id="accountPlanPill">Free Tier</span>
+                  </div>
+                  <div class="account-email-text" id="accountEmailText">user@example.com</div>
+                  <div class="account-verify-row">
+                    <span class="account-verify-badge" id="accountVerifyBadge">Verified</span>
+                    <button type="button" class="btn-link-subtle" id="btnResendVerification" hidden>Verify email</button>
+                  </div>
+                </div>
+              </div>
+              <button type="button" class="btn btn-secondary account-signout-btn" id="btnAuthLogout">Sign Out</button>
+            </div>
+
+            <button type="button" class="btn account-admin-btn" id="btnOpenAdminConsole" hidden>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/>
+              </svg>
+              <span>Open Founder Admin Console</span>
+            </button>
+
+            <div class="account-info-card">
+              <div class="account-card-header">
+                <span class="account-card-label">CLOUD STORAGE</span>
+                <span class="account-card-metric" id="accountStorageSummaryText">0.0 MB / 150.0 MB</span>
+              </div>
+              <div class="account-quota-track" role="progressbar" id="accountQuotaProgressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Cloud storage usage">
+                <div class="account-quota-fill" id="accountQuotaBarFill" style="width: 0%;"></div>
+              </div>
+              <div class="account-storage-breakdown" id="accountStorageBreakdown">
+                Active: 0.0 MB (0) &middot; Backups (.v1&hellip;): 0.0 MB (0)
+              </div>
+              <div class="account-storage-footer">
+                <span class="account-tier-hint" id="accountTierHintText">Up to 10 min/track on Free Tier</span>
+                <button type="button" class="btn btn-secondary account-mini-btn" id="btnAccountManageProjects">Manage Files&hellip;</button>
+              </div>
+            </div>
+
+            <div class="account-info-card">
+              <div class="account-card-header">
+                <span class="account-card-label">PREPAID AUDIO CREDITS</span>
+                <span class="account-wallet-balance" id="accountWalletBalanceText">$0.00</span>
+              </div>
+              <p class="account-billing-note" id="accountBillingRateNote">
+                First 150 MB always free &middot; $0.05/GB-month above 150 MB (no fixed subscriptions).
+              </p>
+
+              <div id="accountBillingComingSoonBox" class="account-beta-billing-box">
+                <strong>Free Beta Tier Active:</strong> 150 MB cloud storage is included free. Prepaid wallet top-ups (PayPal, PayPay, Apple/Google Pay) will open soon.
+              </div>
+
+              <details class="account-ledger-details" id="accountLedgerDetails">
+                <summary class="account-ledger-summary">Credit &amp; Usage History</summary>
+                <div class="account-ledger-list" id="accountLedgerList">
+                  <div class="account-ledger-empty">No credit transactions yet.</div>
+                </div>
+              </details>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -1650,17 +2318,18 @@
     </div>
   </dialog>
 
-  <!-- Pencil Edit & Markers Launcher Dialog (v99) -->
+  <!-- Add Marker Dialog -->
   <dialog id="editLauncherDialog" class="confirm-dialog wave-edit-dialog" closedby="any" aria-labelledby="editLauncherTitle">
     <div class="confirm-dialog-card wave-edit-dialog-card">
       <div class="wave-edit-dialog-header">
         <h3 id="editLauncherTitle" class="wave-edit-dialog-title">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="#38bdf8" aria-hidden="true">
-            <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1.003 1.003 0 0 0 0-1.42l-2.34-2.34a1.003 1.003 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.84-1.82z"/>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 3v18"/>
+            <path d="M5 4h11l-2.5 4L16 12H5" fill="rgba(56, 189, 248, 0.25)"/>
           </svg>
-          <span>Edit &amp; Markers</span>
+          <span>Add Marker</span>
         </h3>
-        <button type="button" class="btn-close-modal" id="btnCloseEditLauncher" aria-label="Close Edit and Markers dialog">&times;</button>
+        <button type="button" class="btn-close-modal" id="btnCloseEditLauncher" aria-label="Close Add Marker dialog">&times;</button>
       </div>
 
       <div class="wave-edit-dialog-field">
@@ -1668,16 +2337,10 @@
           Add Marker at Playhead (<span id="launcherPlayheadTime">00:00.000</span>)
         </label>
         <div class="wave-edit-inline-row">
-          <input type="text" id="editLauncherMarkerName" class="export-text-input" placeholder="Marker 1" autocomplete="off">
-          <button type="button" class="wave-edit-btn" id="btnLauncherAddMarker">+ Marker</button>
+          <input type="text" id="editLauncherMarkerName" class="export-text-input" placeholder="Marker 1" autocomplete="off" enterkeyhint="done">
+          <button type="button" class="wave-edit-btn wave-edit-btn-done" id="btnLauncherAddMarker">+ Marker</button>
         </div>
       </div>
-
-      <div class="wave-edit-or-divider" aria-hidden="true"><span>OR</span></div>
-
-      <button type="button" class="wave-edit-btn wave-edit-btn-done wave-edit-enter-btn" id="btnEnterWaveEditMode">
-        Enter Wave Editing Mode
-      </button>
     </div>
   </dialog>
 
@@ -1918,28 +2581,28 @@
 
   <!-- Script Modules -->
   <script src="js/lame.min.js"></script>
-  <script src="js/flac-codec.js?v=b9"></script>
-  <script src="js/project-bundle.js?v=b9"></script>
-  <script src="js/profiler.js?v=b9"></script>
-  <script src="js/mp3-decoder.js?v=b9"></script>
-  <script src="js/state-manager.js?v=b9"></script>
-  <script src="js/waveform-cache.js?v=b9"></script>
-  <script src="js/audio-engine.js?v=b9"></script>
-  <script src="js/timeline-ui.js?v=b9"></script>
-  <script src="js/cloud-client.js?v=b9"></script>
-  <script src="js/app.js?v=b9"></script>
+  <script src="js/flac-codec.js?v=a2"></script>
+  <script src="js/project-bundle.js?v=a2"></script>
+  <script src="js/profiler.js?v=a2"></script>
+  <script src="js/mp3-decoder.js?v=a2"></script>
+  <script src="js/state-manager.js?v=a2"></script>
+  <script src="js/waveform-cache.js?v=a2"></script>
+  <script src="js/audio-engine.js?v=a2"></script>
+  <script src="js/timeline-ui.js?v=a2"></script>
+  <script src="js/cloud-client.js?v=a2"></script>
+  <script src="js/app.js?v=a2"></script>
   <script>
     (function () {
-      if (window.__NANODAW_APP_VER === 'b9') return;
+      if (window.__NANODAW_APP_VER === 'a2') return;
       try {
-        if (sessionStorage.getItem('nanodaw_sw_heal_b9')) return;
-        sessionStorage.setItem('nanodaw_sw_heal_b9', '1');
+        if (sessionStorage.getItem('nanodaw_sw_heal_a2')) return;
+        sessionStorage.setItem('nanodaw_sw_heal_a2', '1');
       } catch (_) {}
       var tasks = [];
       if ('caches' in window) {
         tasks.push(caches.keys().then(function (ks) {
           return Promise.all(ks.filter(function (k) {
-            return k.indexOf('nanodaw-shell-') === 0 && k !== 'nanodaw-shell-b9';
+            return k.indexOf('nanodaw-shell-') === 0 && k !== 'nanodaw-shell-a2';
           }).map(function (k) { return caches.delete(k); }));
         }).catch(function () {}));
       }
