@@ -4,7 +4,7 @@
  * native OS sharing, and toast notifications.
  */
 
-window.__NANODAW_APP_VER = 'a2';
+window.__NANODAW_APP_VER = 'a3';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const state = new StateManager();
@@ -1705,7 +1705,50 @@ document.addEventListener('DOMContentLoaded', async () => {
   const singleMetronomeVolume = document.getElementById('singleMetronomeVolume');
   const startRecBtnWrap = document.getElementById('startRecBtnWrap');
   const btnStartRecordingAction = document.getElementById('btnStartRecordingAction');
+  const btnStartPracticeAction = document.getElementById('btnStartPracticeAction');
   const guideTrackEmptyHintPopup = document.getElementById('guideTrackEmptyHintPopup');
+
+  // Compact Zero-Scroll Record Deck & Floating Gear Popover Controls
+  const btnModeBeatSync = document.getElementById('btnModeBeatSync');
+  const btnModeFreeRec = document.getElementById('btnModeFreeRec');
+  const srcBtnClick = document.getElementById('srcBtnClick');
+  const srcBtnGuide = document.getElementById('srcBtnGuide');
+  const btnRecTapBpm = document.getElementById('btnRecTapBpm');
+  const btnFreeRecTapBpm = document.getElementById('btnFreeRecTapBpm');
+  const btnFreeRecClickToggle = document.getElementById('btnFreeRecClickToggle');
+  const btnRecGear = document.getElementById('btnRecGear');
+  const btnRecGearFree = document.getElementById('btnRecGearFree');
+  const recGearPopover = document.getElementById('recGearPopover');
+  const btnCloseGearPopover = document.getElementById('btnCloseGearPopover');
+
+  // Retake / New Track Pill Controls
+  const recRetakeBar = document.getElementById('recRetakeBar');
+  const recRetakeNewView = document.getElementById('recRetakeNewView');
+  const recRetakePill = document.getElementById('recRetakePill');
+  const btnArmRetakeSelected = document.getElementById('btnArmRetakeSelected');
+  const btnClearRetakeMode = document.getElementById('btnClearRetakeMode');
+  const recRetakeCandidateName = document.getElementById('recRetakeCandidateName');
+  const recRetakeActiveName = document.getElementById('recRetakeActiveName');
+
+  // Full-Screen Matchbox Countdown & Gamified Practice Overlay Controls
+  const matchboxSyncOverlay = document.getElementById('matchboxSyncOverlay');
+  const mbPhaseDot = document.getElementById('mbPhaseDot');
+  const mbPhaseWord = document.getElementById('mbPhaseWord');
+  const mbPracticeBadge = document.getElementById('mbPracticeBadge');
+  const btnMatchboxCancel = document.getElementById('btnMatchboxCancel');
+  const matchboxStageSvg = document.getElementById('matchboxStageSvg');
+  const practiceScoreCard = document.getElementById('practiceScoreCard');
+  const practiceScoreHeadline = document.getElementById('practiceScoreHeadline');
+  const practiceScoreSub = document.getElementById('practiceScoreSub');
+  const btnPracticeRecordNow = document.getElementById('btnPracticeRecordNow');
+  const btnPracticeAgain = document.getElementById('btnPracticeAgain');
+  const btnPracticeBackSetup = document.getElementById('btnPracticeBackSetup');
+
+  let isPracticeSession = false;
+  let retakeTargetTrackId = null;
+  let activeRetakeMuteRestore = null;
+  let matchboxRafId = null;
+  let matchboxIdleScoreSession = null;
 
   // Metronome Tab Elements
   const tabBtnRecord = document.getElementById('tabBtnRecord');
@@ -2093,30 +2136,33 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     recordChannelSelect.innerHTML = '';
 
-    // 1. Individual discrete mono streams: Input 1 (Mono), Input 2 (Mono), ..., Input N (Mono)
+    // 1. Individual discrete mono streams: 1ch (single-channel devices) or In 1..N (multi-channel interfaces)
     for (let c = 0; c < totalCh; c++) {
       const opt = document.createElement('option');
       opt.value = `mono:${c}`;
       const hwNum = baseNum + c;
-      opt.textContent = `Input ${hwNum} (Mono)`;
+      opt.textContent = totalCh === 1 ? '1ch' : `In ${hwNum}`;
+      opt.title = `Input ${hwNum} (Mono)`;
       recordChannelSelect.appendChild(opt);
     }
 
-    // 2. Paired stereo streams: Stereo 1/2 (1 = L, 2 = R), Stereo 3/4 (3 = L, 4 = R), ...
+    // 2. Paired stereo streams: 1+2 St, 3+4 St, ...
     if (totalCh >= 2) {
       for (let c = 0; c + 1 < totalCh; c += 2) {
         const opt = document.createElement('option');
         opt.value = `stereo:${c}:${c + 1}`;
         const hwL = baseNum + c;
         const hwR = baseNum + c + 1;
-        opt.textContent = `Stereo ${hwL}/${hwR} (${hwL} = L, ${hwR} = R)`;
+        opt.textContent = `${hwL}+${hwR} St`;
+        opt.title = `Stereo ${hwL}/${hwR} (${hwL} = L, ${hwR} = R)`;
         recordChannelSelect.appendChild(opt);
       }
 
       // 3. Smart auto-detect option for quick plug-and-play mono capture
       const autoOpt = document.createElement('option');
       autoOpt.value = 'auto';
-      autoOpt.textContent = 'Auto-Detect Active Input (Mono)';
+      autoOpt.textContent = 'Auto';
+      autoOpt.title = 'Auto-Detect Active Input (Mono)';
       recordChannelSelect.appendChild(autoOpt);
     }
 
@@ -4438,28 +4484,145 @@ document.addEventListener('DOMContentLoaded', async () => {
     return isGuideTrackRequirementMet();
   }
 
+  function setGearPopoverOpen(nextOpen) {
+    const open = Boolean(nextOpen);
+    if (recGearPopover) recGearPopover.hidden = !open;
+    if (btnRecGear) btnRecGear.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (btnRecGearFree) btnRecGearFree.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+
+  function getRetakeEligibleTrack() {
+    if (!audio || !Array.isArray(audio.tracks) || audio.tracks.length === 0) return null;
+    const isSync = record2PassSync ? record2PassSync.checked : true;
+    const isGuide = isSync && Boolean(guideModeTrack && guideModeTrack.checked);
+    const activeGuideIdx = isGuide && syncGuideTrackSelect && syncGuideTrackSelect.value !== ''
+      ? parseInt(syncGuideTrackSelect.value, 10)
+      : -1;
+
+    const isEligibleAt = (idx) => {
+      if (!Number.isInteger(idx) || idx < 0 || idx >= audio.tracks.length) return false;
+      if (idx === activeGuideIdx) return false;
+      const t = audio.tracks[idx];
+      const pt = state.project?.tracks?.[idx];
+      if (!t) return false;
+      if (t.isMetronome || t.isGeneratedMetronome || pt?.isMetronome || pt?.isGeneratedMetronome) return false;
+      return Boolean(t.trackId);
+    };
+
+    if (retakeTargetTrackId) {
+      const armedIdx = audio.tracks.findIndex((t) => t && t.trackId === retakeTargetTrackId);
+      if (isEligibleAt(armedIdx)) {
+        return { index: armedIdx, track: audio.tracks[armedIdx], armed: true };
+      }
+      retakeTargetTrackId = null;
+    }
+
+    const selIdx = Number(state.selectedTrackIndex);
+    if (isEligibleAt(selIdx)) {
+      return { index: selIdx, track: audio.tracks[selIdx], armed: false };
+    }
+    for (let i = audio.tracks.length - 1; i >= 0; i--) {
+      if (isEligibleAt(i)) {
+        return { index: i, track: audio.tracks[i], armed: false };
+      }
+    }
+    return null;
+  }
+
+  function syncRetakeModalUI() {
+    if (!recRetakeBar) return;
+    const info = getRetakeEligibleTrack();
+    if (!info) {
+      retakeTargetTrackId = null;
+      recRetakeBar.hidden = true;
+      return;
+    }
+    recRetakeBar.hidden = false;
+    const displayName = info.track.name || `Track ${info.index + 1}`;
+    if (recRetakeCandidateName) recRetakeCandidateName.textContent = displayName;
+    if (recRetakeActiveName) recRetakeActiveName.textContent = displayName;
+    if (recRetakeNewView) recRetakeNewView.hidden = info.armed;
+    if (recRetakePill) recRetakePill.hidden = !info.armed;
+  }
+
+  if (btnArmRetakeSelected) {
+    btnArmRetakeSelected.addEventListener('click', () => {
+      const info = getRetakeEligibleTrack();
+      if (info && info.track && info.track.trackId) {
+        retakeTargetTrackId = info.track.trackId;
+        syncRetakeModalUI();
+        syncStartRecordingButtonState();
+      }
+    });
+  }
+  if (btnClearRetakeMode) {
+    btnClearRetakeMode.addEventListener('click', () => {
+      retakeTargetTrackId = null;
+      syncRetakeModalUI();
+      syncStartRecordingButtonState();
+    });
+  }
+
+  function applyRetakePlaybackMuteIfArmed() {
+    restoreRetakePlaybackMute();
+    if (isPracticeSession || !retakeTargetTrackId || !Array.isArray(audio.tracks)) return;
+    const idx = audio.tracks.findIndex((t) => t && t.trackId === retakeTargetTrackId);
+    if (idx < 0 || !state.tracksState || !state.tracksState[idx]) return;
+    const wasMuted = Boolean(state.tracksState[idx].mute);
+    activeRetakeMuteRestore = { trackId: retakeTargetTrackId, wasMuted };
+    if (!wasMuted) {
+      state.toggleTrackMute(idx);
+    }
+  }
+
+  function restoreRetakePlaybackMute() {
+    if (!activeRetakeMuteRestore) return;
+    const { trackId, wasMuted } = activeRetakeMuteRestore;
+    activeRetakeMuteRestore = null;
+    if (!Array.isArray(audio.tracks)) return;
+    const idx = audio.tracks.findIndex((t) => t && t.trackId === trackId);
+    if (idx >= 0 && state.tracksState && state.tracksState[idx]) {
+      const curMuted = Boolean(state.tracksState[idx].mute);
+      if (curMuted !== wasMuted) {
+        state.toggleTrackMute(idx);
+      }
+    }
+  }
+
   function syncStartRecordingButtonState() {
     if (!btnStartRecordingAction || isRecording || isRecordingStarting) return;
     const engineReady = isRecordDialogEngineReady();
     const guideOk = isGuideTrackRequirementMet();
     const atLimit = isPlayheadAtMaxRecordingLimit();
+    const isSyncOn = record2PassSync ? record2PassSync.checked : true;
     const canStart = !isProcessingTake && !atLimit && engineReady && guideOk;
     btnStartRecordingAction.disabled = !canStart;
     btnStartRecordingAction.setAttribute('aria-busy', (!engineReady || isProcessingTake) ? 'true' : 'false');
-    btnStartRecordingAction.textContent = (engineReady && !isProcessingTake) ? 'Start Recording' : '⏳ Start Recording';
-    if (canStart) {
-      btnStartRecordingAction.title = '';
-    } else if (isProcessingTake) {
-      btnStartRecordingAction.title = 'Finalizing previous recording...';
+    const isRetaking = Boolean(retakeTargetTrackId && getRetakeEligibleTrack()?.armed);
+    const readyLabel = isRetaking ? '● Replace Track' : '● Start Recording';
+    btnStartRecordingAction.textContent = (engineReady && !isProcessingTake) ? readyLabel : '⏳ Start Recording';
+
+    let blockReason = '';
+    if (isProcessingTake) {
+      blockReason = 'Finalizing previous recording...';
     } else if (atLimit) {
       const maxMins = Math.round(((audio && audio.maxSupportedDurationSec) || 3600) / 60);
-      btnStartRecordingAction.title = `Playhead is at the maximum ${maxMins}:00 length — rewind or seek earlier to record`;
+      blockReason = `Playhead is at the maximum ${maxMins}:00 length — rewind or seek earlier to record`;
     } else if (micPermissionState === 'denied') {
-      btnStartRecordingAction.title = 'Microphone permission is denied — allow microphone access first';
+      blockReason = 'Microphone permission is denied — allow microphone access first';
     } else if (!engineReady) {
-      btnStartRecordingAction.title = 'Initializing playback and recording engine...';
-    } else {
-      btnStartRecordingAction.title = 'Select or generate a Guide Track first, or choose Metronome Synth Beats';
+      blockReason = 'Initializing playback and recording engine...';
+    } else if (!guideOk) {
+      blockReason = 'Select or generate a Guide Track first, or choose Click';
+    }
+    btnStartRecordingAction.title = canStart ? '' : blockReason;
+
+    if (btnStartPracticeAction) {
+      const canPractice = canStart && isSyncOn;
+      btnStartPracticeAction.disabled = !canPractice;
+      btnStartPracticeAction.title = canPractice
+        ? 'Gamified Sync Practice: Listen, Clap, Sing (checks sync & headphone bleed)'
+        : (!isSyncOn ? 'Select Beat Sync to run sync & bleed practice' : blockReason);
     }
   }
 
@@ -4554,10 +4717,27 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (container2PassSync) container2PassSync.style.display = isNanodawSync ? 'flex' : 'none';
     if (containerSinglePass) containerSinglePass.style.display = isNanodawSync ? 'none' : 'flex';
 
+    if (btnModeBeatSync) {
+      btnModeBeatSync.classList.toggle('is-beat-sync', isNanodawSync);
+      btnModeBeatSync.setAttribute('aria-pressed', isNanodawSync ? 'true' : 'false');
+    }
+    if (btnModeFreeRec) {
+      btnModeFreeRec.classList.toggle('is-free-rec', !isNanodawSync);
+      btnModeFreeRec.setAttribute('aria-pressed', !isNanodawSync ? 'true' : 'false');
+    }
+
     if (isNanodawSync) {
       const isSynth = guideModeSynth ? guideModeSynth.checked : true;
-      if (guideSynthSubOptions) guideSynthSubOptions.style.display = isSynth ? 'flex' : 'none';
+      if (guideSynthSubOptions) guideSynthSubOptions.style.display = isSynth ? 'inline-flex' : 'none';
       if (guideTrackSubOptions) guideTrackSubOptions.style.display = isSynth ? 'none' : 'flex';
+      if (srcBtnClick) {
+        srcBtnClick.classList.toggle('is-active', isSynth);
+        srcBtnClick.setAttribute('aria-pressed', isSynth ? 'true' : 'false');
+      }
+      if (srcBtnGuide) {
+        srcBtnGuide.classList.toggle('is-active', !isSynth);
+        srcBtnGuide.setAttribute('aria-pressed', !isSynth ? 'true' : 'false');
+      }
       if (isSynth) {
         hideGuideTrackEmptyHintPopup(true);
       }
@@ -4568,8 +4748,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     } else {
       hideGuideTrackEmptyHintPopup(true);
       const isSingleMetro = singleMetronomeOn ? singleMetronomeOn.checked : false;
-      if (singleMetronomeSubOptions) singleMetronomeSubOptions.style.display = isSingleMetro ? 'flex' : 'none';
+      if (btnFreeRecClickToggle) {
+        btnFreeRecClickToggle.setAttribute('aria-pressed', isSingleMetro ? 'true' : 'false');
+        btnFreeRecClickToggle.textContent = isSingleMetro ? 'Click: ON' : 'Click: OFF';
+      }
+      if (singleMetronomeSubOptions) {
+        singleMetronomeSubOptions.style.display = 'inline-flex';
+        singleMetronomeSubOptions.style.opacity = isSingleMetro ? '1' : '0.55';
+      }
     }
+    syncRetakeModalUI();
     if (typeof refreshPeakTriangleShades === 'function') {
       refreshPeakTriangleShades();
     }
@@ -4579,42 +4767,130 @@ document.addEventListener('DOMContentLoaded', async () => {
     syncStartRecordingButtonState();
   }
 
+  // Wire compact segmented switches, Tap Tempo, and floating Gear popover inside #recordSetupModal
+  if (btnModeBeatSync && record2PassSync) {
+    btnModeBeatSync.addEventListener('click', () => {
+      if (!record2PassSync.checked) {
+        record2PassSync.checked = true;
+        updateRecordModalToggles();
+      }
+    });
+  }
+  if (btnModeFreeRec && record2PassSync) {
+    btnModeFreeRec.addEventListener('click', () => {
+      if (record2PassSync.checked) {
+        record2PassSync.checked = false;
+        updateRecordModalToggles();
+      }
+    });
+  }
+  if (srcBtnClick && guideModeSynth && guideModeTrack) {
+    srcBtnClick.addEventListener('click', () => {
+      guideModeSynth.checked = true;
+      guideModeTrack.checked = false;
+      updateRecordModalToggles();
+    });
+  }
+  if (srcBtnGuide && guideModeSynth && guideModeTrack) {
+    srcBtnGuide.addEventListener('click', () => {
+      guideModeTrack.checked = true;
+      guideModeSynth.checked = false;
+      updateRecordModalToggles();
+      if (hasOnlyNoneGuideOption()) {
+        showGuideTrackEmptyHintPopup();
+      }
+    });
+  }
+  if (btnFreeRecClickToggle && singleMetronomeOn) {
+    btnFreeRecClickToggle.addEventListener('click', () => {
+      singleMetronomeOn.checked = !singleMetronomeOn.checked;
+      updateRecordModalToggles();
+    });
+  }
+  if (syncMetronomeVolume && singleMetronomeVolume) {
+    syncMetronomeVolume.addEventListener('input', () => {
+      singleMetronomeVolume.value = syncMetronomeVolume.value;
+    });
+    syncMetronomeVolume.addEventListener('change', () => {
+      singleMetronomeVolume.value = syncMetronomeVolume.value;
+    });
+  }
+
+  const recTapStamps = [];
+  function handleRecordDialogTapTempo() {
+    const now = performance.now();
+    if (recTapStamps.length > 0 && now - recTapStamps[recTapStamps.length - 1] > 2200) {
+      recTapStamps.length = 0;
+    }
+    recTapStamps.push(now);
+    if (recTapStamps.length > 6) recTapStamps.shift();
+    if (recTapStamps.length >= 2) {
+      const avgMs = (recTapStamps[recTapStamps.length - 1] - recTapStamps[0]) / (recTapStamps.length - 1);
+      const nextBpm = Math.max(30, Math.min(260, Math.round(60000 / Math.max(1, avgMs))));
+      state.setProjectTempoAndMeter(nextBpm);
+      if (syncSynthTempo) syncSynthTempo.value = String(nextBpm);
+      if (singleMetronomeTempo) singleMetronomeTempo.value = String(nextBpm);
+      if (metroTempo) metroTempo.value = String(nextBpm);
+    }
+  }
+  if (btnRecTapBpm) btnRecTapBpm.addEventListener('click', handleRecordDialogTapTempo);
+  if (btnFreeRecTapBpm) btnFreeRecTapBpm.addEventListener('click', handleRecordDialogTapTempo);
+
+  [btnRecGear, btnRecGearFree].forEach((gBtn) => {
+    if (!gBtn) return;
+    gBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      setGearPopoverOpen(Boolean(recGearPopover && recGearPopover.hidden));
+    });
+  });
+  if (btnCloseGearPopover) {
+    btnCloseGearPopover.addEventListener('click', () => setGearPopoverOpen(false));
+  }
+  document.addEventListener('pointerdown', (ev) => {
+    if (!recGearPopover || recGearPopover.hidden) return;
+    const t = ev.target;
+    if (recGearPopover.contains(t)) return;
+    if ((btnRecGear && btnRecGear.contains(t)) || (btnRecGearFree && btnRecGearFree.contains(t))) return;
+    setGearPopoverOpen(false);
+  });
+
   function switchRecordModalTab(tab) {
     activeRecordModalTab = tab;
     hideGuideTrackEmptyHintPopup(true);
+    setGearPopoverOpen(false);
     if (tab === 'metronome') {
       if (tabBtnRecord) {
-        tabBtnRecord.style.background = 'transparent';
-        tabBtnRecord.style.color = 'var(--text-secondary)';
+        tabBtnRecord.classList.remove('is-active-record');
+        tabBtnRecord.setAttribute('aria-selected', 'false');
       }
       if (tabBtnMetronome) {
-        tabBtnMetronome.style.background = '#38bdf8';
-        tabBtnMetronome.style.color = '#0f172a';
+        tabBtnMetronome.classList.add('is-active-metro');
+        tabBtnMetronome.setAttribute('aria-selected', 'true');
       }
       if (tabContentRecord) tabContentRecord.style.display = 'none';
       if (tabContentMetronome) tabContentMetronome.style.display = 'flex';
       if (recordTabFooterActions) recordTabFooterActions.style.display = 'none';
       if (metroTabFooterActions) metroTabFooterActions.style.display = 'flex';
       if (recordModalHeaderTitle) {
-        recordModalHeaderTitle.innerHTML = '<span style="display:inline-block; width:12px; height:12px; border-radius:50%; background:#38bdf8; box-shadow:0 0 8px #38bdf8;"></span> Metronome Track Generator';
+        recordModalHeaderTitle.textContent = 'Click Track Generator';
       }
       if (metroTrackName) metroTrackName.value = getNextAvailableMetronomeName();
       if (metroTempo) metroTempo.value = String(getAuthoritativeProjectTempo());
     } else {
       if (tabBtnRecord) {
-        tabBtnRecord.style.background = '#ef4444';
-        tabBtnRecord.style.color = '#fff';
+        tabBtnRecord.classList.add('is-active-record');
+        tabBtnRecord.setAttribute('aria-selected', 'true');
       }
       if (tabBtnMetronome) {
-        tabBtnMetronome.style.background = 'transparent';
-        tabBtnMetronome.style.color = 'var(--text-secondary)';
+        tabBtnMetronome.classList.remove('is-active-metro');
+        tabBtnMetronome.setAttribute('aria-selected', 'false');
       }
       if (tabContentRecord) tabContentRecord.style.display = 'flex';
       if (tabContentMetronome) tabContentMetronome.style.display = 'none';
       if (recordTabFooterActions) recordTabFooterActions.style.display = 'flex';
       if (metroTabFooterActions) metroTabFooterActions.style.display = 'none';
       if (recordModalHeaderTitle) {
-        recordModalHeaderTitle.innerHTML = '<span style="display:inline-block; width:12px; height:12px; border-radius:50%; background:#ef4444; box-shadow:0 0 8px #ef4444;"></span> Record / Metronome Setup';
+        recordModalHeaderTitle.textContent = 'Record and Click Track Setup';
       }
       updateRecordModalToggles();
     }
@@ -4837,6 +5113,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
       }
       syncStartRecordingButtonState();
+      syncRetakeModalUI();
     });
   }
 
@@ -4883,6 +5160,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   function closeRecordSetupModalCleanly(via = 'close') {
     recDiag('REC_MODAL_CLOSED', { via });
     hideGuideTrackEmptyHintPopup(true);
+    setGearPopoverOpen(false);
     disarmVuPermBanner();
     invalidateDialogEngineReady();
     disposeReusableEnumeratedStream();
@@ -7758,6 +8036,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       recordingHUD.classList.add('hidden');
       recordingHUD.style.display = 'none';
     }
+    if (!options.keepMatchboxScoreOpen) {
+      hideMatchboxSyncOverlay();
+    }
     if (shouldCloseModal && recordSetupModal) {
       recordSetupModal.classList.add('hidden');
       recordSetupModal.style.display = 'none';
@@ -7766,6 +8047,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (btnRecord) btnRecord.classList.remove('recording');
     isRecording = false;
     isRecordingStarting = false;
+    if (!options.preservePracticeFlag) {
+      isPracticeSession = false;
+    }
     escapeDiscardArmedUntil = 0;
     recordingFlowEpoch++;
     recordingState = 'idle';
@@ -7794,19 +8078,24 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function cancelRecording(reason = 'user_cancelled') {
+    const wasPractice = isPracticeSession;
     recordingFlowEpoch++;
     isRecordingStarting = false;
     isRecording = false;
+    isPracticeSession = false;
     escapeDiscardArmedUntil = 0;
+    restoreRetakePlaybackMute();
+    hideMatchboxSyncOverlay();
     syncRecordingBusyFlag();
     recDiag('REC_CANCELLED', {
       reason,
+      wasPractice,
       recordingState,
       capturedSamples: totalPass2Samples,
       chunksTotal: recChunksReceivedTotal
     }, { level: 'warn', forcePersist: true });
     if (window.zoomProfiler && typeof window.zoomProfiler.endRecSession === 'function') {
-      window.zoomProfiler.endRecSession('cancelled', { reason, capturedSamples: totalPass2Samples });
+      window.zoomProfiler.endRecSession('cancelled', { reason, wasPractice, capturedSamples: totalPass2Samples });
     }
     stopLiveMetronome();
     clearActiveSyncTimers();
@@ -7825,7 +8114,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       releaseWakeLock();
     }
     timeline.render();
-    showToast('Recording cancelled', 'info');
+    showToast(wasPractice ? 'Practice cancelled' : 'Recording cancelled', 'info');
   }
 
   /**
@@ -7916,15 +8205,812 @@ document.addEventListener('DOMContentLoaded', async () => {
     return { ok: peaksTimelineSec.length === numBeats, peaksTimelineSec, tempo, dt, guideName, guideIsMetro: false };
   }
 
+  // =========================================================================
+  // LISTEN-PHASE SPEAKER-BLEED DETECTOR & FULL-SCREEN MATCHBOX COUNTDOWN STAGE
+  // =========================================================================
+
+  /**
+   * Detects whether "LISTEN" beats (beats 1 .. firstBeat - 1) bled from the device speaker
+   * into the recorded microphone buffer.
+   * Requires sharp percussive impulses (crest >= 2.15) at >= 2 listen beats sharing a
+   * consistent causal acoustic lag relative to the emitted listen beats (rejecting steady
+   * room hum and isolated accidental single handling bumps).
+   */
+  function detectListenWindowBleedFromPcm(pcm, sampleRate, expListenBufferSec, dt, userThreshLinear, listenWinEndSec) {
+    if (!pcm || pcm.length < 128 || !Array.isArray(expListenBufferSec) || expListenBufferSec.length === 0) {
+      return { bleedDetected: false, matchedBeats: 0, meanLagMs: null, maxPeakDb: -100, hits: [] };
+    }
+    const bleedFloor = Math.max(0.0075, Math.min((Number(userThreshLinear) || 0.063) * 0.60, 0.032));
+    const maxCausalLagSec = Math.min(0.62, Math.max(0.18, 0.88 * dt));
+    const safeEndSec = Number.isFinite(listenWinEndSec) ? listenWinEndSec : (pcm.length / sampleRate);
+    const hits = [];
+
+    for (let b = 0; b < expListenBufferSec.length; b++) {
+      const tEmit = expListenBufferSec[b];
+      if (!Number.isFinite(tEmit) || tEmit < -0.02) continue;
+      const winStartSec = Math.max(0, tEmit - 0.015);
+      const winEndSec = Math.min(safeEndSec, tEmit + maxCausalLagSec);
+      if (winEndSec <= winStartSec + 0.03) continue;
+      const s0 = Math.max(0, Math.round(winStartSec * sampleRate));
+      const s1 = Math.min(pcm.length, Math.round(winEndSec * sampleRate));
+      if (s1 <= s0 + 32) continue;
+
+      const pk = findTransientPeak(pcm, s0, s1);
+      if (pk.found && pk.peakAbs >= bleedFloor && pk.crest >= 2.15) {
+        const peakSec = pk.idx / sampleRate;
+        hits.push({
+          beatIdx: b,
+          peakSec: Number(peakSec.toFixed(4)),
+          lagSec: Number((peakSec - tEmit).toFixed(4)),
+          peakAbs: Number(pk.peakAbs.toFixed(5)),
+          crest: Number(pk.crest.toFixed(2))
+        });
+      }
+    }
+
+    const minRequiredCluster = expListenBufferSec.length >= 2 ? 2 : 1;
+    let bestCluster = [];
+    for (let i = 0; i < hits.length; i++) {
+      const anchorLag = hits[i].lagSec;
+      const cluster = hits.filter((h) => Math.abs(h.lagSec - anchorLag) <= 0.068);
+      if (cluster.length > bestCluster.length) {
+        bestCluster = cluster;
+      }
+    }
+
+    const maxClusterPeak = bestCluster.reduce((m, h) => Math.max(m, h.peakAbs), 0);
+    const strongEnough = maxClusterPeak >= Math.max(0.0125, (Number(userThreshLinear) || 0.063) * 0.48) || bestCluster.length >= 3;
+    const bleedDetected = bestCluster.length >= minRequiredCluster && strongEnough;
+    const meanLagMs = bestCluster.length > 0
+      ? Math.round((bestCluster.reduce((acc, h) => acc + h.lagSec, 0) / bestCluster.length) * 1000)
+      : null;
+    const maxPeakDb = maxClusterPeak > 1e-6 ? Number((20 * Math.log10(maxClusterPeak)).toFixed(1)) : -100;
+
+    return {
+      bleedDetected,
+      matchedBeats: bestCluster.length,
+      meanLagMs,
+      maxPeakDb,
+      hits: bestCluster
+    };
+  }
+  window.__nanodawDetectListenBleed = detectListenWindowBleedFromPcm;
+
+  function mbEaseOutCubic(x) {
+    const c = Math.max(0, Math.min(1, x));
+    return 1 - Math.pow(1 - c, 3);
+  }
+
+  function mbEaseOutBack(x) {
+    const c = Math.max(0, Math.min(1, x));
+    const k = 1.70158;
+    return 1 + (k + 1) * Math.pow(c - 1, 3) + k * Math.pow(c - 1, 2);
+  }
+
+  function getMatchXPositions(count) {
+    if (count === 4) return [86, 149, 211, 274];
+    if (count <= 1) return [180];
+    const xs = [];
+    const spanL = 78;
+    const spanR = 282;
+    for (let i = 0; i < count; i++) {
+      xs.push(Math.round(spanL + ((spanR - spanL) * i) / (count - 1)));
+    }
+    return xs;
+  }
+
+  function buildMatchFlameSvg(cx, cy, phaseSec, idx, scale = 1, opacity = 1) {
+    const sway = Math.sin(phaseSec * 13.5 + idx * 1.8) * 3.2;
+    const stretch = 1 + Math.sin(phaseSec * 19.0 + idx * 2.5) * 0.08;
+    return `
+      <g transform="translate(${cx.toFixed(1)}, ${cy.toFixed(1)}) scale(${scale.toFixed(3)}, ${(scale * stretch).toFixed(3)})" opacity="${opacity.toFixed(3)}">
+        <ellipse cx="0" cy="-16" rx="22" ry="28" fill="rgba(251, 146, 60, 0.22)"/>
+        <path
+          d="M 0 8 C -15 6 -19 -11 -11 -26 C -6 -35 ${(sway * 0.7).toFixed(1)} -43 ${sway.toFixed(1)} -52 C ${(6 + sway * 0.5).toFixed(1)} -41 13 -33 15 -22 C 19 -8 14 6 0 8 Z"
+          fill="url(#ndMatchOuterFlameGrad)"
+        />
+        <path
+          d="M 0 5 C -10 4 -12 -8 -7 -19 C -3 -27 ${(sway * 0.65).toFixed(1)} -33 ${(sway * 0.8).toFixed(1)} -39 C ${(4 + sway * 0.4).toFixed(1)} -31 9 -24 10 -16 C 12 -6 9 4 0 5 Z"
+          fill="#fbbf24"
+        />
+        <path
+          d="M 0 3 C -5.5 2 -6.5 -5 -3.5 -12 C -1.5 -17 ${(sway * 0.4).toFixed(1)} -21 ${(sway * 0.5).toFixed(1)} -25 C 3 -19 5.5 -14 5.5 -9 C 6 -3 4.5 2 0 3 Z"
+          fill="#fef9c3"
+        />
+      </g>
+    `;
+  }
+
+  function buildCarbonSmokeSvg(cx, cy, phaseSec, idx, smokeAge) {
+    const alpha = Math.min(1, Math.max(0.08, smokeAge) * 2.4);
+    const drift = (phaseSec * 26 + idx * 17) % 36;
+    const drift2 = (phaseSec * 26 + idx * 17 + 18) % 36;
+    const sway1 = Math.sin(phaseSec * 3.8 + idx * 1.4) * 7;
+    const sway2 = Math.cos(phaseSec * 3.2 + idx * 2.1) * 6;
+    const p1Alpha = Math.sin((drift / 36) * Math.PI) * 0.46 * alpha;
+    const p2Alpha = Math.sin((drift2 / 36) * Math.PI) * 0.38 * alpha;
+
+    return `
+      <g opacity="${alpha.toFixed(2)}">
+        <path
+          d="M ${cx} ${cy} C ${(cx - 9 + sway1 * 0.4).toFixed(1)} ${cy - 18}, ${(cx + 11 + sway1).toFixed(1)} ${cy - 38}, ${(cx - 4 + sway1 * 1.2).toFixed(1)} ${cy - 64}
+             C ${(cx - 12 + sway2).toFixed(1)} ${cy - 78}, ${(cx + 6 + sway1).toFixed(1)} ${cy - 92}, ${(cx + sway2).toFixed(1)} ${cy - 104}"
+          fill="none"
+          stroke="url(#ndSmokeWispGrad)"
+          stroke-width="4.2"
+          stroke-linecap="round"
+        />
+        <path
+          d="M ${cx + 2} ${cy - 4} C ${(cx + 10 + sway2 * 0.5).toFixed(1)} ${cy - 22}, ${(cx - 9 + sway2).toFixed(1)} ${cy - 44}, ${(cx + 5 + sway1 * 0.8).toFixed(1)} ${cy - 72}"
+          fill="none"
+          stroke="url(#ndSmokeWispGrad)"
+          stroke-width="2.4"
+          stroke-linecap="round"
+          opacity="0.72"
+        />
+        <circle cx="${(cx + sway1 * 0.7).toFixed(1)}" cy="${(cy - 16 - drift * 2.1).toFixed(1)}" r="${(5 + drift * 0.24).toFixed(1)}" fill="#94a3b8" opacity="${p1Alpha.toFixed(2)}"/>
+        <circle cx="${(cx - 3 + sway2 * 0.8).toFixed(1)}" cy="${(cy - 18 - drift2 * 2.1).toFixed(1)}" r="${(4.5 + drift2 * 0.26).toFixed(1)}" fill="#cbd5e1" opacity="${p2Alpha.toFixed(2)}"/>
+      </g>
+    `;
+  }
+
+  function buildFlamingMusicNoteSvg(t9, phaseSec) {
+    const c9 = Math.max(0, t9);
+    const popScale = c9 < 0.14
+      ? (0.58 + mbEaseOutBack(c9 / 0.14) * 0.46)
+      : (1.04 + c9 * 0.08);
+    const fadeOut = c9 <= 0.26
+      ? 1
+      : Math.max(0, 1 - ((c9 - 0.26) / 0.68));
+    const liftY = -Math.min(18, c9 * 20);
+    const flicker = Math.sin(phaseSec * 16) * 2.4;
+    if (fadeOut <= 0.005) return '';
+
+    return `
+      <g transform="translate(180, ${(100 + liftY).toFixed(1)}) scale(${popScale.toFixed(3)})" opacity="${fadeOut.toFixed(3)}">
+        <circle cx="0" cy="-4" r="58" fill="url(#ndFlameNoteAuraGrad)"/>
+        <path
+          d="M -26 36
+             C -44 34 -50 14 -36 1
+             C -27 -7 -17 -6 -13 -3
+             L -10 -44
+             C -10 -53 -3 -58 6 -60
+             L 30 -66
+             C 35 -75 ${(39 + flicker).toFixed(1)} -81 ${(42 + flicker).toFixed(1)} -88
+             C 46 -77 48 -67 45 -56
+             L 42 -6
+             C 42 14 27 28 11 26
+             C -3 24 -8 10 2 0
+             C 10 -7 20 -6 25 -3
+             L 27 -41
+             L 5 -35
+             L 3 16
+             C 2 31 -11 38 -26 36 Z"
+          fill="url(#ndMatchOuterFlameGrad)"
+        />
+        <path d="M -31 6 C -37 -8 ${(-31 + flicker).toFixed(1)} -18 ${(-27 + flicker * 0.7).toFixed(1)} -28 C -22 -17 -20 -9 -21 1 Z" fill="#fb923c" opacity="0.9"/>
+        <path d="M 8 -58 C 6 -70 ${(12 + flicker).toFixed(1)} -78 ${(15 + flicker * 0.8).toFixed(1)} -86 C 20 -75 22 -66 19 -59 Z" fill="#fb923c" opacity="0.92"/>
+        <g>
+          <ellipse cx="-21" cy="21" rx="15.5" ry="11.2" transform="rotate(-18 -21 21)" fill="#fbbf24"/>
+          <ellipse cx="22" cy="11" rx="15.5" ry="11.2" transform="rotate(-18 22 11)" fill="#fbbf24"/>
+          <path d="M -9.5 18 L -6.5 -43 L 35.5 -54 L 32.5 8 L 24.5 8 L 27 -39 L -0.5 -32 L -3 18 Z" fill="#fbbf24"/>
+          <ellipse cx="-21" cy="21" rx="8.2" ry="5.5" transform="rotate(-18 -21 21)" fill="#fef9c3"/>
+          <ellipse cx="22" cy="11" rx="8.2" ry="5.5" transform="rotate(-18 22 11)" fill="#fef9c3"/>
+          <path d="M -3.5 -37.5 L 32.5 -47 L 31.8 -41.5 L -4.2 -32 Z" fill="#fef9c3"/>
+        </g>
+        <circle cx="${(-38 + flicker * 0.6).toFixed(1)}" cy="-26" r="2.3" fill="#fef08a"/>
+        <circle cx="${(46 - flicker * 0.5).toFixed(1)}" cy="-44" r="2.6" fill="#fde047"/>
+        <circle cx="${(-2 + flicker * 0.8).toFixed(1)}" cy="-74" r="2.1" fill="#fef9c3"/>
+      </g>
+    `;
+  }
+
+  function buildVanishingSmokeCloudSvg(t9, phaseSec) {
+    const c9 = Math.max(0, t9);
+    const expand = 0.58 + mbEaseOutCubic(Math.min(1, c9 / 0.88)) * 0.82;
+    const fadeOut = c9 < 0.08
+      ? (0.35 + (c9 / 0.08) * 0.55)
+      : Math.max(0, 0.90 * Math.pow(1 - Math.min(1, (c9 - 0.08) / 0.84), 1.35));
+    if (fadeOut <= 0.005) return '';
+
+    const liftY = -c9 * 30;
+    const spread = c9 * 26;
+    const swirl = Math.sin(phaseSec * 4.5) * 3.5;
+
+    return `
+      <g transform="translate(180, ${(94 + liftY).toFixed(1)}) scale(${expand.toFixed(3)})" opacity="${fadeOut.toFixed(3)}">
+        <ellipse cx="0" cy="-2" rx="58" ry="38" fill="url(#ndVanishSmokeAuraGrad)"/>
+        <circle cx="${(-30 - spread * 0.65 + swirl * 0.4).toFixed(1)}" cy="${(8 - spread * 0.18).toFixed(1)}" r="21" fill="#64748b" opacity="0.52"/>
+        <circle cx="${(31 + spread * 0.65 - swirl * 0.4).toFixed(1)}" cy="${(6 - spread * 0.22).toFixed(1)}" r="20" fill="#64748b" opacity="0.50"/>
+        <circle cx="${(-14 - spread * 0.35).toFixed(1)}" cy="${(-16 - spread * 0.42).toFixed(1)}" r="23" fill="#94a3b8" opacity="0.56"/>
+        <circle cx="${(16 + spread * 0.38).toFixed(1)}" cy="${(-14 - spread * 0.36).toFixed(1)}" r="22" fill="#94a3b8" opacity="0.52"/>
+        <path
+          d="M -38 16
+             C -52 14 -56 -5 -41 -14
+             C -42 -30 -24 -42 -8 -35
+             C 2 -46 25 -43 31 -28
+             C 48 -27 55 -8 43 6
+             C 48 18 33 27 19 22
+             C 9 30 -11 29 -20 21
+             C -27 25 -34 21 -38 16 Z"
+          fill="url(#ndVanishSmokeBodyGrad)"
+          stroke="rgba(203, 213, 225, 0.35)"
+          stroke-width="1.2"
+        />
+        <path d="M -24 4 C -18 -10 -2 -12 4 -2 C 10 7 24 4 27 -7" fill="none" stroke="#e2e8f0" stroke-width="2.2" stroke-linecap="round" opacity="0.42"/>
+        <path d="M -14 -20 C -5 -28 11 -26 17 -16" fill="none" stroke="#cbd5e1" stroke-width="1.8" stroke-linecap="round" opacity="0.45"/>
+      </g>
+    `;
+  }
+
+  function buildLiveMatchboxSvg(session, rawBeatFloat, phaseSec) {
+    const HINGE_Y = 104;
+    const FRONT_EDGE_Y = 180;
+    const FLAP_CLOSED_H = 91; // y = 104..195 (covers matches down to 15px below front edge y=180)
+
+    const firstBeat = Math.max(2, session.firstBeat || 5);
+    const listenBeats = Math.max(1, firstBeat - 1);
+    const numMatches = Math.min(8, Math.max(1, session.numBeats || 4));
+    const downbeatNum = firstBeat + numMatches; // Beat 9 for default 4 listen + 4 sync
+    const matchXs = getMatchXPositions(numMatches);
+    const matchScaleX = numMatches > 4 ? Math.max(0.68, 4 / numMatches) : 1;
+
+    // Top-hinged flap unfolds vertically upward over top hinge across Beat 1 (0.54 -> 1.30)
+    const rawUnfold = Math.max(0, Math.min(1, (rawBeatFloat - 0.54) / 0.76));
+    const unfoldProg = rawUnfold < 0.5
+      ? (4 * rawUnfold * rawUnfold * rawUnfold)
+      : (1 - Math.pow(-2 * rawUnfold + 2, 3) / 2);
+
+    const theta = unfoldProg * Math.PI * 0.97;
+    const cosT = Math.cos(theta);
+    const isFlapOverTop = theta >= (Math.PI * 0.5);
+    const depthZ = !isFlapOverTop ? Math.sin(theta) : Math.cos((theta - Math.PI * 0.5) * 1.22);
+    const perspDx = depthZ * 10.5;
+    const freeEdgeY = HINGE_Y + (cosT >= 0 ? (FLAP_CLOSED_H * cosT) : (FLAP_CLOSED_H * 0.93 * cosT));
+    const xHingeL = 41;
+    const xHingeR = 319;
+    const xFreeL = xHingeL - perspDx;
+    const xFreeR = xHingeR + perspDx;
+
+    let frontFlapSvg = '';
+    let unfoldedTopFlapSvg = '';
+
+    if (!isFlapOverTop) {
+      const vScale = Math.max(0.05, cosT);
+      const shadowDrop = 5 + Math.sin(theta) * 12;
+      const shadowAlpha = 0.45 * (1 - (theta / (Math.PI * 0.5)) * 0.6);
+      const lipThickness = (1.5 + Math.sin(theta) * 3.2).toFixed(1);
+      frontFlapSvg = `
+        <g>
+          <polygon
+            points="${xHingeL},${HINGE_Y + 4} ${xHingeR},${HINGE_Y + 4} ${(xFreeR - 2).toFixed(1)},${(freeEdgeY + shadowDrop).toFixed(1)} ${(xFreeL + 2).toFixed(1)},${(freeEdgeY + shadowDrop).toFixed(1)}"
+            fill="#020617"
+            opacity="${shadowAlpha.toFixed(2)}"
+          />
+          <polygon
+            points="${xHingeL},${HINGE_Y} ${xHingeR},${HINGE_Y} ${xFreeR.toFixed(1)},${freeEdgeY.toFixed(1)} ${xFreeL.toFixed(1)},${freeEdgeY.toFixed(1)}"
+            fill="url(#ndFlapExteriorGrad)"
+            stroke="#d97706"
+            stroke-width="1.9"
+            stroke-linejoin="round"
+          />
+          <line
+            x1="${(xFreeL + 1).toFixed(1)}"
+            y1="${freeEdgeY.toFixed(1)}"
+            x2="${(xFreeR - 1).toFixed(1)}"
+            y2="${freeEdgeY.toFixed(1)}"
+            stroke="#fde68a"
+            stroke-width="${lipThickness}"
+            stroke-linecap="round"
+          />
+          ${vScale > 0.14 ? `
+            <g transform="translate(180, ${HINGE_Y}) scale(${(1 + perspDx / 320).toFixed(3)}, ${vScale.toFixed(3)})">
+              <rect x="-128" y="8" width="256" height="${FLAP_CLOSED_H - 16}" rx="3" fill="none" stroke="rgba(251, 191, 36, 0.34)" stroke-width="1.2"/>
+              <line x1="-38" y1="${(FLAP_CLOSED_H * 0.52).toFixed(1)}" x2="38" y2="${(FLAP_CLOSED_H * 0.52).toFixed(1)}" stroke="rgba(251, 191, 36, 0.32)" stroke-width="1.2"/>
+              <polygon points="0,${(FLAP_CLOSED_H * 0.52 - 6).toFixed(1)} 6,${(FLAP_CLOSED_H * 0.52).toFixed(1)} 0,${(FLAP_CLOSED_H * 0.52 + 6).toFixed(1)} -6,${(FLAP_CLOSED_H * 0.52).toFixed(1)}" fill="rgba(251, 191, 36, 0.42)"/>
+            </g>
+          ` : ''}
+        </g>
+      `;
+    } else {
+      const edgeThickness = Math.max(1.4, Math.sin(theta) * 3.4).toFixed(1);
+      unfoldedTopFlapSvg = `
+        <g>
+          <polygon
+            points="${xHingeL},${HINGE_Y} ${xHingeR},${HINGE_Y} ${xFreeR.toFixed(1)},${freeEdgeY.toFixed(1)} ${xFreeL.toFixed(1)},${freeEdgeY.toFixed(1)}"
+            fill="url(#ndFlapInteriorGrad)"
+            stroke="#8c6239"
+            stroke-width="1.8"
+            stroke-linejoin="round"
+          />
+          <polygon
+            points="${xHingeL + 7},${HINGE_Y - 4} ${xHingeR - 7},${HINGE_Y - 4} ${(xFreeR - 7).toFixed(1)},${(freeEdgeY + 5).toFixed(1)} ${(xFreeL + 7).toFixed(1)},${(freeEdgeY + 5).toFixed(1)}"
+            fill="none"
+            stroke="rgba(207, 161, 112, 0.2)"
+            stroke-width="1.1"
+          />
+          <line
+            x1="${(xFreeL + 1).toFixed(1)}"
+            y1="${freeEdgeY.toFixed(1)}"
+            x2="${(xFreeR - 1).toFixed(1)}"
+            y2="${freeEdgeY.toFixed(1)}"
+            stroke="#cfa170"
+            stroke-width="${edgeThickness}"
+            stroke-linecap="round"
+          />
+          <line x1="${xHingeL + 2}" y1="${HINGE_Y}" x2="${xHingeR - 2}" y2="${HINGE_Y}" stroke="#090d16" stroke-width="2.2"/>
+        </g>
+      `;
+    }
+
+    const allSlotsResolved = session.earlyVerifiedResult !== null || session.syncSlotStates.every((s) => s !== 'pending');
+    const climaxTriggered = rawBeatFloat >= downbeatNum && (allSlotsResolved || rawBeatFloat >= downbeatNum + 0.55);
+    if (climaxTriggered && session.climaxStartBeat === null) {
+      session.climaxStartBeat = rawBeatFloat;
+    }
+    const climaxAgeBeats = session.climaxStartBeat !== null ? Math.max(0, rawBeatFloat - session.climaxStartBeat) : -1;
+
+    const allPeaksDetected = session.earlyVerifiedResult
+      ? Boolean(session.earlyVerifiedResult.ok)
+      : session.syncSlotStates.slice(0, numMatches).every((s) => s === 'detected');
+    const practiceBleedLoss = Boolean(session.isPractice && session.speakerBleedDetected);
+    const flameSuccess = allPeaksDetected && !practiceBleedLoss;
+    const allSmokedOutAtEnd = climaxTriggered && !flameSuccess;
+
+    const convergeStart = downbeatNum - 0.24;
+    const convergeProg = flameSuccess && rawBeatFloat >= convergeStart
+      ? mbEaseOutCubic(Math.min(1, (rawBeatFloat - convergeStart) / 0.24))
+      : 0;
+
+    let matchesInsideTraySvg = '';
+    let flamesAndSmokeAboveSvg = '';
+
+    for (let i = 0; i < numMatches; i++) {
+      const mx = matchXs[i];
+      // Match 1 rises right as the flap lifts (~0.80 -> 1.14); remaining matches rise across listen beats 2..listenBeats
+      const appearStart = i === 0
+        ? 0.80
+        : (1 + (i * Math.max(1, listenBeats - 1)) / Math.max(1, numMatches - 1));
+      const appearDur = i === 0 ? 0.34 : 0.24;
+      if (rawBeatFloat < appearStart) continue;
+
+      const riseProg = mbEaseOutBack((rawBeatFloat - appearStart) / appearDur);
+      const ySlide = (1 - Math.min(1.06, riseProg)) * 74;
+
+      const slotState = session.syncSlotStates[i] || 'pending';
+      const rawIsHit = slotState === 'detected';
+      const rawIsMissed = slotState === 'missed';
+      const isCarbonized = rawIsMissed || allSmokedOutAtEnd;
+      const isHit = rawIsHit && !allSmokedOutAtEnd;
+
+      const peakBeat = firstBeat + i;
+      const isWaitingTarget = !isHit && !isCarbonized && !climaxTriggered
+        && rawBeatFloat >= peakBeat - 0.30
+        && rawBeatFloat < peakBeat + 0.65;
+
+      if (isCarbonized) {
+        const missedAt = rawIsMissed
+          ? (session.matchMissedAtBeat[i] ?? peakBeat)
+          : (session.climaxStartBeat ?? downbeatNum);
+        const charProg = Math.min(1, Math.max(0, (rawBeatFloat - missedAt) / 0.18));
+        matchesInsideTraySvg += `
+          <g transform="translate(${mx}, ${ySlide.toFixed(1)}) scale(${matchScaleX.toFixed(3)}, 1)">
+            <rect x="-5.5" y="146" width="11" height="44" rx="2" fill="url(#ndWoodNeckGrad)"/>
+            <rect x="-5.5" y="145" width="11" height="17" rx="2" fill="#2c1d12" opacity="${(0.65 + 0.35 * charProg).toFixed(2)}"/>
+            <path
+              d="M 0 118 C -10.5 119 -12.5 131 -10.5 142 C -9 148 -5.5 151 0 151 C 5.5 151 9.5 148 10.5 141 C 12 130 9.5 119 0 118 Z"
+              fill="#171b22"
+              stroke="#090c10"
+              stroke-width="1.4"
+            />
+            <path d="M -5 127 L 2 132 L -3 140 M 4 125 L 6 137" fill="none" stroke="#475569" stroke-width="1.2" stroke-linecap="round"/>
+          </g>
+        `;
+        const smokeAge = Math.max(0.06, rawBeatFloat - missedAt);
+        flamesAndSmokeAboveSvg += buildCarbonSmokeSvg(mx, 117 + ySlide, phaseSec, i, smokeAge);
+      } else {
+        const litAt = session.matchLitAtBeat[i] ?? peakBeat;
+        const litAge = isHit ? Math.max(0, rawBeatFloat - litAt) : 0;
+        matchesInsideTraySvg += `
+          <g transform="translate(${mx}, ${ySlide.toFixed(1)}) scale(${matchScaleX.toFixed(3)}, 1)">
+            ${isWaitingTarget ? `
+              <circle cx="0" cy="133" r="20" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-dasharray="3 3" opacity="0.85"/>
+            ` : ''}
+            <rect x="-5.8" y="146" width="11.6" height="45" rx="2" fill="url(#ndWoodNeckGrad)"/>
+            <line x1="-2.2" y1="149" x2="-2.2" y2="182" stroke="rgba(120, 72, 32, 0.28)" stroke-width="1"/>
+            ${isHit ? `<rect x="-5.8" y="144" width="11.6" height="10" fill="#451a03" opacity="0.72"/>` : ''}
+            <path
+              d="M 0 115 C -12 115 -14.5 128.5 -12 141 C -10.5 148 -6 151.5 0 151.5 C 6 151.5 10.5 148 12 141 C 14.5 128.5 12 115 0 115 Z"
+              fill="${isHit ? 'url(#ndLitMatchHeadGrad)' : 'url(#ndFreshMatchHeadGrad)'}"
+              stroke="${isHit ? '#9a3412' : '#881337'}"
+              stroke-width="1.2"
+            />
+            <ellipse cx="-4.2" cy="126" rx="3.1" ry="6.0" transform="rotate(-12 -4.2 126)" fill="${isHit ? 'rgba(254, 240, 138, 0.38)' : 'rgba(255, 228, 230, 0.42)'}"/>
+          </g>
+        `;
+
+        if (isHit) {
+          if (litAge >= 0 && litAge < 0.26) {
+            const sp = 1 - (litAge / 0.26);
+            const rOut = 18 + (1 - sp) * 16;
+            flamesAndSmokeAboveSvg += `
+              <g transform="translate(${mx}, ${(123 + ySlide).toFixed(1)})" stroke="#fef08a" stroke-width="2" stroke-linecap="round" opacity="${sp.toFixed(2)}">
+                <line x1="-10" y1="-8" x2="${(-rOut).toFixed(1)}" y2="${(-rOut * 0.7).toFixed(1)}"/>
+                <line x1="10" y1="-8" x2="${rOut.toFixed(1)}" y2="${(-rOut * 0.7).toFixed(1)}"/>
+                <line x1="-6" y1="-14" x2="${(-rOut * 0.55).toFixed(1)}" y2="${(-rOut * 1.1).toFixed(1)}"/>
+                <line x1="6" y1="-14" x2="${(rOut * 0.55).toFixed(1)}" y2="${(-rOut * 1.1).toFixed(1)}"/>
+              </g>
+            `;
+          }
+
+          if (!climaxTriggered) {
+            const fx = mx + (180 - mx) * convergeProg;
+            const fy = (121 + ySlide) + (102 - (121 + ySlide)) * convergeProg;
+            const fScale = (0.75 + 0.25 * Math.min(1, litAge / 0.14)) * (1 - convergeProg * 0.15);
+            flamesAndSmokeAboveSvg += buildMatchFlameSvg(fx, fy, phaseSec, i, fScale, 1);
+          } else if (flameSuccess && climaxAgeBeats >= 0) {
+            const emberAlpha = Math.max(0, 1 - climaxAgeBeats * 1.3);
+            if (emberAlpha > 0.02) {
+              flamesAndSmokeAboveSvg += `<circle cx="${mx}" cy="121" r="7" fill="rgba(251, 146, 60, 0.35)" opacity="${emberAlpha.toFixed(2)}"/>`;
+            }
+          }
+        }
+      }
+    }
+
+    // Switch brand word "LISTEN" -> "TAP ALONG" at 15% of the interval between the last listen beat and first sync beat!
+    const switchBeat = (firstBeat - 1) + 0.15;
+    const isTapAlongBrand = rawBeatFloat >= switchBeat;
+    const brandWord = isTapAlongBrand ? 'TAP ALONG' : 'LISTEN';
+    const brandFontSize = isTapAlongBrand ? '20.5' : '24.5';
+    const brandLetterSpacing = isTapAlongBrand ? '2.8' : '5.5';
+    const brandFill = isTapAlongBrand ? '#fde68a' : '#fef3c7';
+    const showBleedCaution = Boolean(session.speakerBleedDetected);
+    const brandYShadow = showBleedCaution ? '239.2' : '244.2';
+    const brandYMain = showBleedCaution ? '237.4' : '242.4';
+
+    const beat9ClimaxSvg = (climaxTriggered && climaxAgeBeats >= 0)
+      ? (flameSuccess
+        ? buildFlamingMusicNoteSvg(climaxAgeBeats, phaseSec)
+        : buildVanishingSmokeCloudSvg(climaxAgeBeats, phaseSec))
+      : '';
+
+    return `
+      <defs>
+        <clipPath id="ndMatchTrayOpenClip">
+          <rect x="46" y="0" width="268" height="${FRONT_EDGE_Y}"/>
+        </clipPath>
+        <linearGradient id="ndWoodNeckGrad" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stop-color="#b98956"/>
+          <stop offset="42%" stop-color="#eac79a"/>
+          <stop offset="100%" stop-color="#a87644"/>
+        </linearGradient>
+        <radialGradient id="ndFreshMatchHeadGrad" cx="38%" cy="32%" r="68%">
+          <stop offset="0%" stop-color="#fb7185"/>
+          <stop offset="48%" stop-color="#e11d48"/>
+          <stop offset="100%" stop-color="#881337"/>
+        </radialGradient>
+        <radialGradient id="ndLitMatchHeadGrad" cx="45%" cy="28%" r="70%">
+          <stop offset="0%" stop-color="#fdba74"/>
+          <stop offset="52%" stop-color="#c2410c"/>
+          <stop offset="100%" stop-color="#431407"/>
+        </radialGradient>
+        <linearGradient id="ndMatchOuterFlameGrad" x1="0" y1="1" x2="0" y2="0">
+          <stop offset="0%" stop-color="#dc2626"/>
+          <stop offset="48%" stop-color="#f97316"/>
+          <stop offset="100%" stop-color="#fbbf24"/>
+        </linearGradient>
+        <linearGradient id="ndSmokeWispGrad" x1="0" y1="1" x2="0" y2="0">
+          <stop offset="0%" stop-color="#94a3b8" stop-opacity="0.68"/>
+          <stop offset="65%" stop-color="#cbd5e1" stop-opacity="0.38"/>
+          <stop offset="100%" stop-color="#e2e8f0" stop-opacity="0"/>
+        </linearGradient>
+        <radialGradient id="ndFlameNoteAuraGrad" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#fb923c" stop-opacity="0.44"/>
+          <stop offset="60%" stop-color="#ea580c" stop-opacity="0.16"/>
+          <stop offset="100%" stop-color="#ea580c" stop-opacity="0"/>
+        </radialGradient>
+        <radialGradient id="ndVanishSmokeAuraGrad" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#94a3b8" stop-opacity="0.36"/>
+          <stop offset="65%" stop-color="#64748b" stop-opacity="0.14"/>
+          <stop offset="100%" stop-color="#475569" stop-opacity="0"/>
+        </radialGradient>
+        <linearGradient id="ndVanishSmokeBodyGrad" x1="0" y1="1" x2="0" y2="0">
+          <stop offset="0%" stop-color="#475569" stop-opacity="0.88"/>
+          <stop offset="55%" stop-color="#94a3b8" stop-opacity="0.85"/>
+          <stop offset="100%" stop-color="#cbd5e1" stop-opacity="0.78"/>
+        </linearGradient>
+        <linearGradient id="ndFlapExteriorGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#15223a"/>
+          <stop offset="100%" stop-color="#0d1525"/>
+        </linearGradient>
+        <linearGradient id="ndFlapInteriorGrad" x1="0" y1="1" x2="0" y2="0">
+          <stop offset="0%" stop-color="#1a2436"/>
+          <stop offset="100%" stop-color="#111826"/>
+        </linearGradient>
+        <pattern id="ndStrikerDots" width="7" height="7" patternUnits="userSpaceOnUse">
+          <circle cx="1.8" cy="1.8" r="1.0" fill="#fca5a5" opacity="0.28"/>
+          <circle cx="5.2" cy="5.2" r="1.0" fill="#291210" opacity="0.58"/>
+        </pattern>
+      </defs>
+
+      ${unfoldedTopFlapSvg}
+
+      <rect x="42" y="${HINGE_Y}" width="276" height="176" rx="6" fill="#090e18" stroke="#6b4c32" stroke-width="2"/>
+      <rect x="43" y="${HINGE_Y + 1}" width="6" height="${FRONT_EDGE_Y - HINGE_Y}" fill="#6e4e32" opacity="0.72"/>
+      <rect x="311" y="${HINGE_Y + 1}" width="6" height="${FRONT_EDGE_Y - HINGE_Y}" fill="#6e4e32" opacity="0.72"/>
+      <line x1="43" y1="${HINGE_Y + 1}" x2="317" y2="${HINGE_Y + 1}" stroke="#a8794b" stroke-width="1.8"/>
+
+      <g clip-path="url(#ndMatchTrayOpenClip)">
+        ${matchesInsideTraySvg}
+      </g>
+
+      <g>
+        <rect x="42" y="${FRONT_EDGE_Y}" width="276" height="104" rx="5" fill="#172134" stroke="#8c6239" stroke-width="2"/>
+        <rect x="43" y="${FRONT_EDGE_Y - 1}" width="274" height="6" rx="2" fill="#c69460"/>
+
+        <rect x="48" y="201" width="12" height="66" rx="2" fill="#5b2320" stroke="#7f3732" stroke-width="1"/>
+        <rect x="48" y="201" width="12" height="66" rx="2" fill="url(#ndStrikerDots)"/>
+        <rect x="300" y="201" width="12" height="66" rx="2" fill="#5b2320" stroke="#7f3732" stroke-width="1"/>
+        <rect x="300" y="201" width="12" height="66" rx="2" fill="url(#ndStrikerDots)"/>
+
+        <rect x="66" y="200" width="228" height="68" rx="4" fill="#101829" stroke="${showBleedCaution ? '#ef4444' : '#d97706'}" stroke-width="1.8"/>
+        <rect x="71" y="205" width="218" height="58" rx="2.5" fill="none" stroke="${showBleedCaution ? 'rgba(248, 113, 113, 0.45)' : 'rgba(251, 191, 36, 0.48)'}" stroke-width="1"/>
+        <line x1="92" y1="213" x2="268" y2="213" stroke="rgba(251, 191, 36, 0.32)" stroke-width="0.9"/>
+        ${!showBleedCaution ? `<line x1="92" y1="255" x2="268" y2="255" stroke="rgba(251, 191, 36, 0.32)" stroke-width="0.9"/>` : ''}
+        <polygon points="81,234 85,230 89,234 85,238" fill="#f59e0b" opacity="0.85"/>
+        <polygon points="271,234 275,230 279,234 275,238" fill="#f59e0b" opacity="0.85"/>
+
+        <text
+          x="181.5"
+          y="${brandYShadow}"
+          text-anchor="middle"
+          fill="#451a03"
+          font-size="${brandFontSize}"
+          font-family="Georgia, 'Times New Roman', Times, serif"
+          font-weight="900"
+          letter-spacing="${brandLetterSpacing}"
+        >${brandWord}</text>
+        <text
+          x="180"
+          y="${brandYMain}"
+          text-anchor="middle"
+          fill="${brandFill}"
+          stroke="rgba(217, 119, 6, 0.45)"
+          stroke-width="0.45"
+          font-size="${brandFontSize}"
+          font-family="Georgia, 'Times New Roman', Times, serif"
+          font-weight="900"
+          letter-spacing="${brandLetterSpacing}"
+        >${brandWord}</text>
+
+        ${showBleedCaution ? `
+          <text
+            x="180"
+            y="256.5"
+            text-anchor="middle"
+            fill="#f87171"
+            font-size="9.5"
+            font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+            font-weight="700"
+            letter-spacing="0.3"
+          >caution: speaker bleeding into mic</text>
+        ` : ''}
+      </g>
+
+      ${flamesAndSmokeAboveSvg}
+      ${frontFlapSvg}
+      ${beat9ClimaxSvg}
+    `;
+  }
+
+  function updateMatchboxTopBarUI(session, rawBeatFloat) {
+    if (!mbPhaseDot || !mbPhaseWord) return;
+    const firstBeat = Math.max(2, session.firstBeat || 5);
+    const listenBeats = Math.max(1, firstBeat - 1);
+    const numBeats = Math.max(1, session.numBeats || 4);
+    const downbeatNum = firstBeat + numBeats;
+    const switchBeat = (firstBeat - 1) + 0.15;
+
+    if (rawBeatFloat >= downbeatNum) {
+      mbPhaseDot.className = 'nd-mb-phase-dot is-rec';
+      mbPhaseWord.className = 'nd-mb-phase-word is-rec';
+      mbPhaseWord.textContent = session.isPractice ? 'PRACTICE RESULT' : '● RECORDING';
+    } else if (rawBeatFloat >= switchBeat) {
+      const tapNum = Math.max(1, Math.min(numBeats, Math.floor(Math.max(firstBeat, rawBeatFloat)) - firstBeat + 1));
+      mbPhaseDot.className = 'nd-mb-phase-dot is-tap';
+      mbPhaseWord.className = 'nd-mb-phase-word is-tap';
+      mbPhaseWord.textContent = `TAP ALONG · ${tapNum} / ${numBeats}`;
+    } else {
+      const listenNum = Math.max(1, Math.min(listenBeats, Math.floor(Math.max(1, rawBeatFloat))));
+      mbPhaseDot.className = 'nd-mb-phase-dot';
+      mbPhaseWord.className = 'nd-mb-phase-word';
+      mbPhaseWord.textContent = `LISTEN · ${listenNum} / ${listenBeats}`;
+    }
+  }
+
+  function getSessionRawBeatFloat(session) {
+    if (session.frozenBeatFloat !== null && session.frozenBeatFloat !== undefined) {
+      return session.frozenBeatFloat;
+    }
+    const ctx = recAudioCtx || audio.audioCtx;
+    if (!ctx || !session.beat1CtxTime || !session.dt) return 0.50;
+    const elapsedSec = ctx.currentTime - session.beat1CtxTime;
+    return Math.max(0.50, 1.0 + (elapsedSec / session.dt));
+  }
+
+  function hideMatchboxSyncOverlay() {
+    if (matchboxRafId !== null) {
+      cancelAnimationFrame(matchboxRafId);
+      matchboxRafId = null;
+    }
+    matchboxIdleScoreSession = null;
+    if (practiceScoreCard) practiceScoreCard.hidden = true;
+    if (matchboxSyncOverlay) matchboxSyncOverlay.hidden = true;
+  }
+
+  function renderPracticeResultBanner(session) {
+    if (!practiceScoreCard || !practiceScoreHeadline || !practiceScoreSub) return;
+    const numBeats = Math.max(1, session.numBeats || 4);
+    const missedNums = [];
+    for (let k = 0; k < numBeats; k++) {
+      const ok = session.earlyVerifiedResult
+        ? (session.earlyVerifiedResult.ok || session.syncSlotStates[k] === 'detected')
+        : (session.syncSlotStates[k] === 'detected');
+      if (!ok) missedNums.push(`#${k + 1}`);
+    }
+    const hitCount = session.earlyVerifiedResult
+      ? Math.min(numBeats, session.earlyVerifiedResult.foundCount)
+      : (numBeats - missedNums.length);
+
+    if (session.speakerBleedDetected) {
+      practiceScoreCard.className = 'nd-practice-score-card is-bleed-loss';
+      practiceScoreHeadline.textContent = 'LOSS · SPEAKER BLEED! 🔊→🎤';
+      practiceScoreSub.textContent = 'The "listen" beats bled from your speaker into the mic. Connect headphones (or lower speaker volume) so only your taps are heard.';
+      if (btnPracticeRecordNow) btnPracticeRecordNow.hidden = true;
+    } else if (hitCount === numBeats) {
+      practiceScoreCard.className = 'nd-practice-score-card';
+      practiceScoreHeadline.textContent = `PERFECT! ${numBeats}/${numBeats} 🔥`;
+      practiceScoreSub.textContent = 'FLAME SYNC LOCKED — READY TO RECORD!';
+      if (btnPracticeRecordNow) btnPracticeRecordNow.hidden = false;
+    } else if (hitCount > 0) {
+      practiceScoreCard.className = 'nd-practice-score-card is-partial';
+      const missStr = missedNums.length > 0 ? ` · MISSED ${missedNums.join(', ')}` : '';
+      practiceScoreHeadline.textContent = `${hitCount}/${numBeats} HIT${missStr}`;
+      practiceScoreSub.textContent = 'TAP LOUDER ON "TAP ALONG" (OR LOWER VU THRESHOLD)';
+      if (btnPracticeRecordNow) btnPracticeRecordNow.hidden = true;
+    } else {
+      practiceScoreCard.className = 'nd-practice-score-card is-smoked';
+      practiceScoreHeadline.textContent = `0/${numBeats} · ALL SMOKED 💨`;
+      practiceScoreSub.textContent = 'TAP OR CLAP NEAR MIC ON "TAP ALONG"';
+      if (btnPracticeRecordNow) btnPracticeRecordNow.hidden = true;
+    }
+    practiceScoreCard.hidden = false;
+    if (btnMatchboxCancel) btnMatchboxCancel.textContent = '✕ Close';
+  }
+
+  function finishPracticeSession(session) {
+    if (!session || session.practiceFinished) return;
+    session.practiceFinished = true;
+    const finalBeat = getSessionRawBeatFloat(session);
+    session.frozenBeatFloat = Math.max(session.firstBeat + session.numBeats + 0.96, finalBeat);
+    matchboxIdleScoreSession = session;
+
+    recDiag('REC_PRACTICE_FINISHED', {
+      mode: session.mode,
+      tempo: session.tempo,
+      firstBeat: session.firstBeat,
+      numBeats: session.numBeats,
+      speakerBleedDetected: Boolean(session.speakerBleedDetected),
+      bleedReason: session.speakerBleedReason || null,
+      earlyVerifiedResult: session.earlyVerifiedResult,
+      syncSlotStates: session.syncSlotStates
+    }, { forcePersist: true });
+
+    if (window.zoomProfiler && typeof window.zoomProfiler.endRecSession === 'function') {
+      window.zoomProfiler.endRecSession('practice_completed', {
+        speakerBleedDetected: Boolean(session.speakerBleedDetected),
+        foundCount: session.earlyVerifiedResult ? session.earlyVerifiedResult.foundCount : session.syncSlotStates.filter((s) => s === 'detected').length,
+        numBeats: session.numBeats
+      });
+    }
+
+    stopLiveMetronome();
+    clearActiveSyncTimers();
+    audio.isDrainingRecordSession = true;
+    audio.isRecording = false;
+    audio.isRecordingMode = false;
+    if (typeof audio.resetLiveRecordingHorizon === 'function') {
+      audio.resetLiveRecordingHorizon();
+    }
+    audio.stop();
+    cleanupRecordingNodes({
+      deferSessionAndStreamRelease: true,
+      releaseReason: 'practice_complete',
+      closeModal: false,
+      keepMatchboxScoreOpen: true
+    });
+    // Throw away all captured practice audio without touching project tracks or unsaved-changes state
+    pass2AudioStore.reset(4);
+    pass2AudioStoreR.reset(4);
+    audio.seek(Math.min(recordingStartPlayhead, audio.getTotalDuration()), { allowDuringRecording: true });
+    if (!audio.isPlaying && !isRecording && !isRecordingStarting) {
+      releaseWakeLock();
+    }
+    timeline.render();
+
+    renderPracticeResultBanner(session);
+  }
+
+  function openMatchboxSyncStage(session) {
+    if (!matchboxSyncOverlay || !matchboxStageSvg) return;
+    matchboxIdleScoreSession = null;
+    if (practiceScoreCard) practiceScoreCard.hidden = true;
+    if (mbPracticeBadge) mbPracticeBadge.hidden = !session.isPractice;
+    if (btnMatchboxCancel) btnMatchboxCancel.textContent = '✕ Cancel';
+    matchboxSyncOverlay.hidden = false;
+
+    if (matchboxRafId !== null) {
+      cancelAnimationFrame(matchboxRafId);
+      matchboxRafId = null;
+    }
+
+    const downbeatNum = session.firstBeat + session.numBeats;
+    const tick = (nowMs) => {
+      if (!matchboxSyncOverlay || matchboxSyncOverlay.hidden) {
+        matchboxRafId = null;
+        return;
+      }
+      const activeTarget = (isRecording && activeSyncSession === session)
+        ? session
+        : (matchboxIdleScoreSession === session ? session : null);
+      if (!activeTarget) {
+        matchboxRafId = null;
+        return;
+      }
+
+      const phaseSec = nowMs / 1000;
+      const rawBeatFloat = getSessionRawBeatFloat(session);
+      updateMatchboxTopBarUI(session, rawBeatFloat);
+      matchboxStageSvg.innerHTML = buildLiveMatchboxSvg(session, rawBeatFloat, phaseSec);
+
+      const climaxAge = session.climaxStartBeat !== null ? (rawBeatFloat - session.climaxStartBeat) : -1;
+      if (session.isPractice) {
+        if (!session.practiceFinished && climaxAge >= 0.48 && rawBeatFloat >= downbeatNum + 0.48) {
+          finishPracticeSession(session);
+        }
+        const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (!session.practiceFinished || !reduced) {
+          matchboxRafId = requestAnimationFrame(tick);
+        } else {
+          matchboxRafId = null;
+        }
+      } else {
+        // Real recording: once Beat-9 Flaming Note or Vanishing Smoke Cloud fades out, dismiss overlay cleanly
+        if ((climaxAge >= 0.96 || rawBeatFloat >= downbeatNum + 1.55) && !session.overlayAutoDismissed) {
+          session.overlayAutoDismissed = true;
+          hideMatchboxSyncOverlay();
+          return;
+        }
+        matchboxRafId = requestAnimationFrame(tick);
+      }
+    };
+
+    matchboxStageSvg.innerHTML = buildLiveMatchboxSvg(session, 0.50, performance.now() / 1000);
+    updateMatchboxTopBarUI(session, 0.50);
+    matchboxRafId = requestAnimationFrame(tick);
+  }
+
   /**
    * Unified Single-Pass NANOdaw Sync Recording Flow.
    * Handles BOTH:
    *  - mode === 'track': Backing Track / Metronome Sync (with a Guide Track)
    *  - mode === 'synth': Metronome Synth Beats (just-in-time metronome, no guide track required;
    *    records F + N - 1 pre-take beats for peak sync, then begins real take at downbeat of F + N)
-   * Includes live per-beat and post-sync-window early warnings for missed peaks.
+   * Includes live per-beat and post-sync-window early warnings for missed peaks, full-screen
+   * Matchbox countdown animation, Gamified Practice mode, and Listen-phase speaker-bleed defense.
    */
-  async function startNanodawSyncRecording({ mode, guideTrackIdx = null, flowEpoch = null }) {
+  async function startNanodawSyncRecording({ mode, guideTrackIdx = null, flowEpoch = null, isPractice = false }) {
     const isSuperseded = () => Boolean((flowEpoch !== null && flowEpoch !== recordingFlowEpoch) || !isRecording);
     const firstBeat = Math.max(1, Math.min(64, parseInt(syncTrackFirstBeat?.value, 10) || 5));
     const numBeats = Math.max(1, Math.min(16, parseInt(syncTrackNumBeats?.value, 10) || 4));
@@ -7987,6 +9073,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const session = {
       mode,
+      isPractice: Boolean(isPractice),
+      practiceFinished: false,
+      overlayAutoDismissed: false,
+      climaxStartBeat: null,
+      frozenBeatFloat: null,
       guideTrackIdx: mode === 'track' ? guideTrackIdx : null,
       guideTrackId,
       guideName,
@@ -8000,6 +9091,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       streamStartTime: pass2StreamStartTime || 0,
       beat1CtxTime: 0,
       downbeatCtxTime: null,
+      expListenBufferSec: new Array(Math.max(0, firstBeat - 1)).fill(0),
       expSyncBufferSec: new Array(numBeats).fill(0),
       refTimelineSec,
       guideMissingError,
@@ -8007,16 +9099,115 @@ document.addEventListener('DOMContentLoaded', async () => {
       liveTapMatched: new Array(numBeats).fill(false),
       syncSlotStates: new Array(numBeats).fill('pending'), // 'pending' | 'detected' | 'missed'
       syncSlotEls: new Array(numBeats).fill(null),
+      matchLitAtBeat: new Array(numBeats).fill(null),
+      matchMissedAtBeat: new Array(numBeats).fill(null),
       beatFlushTimerIds: new Array(numBeats).fill(null),
       beatMissTimerIds: new Array(numBeats).fill(null),
       verifyFlushTimerId: null,
       verifyTimerId: null,
       liveTapTimesSec: [],
+      listenTransientSecs: [],
+      speakerBleedDetected: false,
+      speakerBleedReason: null,
       warnedMissedBeat: false,
       earlyVerifiedResult: null,
       scheduledTimerIds: []
     };
     activeSyncSession = session;
+
+    const flagSessionSpeakerBleed = (bleedReason, detail = {}) => {
+      if (session.speakerBleedDetected) return;
+      session.speakerBleedDetected = true;
+      session.speakerBleedReason = bleedReason;
+      recDiag('REC_LISTEN_SPEAKER_BLEED_DETECTED', {
+        mode,
+        isPractice: session.isPractice,
+        bleedReason,
+        ...detail
+      }, { level: 'warn', forcePersist: true });
+    };
+
+    const checkLiveListenTransientForBleed = (secInBuf) => {
+      if (session.speakerBleedDetected || firstBeat <= 1) return;
+      const firstExp = session.expSyncBufferSec[0] || ((firstBeat - 1) * dt);
+      const listenStart = Math.max(0.02, (session.expListenBufferSec[0] || 0) - 0.02);
+      const listenEnd = Math.max(listenStart, firstExp - anchorEarlySec - 0.045);
+      if (secInBuf < listenStart || secInBuf > listenEnd) return;
+
+      const arr = session.listenTransientSecs;
+      if (arr.length > 0 && (secInBuf - arr[arr.length - 1]) < Math.min(0.14, 0.24 * dt)) {
+        return;
+      }
+      arr.push(secInBuf);
+      if (arr.length < 2) return;
+
+      // 1. Direct periodic click spacing check (m * dt within +-18% or +-95ms)
+      const periodTol = Math.min(0.095, 0.19 * dt);
+      for (let i = 0; i < arr.length - 1; i++) {
+        const diff = secInBuf - arr[i];
+        const mult = Math.round(diff / dt);
+        if (mult >= 1 && mult <= Math.max(1, firstBeat - 2) && Math.abs(diff - mult * dt) <= periodTol) {
+          flagSessionSpeakerBleed('live_transient_periodicity', {
+            transientCount: arr.length,
+            spacingSec: Number(diff.toFixed(4)),
+            expectedDtSec: Number((mult * dt).toFixed(4))
+          });
+          return;
+        }
+      }
+
+      // 2. Causal acoustic lag consistency relative to emitted listen beats
+      const maxLag = Math.min(0.62, 0.88 * dt);
+      const lags = [];
+      for (const tHit of arr) {
+        for (let b = 0; b < session.expListenBufferSec.length; b++) {
+          const lag = tHit - session.expListenBufferSec[b];
+          if (lag >= -0.015 && lag <= maxLag) {
+            lags.push({ b, lag });
+          }
+        }
+      }
+      for (let i = 0; i < lags.length; i++) {
+        for (let j = i + 1; j < lags.length; j++) {
+          if (lags[i].b !== lags[j].b && Math.abs(lags[i].lag - lags[j].lag) <= 0.070) {
+            flagSessionSpeakerBleed('live_transient_lag_match', {
+              beatA: lags[i].b + 1,
+              beatB: lags[j].b + 1,
+              lagAMs: Math.round(lags[i].lag * 1000),
+              lagBMs: Math.round(lags[j].lag * 1000)
+            });
+            return;
+          }
+        }
+      }
+    };
+
+    const runListenWindowPcmBleedScan = (stageTag = 'end_of_listen') => {
+      if (session.speakerBleedDetected || firstBeat <= 1) return;
+      const sr = recAudioCtx ? recAudioCtx.sampleRate : 44100;
+      const firstExp = session.expSyncBufferSec[0] || ((firstBeat - 1) * dt);
+      const listenWinEndSec = Math.max(0.05, firstExp - anchorEarlySec - 0.035);
+      const endSample = Math.min(pass2AudioStore.totalSamples, Math.round((listenWinEndSec + 0.02) * sr));
+      if (endSample < 128) return;
+      const sliceL = pass2AudioStore.toFlatArray(0, endSample);
+      const isSt = (activeRecordingChannelConfig && activeRecordingChannelConfig.mode === 'stereo' && pass2AudioStoreR.totalSamples >= endSample);
+      const detectPCM = isSt ? combineStereoForPeakDetection(sliceL, pass2AudioStoreR.toFlatArray(0, endSample)) : sliceL;
+      const bleedRes = detectListenWindowBleedFromPcm(
+        detectPCM,
+        sr,
+        session.expListenBufferSec,
+        dt,
+        getPeakThresholdLinear(),
+        listenWinEndSec
+      );
+      if (bleedRes.bleedDetected) {
+        flagSessionSpeakerBleed(`pcm_${stageTag}`, {
+          matchedBeats: bleedRes.matchedBeats,
+          meanLagMs: bleedRes.meanLagMs,
+          maxPeakDb: bleedRes.maxPeakDb
+        });
+      }
+    };
 
     const scheduleSessionTimer = (fn, delayMs) => {
       const tid = setTimeout(() => {
@@ -8043,9 +9234,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       clearHudPreSyncResidue();
 
       // Ensure any earlier pending sync beats (0 .. beatIdx - 1) are placed in their rightful slots as missed (red)
+      const curBeatF = getSessionRawBeatFloat(session);
       for (let j = 0; j < beatIdx; j++) {
         if (session.syncSlotStates[j] === 'pending') {
           session.syncSlotStates[j] = 'missed';
+          if (session.matchMissedAtBeat[j] === null) session.matchMissedAtBeat[j] = curBeatF;
           if (hudSyncTriangles) {
             const missEl = createHudTriangleElement('red', 'sync');
             missEl.dataset.syncSlot = String(j);
@@ -8057,6 +9250,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       if (status === 'detected') {
         session.liveTapMatched[beatIdx] = true;
+        if (session.matchLitAtBeat[beatIdx] === null) session.matchLitAtBeat[beatIdx] = curBeatF;
+      } else if (status === 'missed' && session.matchMissedAtBeat[beatIdx] === null) {
+        session.matchMissedAtBeat[beatIdx] = curBeatF;
       }
 
       const prevState = session.syncSlotStates[beatIdx];
@@ -8117,7 +9313,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         const secInBuf = samplePos / sr;
         const firstExp = session.expSyncBufferSec[0] || 0;
         const lastExp = session.expSyncBufferSec[numBeats - 1] || (firstExp + (numBeats - 1) * dt);
-        if (secInBuf < Math.max(0, firstExp - anchorEarlySec - 0.08)) return;
+        if (secInBuf < Math.max(0, firstExp - anchorEarlySec - 0.08)) {
+          checkLiveListenTransientForBleed(secInBuf);
+          return;
+        }
         const maxTail = Math.max(anchorLateSec, session.anchorLatencySec !== null ? session.anchorLatencySec : 0) + tightLateSec + 0.30;
         if (secInBuf > lastExp + maxTail) return;
 
@@ -8225,6 +9424,11 @@ document.addEventListener('DOMContentLoaded', async () => {
           : ((firstBeat - 1) + k) * dt;
         session.expSyncBufferSec[k] = baseRelSec + playSchedLeadSec;
       }
+      for (let b = 0; b < Math.max(0, firstBeat - 1); b++) {
+        session.expListenBufferSec[b] = session.expSyncBufferSec[0] - ((firstBeat - 1) - b) * dt;
+      }
+      session.downbeatCtxTime = session.beat1CtxTime + preTakeBeats * dt;
+      openMatchboxSyncStage(session);
       takeStartTime = performance.now();
       startHudTimer();
 
@@ -8244,8 +9448,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       for (let k = 0; k < numBeats; k++) {
         session.expSyncBufferSec[k] = Math.max(0, (beat1CtxTime - session.streamStartTime) + ((firstBeat - 1) + k) * dt);
       }
+      for (let b = 0; b < Math.max(0, firstBeat - 1); b++) {
+        session.expListenBufferSec[b] = Math.max(0, (beat1CtxTime - session.streamStartTime) + b * dt);
+      }
 
-      const takeMetroEnabled = Boolean(syncMetronomeOn && syncMetronomeOn.checked);
+      const takeMetroEnabled = session.isPractice ? false : Boolean(syncMetronomeOn && syncMetronomeOn.checked);
       const takeMetroVol = parseDbToLinear(syncMetronomeVolume ? syncMetronomeVolume.value : '0dB');
 
       // Early beats (1 .. F + N - 1) ALWAYS play the just-in-time metronome;
@@ -8256,12 +9463,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         takeEnabled: takeMetroEnabled
       });
 
-      // Start playhead timeline & any existing project tracks right at the Beat F + N downbeat (recordingStartPlayhead)!
-      // Running audio.play(downbeatCtxTime) even on 0-track takes animates the live playhead and dynamically extends the 30s timeline runway.
-      if (Math.abs((audio.playheadPosition || 0) - recordingStartPlayhead) > 0.001) {
-        audio.seek(recordingStartPlayhead, { allowDuringRecording: true });
+      // Start playhead timeline & any existing project tracks right at the Beat F + N downbeat (skipped in Practice mode)
+      if (!session.isPractice) {
+        if (Math.abs((audio.playheadPosition || 0) - recordingStartPlayhead) > 0.001) {
+          audio.seek(recordingStartPlayhead, { allowDuringRecording: true });
+        }
+        audio.play(downbeatCtxTime);
       }
-      audio.play(downbeatCtxTime);
+      openMatchboxSyncStage(session);
 
       if (hudRecStatusText) hudRecStatusText.textContent = 'SYNC';
       if (hudTimer) hudTimer.textContent = '00:00.0';
@@ -8317,10 +9526,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     // --- Unified Sync Beat Cues & Latency-Anchored Realtime Green/Red Triangles (3.c) ---
-    // Clear pre-sync countdown residue right when Beat F begins
+    // Clear pre-sync countdown residue & run authoritative raw-PCM listen-window speaker-bleed scan right as Beat F begins
     const firstCueDelayMs = (firstSyncStreamTime - refNowCtx) * 1000;
+    if (firstBeat > 1) {
+      scheduleSessionTimer(() => {
+        if (!session.speakerBleedDetected && recWorkletNode) {
+          try { recWorkletNode.port.postMessage({ type: 'flush' }); } catch (_) {}
+        }
+      }, Math.max(0, firstCueDelayMs - 55));
+    }
     scheduleSessionTimer(() => {
       clearHudPreSyncResidue();
+      runListenWindowPcmBleedScan('end_of_listen');
     }, firstCueDelayMs);
 
     scheduleBeatMissCheck = (k, centerBufSec, earlyHalfSec, lateHalfSec, retryCount = 0) => {
@@ -8381,9 +9598,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         const warnMsg = `Missed sync tap on beat ${beatNumber} (${heardSoFar} of ${k + 1} detected).`;
         const firstWarning = !session.warnedMissedBeat;
         session.warnedMissedBeat = true;
-        setHudSyncWarning(warnMsg, firstWarning);
-        if (firstWarning) {
-          showToast(`⚠️ Missed sync tap on beat ${beatNumber}! Stop now to retry or lower threshold.`, 'warning', 5500);
+        if (!session.isPractice) {
+          setHudSyncWarning(warnMsg, firstWarning);
+          if (firstWarning) {
+            showToast(`⚠️ Missed sync tap on beat ${beatNumber}! Stop now to retry or lower threshold.`, 'warning', 5500);
+          }
         }
         recDiag('REC_SYNC_EARLY_BEAT_MISSED', {
           mode,
@@ -8435,6 +9654,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           try { recWorkletNode.port.postMessage({ type: 'set_config', detectTransients: false }); } catch (_) {}
         }
         if (session.guideMissingError) return;
+        runListenWindowPcmBleedScan('post_sync_verify');
 
         const sr = recAudioCtx ? recAudioCtx.sampleRate : 44100;
         const expFirstSec = session.expSyncBufferSec[0] || 0;
@@ -8502,9 +9722,11 @@ document.addEventListener('DOMContentLoaded', async () => {
           }
           const firstWarn = !session.warnedMissedBeat;
           session.warnedMissedBeat = true;
-          setHudSyncWarning(failMsg, firstWarn);
-          if (firstWarn) {
-            showToast(`⚠️ Sync incomplete: only ${foundCount} of ${numBeats} tap peaks detected! Stop now to retry.`, 'warning', 8000);
+          if (!session.isPractice) {
+            setHudSyncWarning(failMsg, firstWarn);
+            if (firstWarn) {
+              showToast(`⚠️ Sync incomplete: only ${foundCount} of ${numBeats} tap peaks detected! Stop now to retry.`, 'warning', 8000);
+            }
           }
           recDiag('REC_SYNC_EARLY_VERIFY_FAILED', {
             mode,
@@ -8775,22 +9997,29 @@ document.addEventListener('DOMContentLoaded', async () => {
         }, { forcePersist: true });
       }
 
-      setTransportRecordingUI(true);
-      if (btnRecord) btnRecord.classList.add('recording');
-      if (recordingHUD) {
-        recordingHUD.classList.remove('hidden');
-        recordingHUD.style.display = 'flex';
+      setTransportRecordingUI(!isPracticeSession);
+      if (!isPracticeSession) {
+        if (btnRecord) btnRecord.classList.add('recording');
+        if (recordingHUD) {
+          recordingHUD.classList.remove('hidden');
+          recordingHUD.style.display = 'flex';
+        }
+        applyRetakePlaybackMuteIfArmed();
+      } else if (recordingHUD) {
+        recordingHUD.classList.add('hidden');
+        recordingHUD.style.display = 'none';
       }
 
-      if (useNanodawSync) {
+      if (useNanodawSync || isPracticeSession) {
         if (isTrackGuide) {
           if (selectedGuideTrackIdx !== '') {
-            await startNanodawSyncRecording({ mode: 'track', guideTrackIdx: parseInt(selectedGuideTrackIdx, 10), flowEpoch: myFlowEpoch });
+            await startNanodawSyncRecording({ mode: 'track', guideTrackIdx: parseInt(selectedGuideTrackIdx, 10), flowEpoch: myFlowEpoch, isPractice: isPracticeSession });
           } else {
             recDiag('REC_ABORT_NO_GUIDE_TRACK', {}, { level: 'warn', forcePersist: true });
             if (window.zoomProfiler && typeof window.zoomProfiler.endRecSession === 'function') {
               window.zoomProfiler.endRecSession('aborted', { reason: 'no_guide_track_selected' });
             }
+            restoreRetakePlaybackMute();
             audio.isRecording = false;
             audio.isRecordingMode = false;
             if (typeof audio.resetLiveRecordingHorizon === 'function') {
@@ -8799,16 +10028,17 @@ document.addEventListener('DOMContentLoaded', async () => {
             audio.setPlaybackAudioSession();
             cleanupRecordingNodes({ closeModal: false });
             if (!audio.isPlaying) releaseWakeLock();
-            showToast('Please select a guide track, generate a Metronome track, or choose Metronome Synth Beats.', 'warning', 4500);
+            showToast('Please select a guide track, generate a Click Track, or choose Click.', 'warning', 4500);
             return;
           }
         } else {
-          await startNanodawSyncRecording({ mode: 'synth', flowEpoch: myFlowEpoch });
+          await startNanodawSyncRecording({ mode: 'synth', flowEpoch: myFlowEpoch, isPractice: isPracticeSession });
         }
       } else {
         await startStandardPrelude(myFlowEpoch);
       }
     } catch (err) {
+      restoreRetakePlaybackMute();
       console.error('Failed to start recording:', err);
       recDiag('REC_FLOW_FATAL_ERROR', {
         name: err && err.name ? err.name : undefined,
@@ -8945,9 +10175,53 @@ document.addEventListener('DOMContentLoaded', async () => {
     activePreludeTimerIds.push(downbeatTid);
   }
 
+  function commitRecordedTakeToProject({ chunks, duration, offset, preferredInsertIdx = null, retakeTrackId = null, rawSuffix = '' }) {
+    if (retakeTrackId && Array.isArray(audio.tracks)) {
+      const rIdx = audio.tracks.findIndex((t) => t && t.trackId === retakeTrackId);
+      if (rIdx >= 0) {
+        const oldTrk = audio.tracks[rIdx];
+        const oldState = (state.tracksState && state.tracksState[rIdx]) ? { ...state.tracksState[rIdx] } : null;
+        const origWasMuted = (activeRetakeMuteRestore && activeRetakeMuteRestore.trackId === retakeTrackId)
+          ? Boolean(activeRetakeMuteRestore.wasMuted)
+          : false;
+        activeRetakeMuteRestore = null;
+        const keepName = (oldTrk.name || `Track ${rIdx + 1}`) + rawSuffix;
+        const keepColor = oldTrk.color || '#ef4444';
+
+        audio.deleteTrack(rIdx);
+        audio.addRecordedTrackChunks(keepName, chunks, duration, offset, keepColor, rIdx, {
+          trackId: retakeTrackId
+        });
+        if (oldState && state.tracksState && state.tracksState[rIdx]) {
+          if (typeof oldState.volume === 'number') state.setTrackVolume(rIdx, oldState.volume);
+          if (Boolean(state.tracksState[rIdx].mute) !== origWasMuted) state.toggleTrackMute(rIdx);
+          if (Boolean(state.tracksState[rIdx].solo) !== Boolean(oldState.solo)) state.toggleTrackSolo(rIdx);
+        }
+        if (typeof state.selectTrack === 'function') {
+          state.selectTrack(rIdx);
+        }
+        retakeTargetTrackId = null;
+        return { takeName: keepName, trackIndex: rIdx, wasRetake: true };
+      }
+    }
+
+    recordedTakesCount++;
+    const takeName = `Recorded Take ${recordedTakesCount}${rawSuffix}`;
+    const insertIdx = (preferredInsertIdx !== null && preferredInsertIdx !== undefined && preferredInsertIdx >= 0)
+      ? preferredInsertIdx
+      : null;
+    audio.addRecordedTrackChunks(takeName, chunks, duration, offset, '#ef4444', insertIdx);
+    const actualIdx = insertIdx !== null ? Math.min(insertIdx, audio.tracks.length - 1) : (audio.tracks.length - 1);
+    return { takeName, trackIndex: actualIdx, wasRetake: false };
+  }
+
   // --- Stop Recording & Add New Track (Zero-Extra-Copy Chunked Materialization & Immutable Snapshot) ---
   async function stopRecording() {
     if (!isRecording) return;
+    if (isPracticeSession) {
+      cancelRecording('stop_during_practice');
+      return;
+    }
     const stopStartPerf = performance.now();
     const stateAtStop = recordingState;
     recDiag('REC_STOP_BEGIN', {
@@ -9052,6 +10326,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     };
 
+    const retakeTrackIdSnap = retakeTargetTrackId;
     const stopCtx = {
       startPlayheadSnap,
       useInternalGainSnap,
@@ -9065,6 +10340,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       recChCfg,
       isStereoTake,
       streamAnomaliesSnap,
+      retakeTrackIdSnap,
       stopStartPerf,
       logRecSessionEnd
     };
@@ -9072,6 +10348,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       // Discard cleanly if stopped during pre-take count-in / sync preroll before the real downbeat (M7)
       if (syncSessionSnapshot && syncSessionSnapshot.mode === 'synth' && stateAtStop === 'sync_preroll') {
+        restoreRetakePlaybackMute();
         const startBeatNum = syncSessionSnapshot.preTakeBeats + 1;
         recDiag('REC_SYNTH_STOPPED_BEFORE_TAKE_DOWNBEAT', {
           takeStartBeat: startBeatNum,
@@ -9084,6 +10361,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       if (!syncSessionSnapshot && stateAtStop === 'pass2_prelude') {
+        restoreRetakePlaybackMute();
         recDiag('REC_STD_STOPPED_DURING_PRELUDE', {
           capturedSamples: pass2AudioStore.totalSamples
         }, { level: 'info', forcePersist: true });
@@ -9122,15 +10400,20 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
 
         if (!materialized) {
+          restoreRetakePlaybackMute();
           logRecSessionEnd('too_short', { capturedSamples: pass2AudioStore.totalSamples });
           audio.seek(startPlayheadSnap, { allowDuringRecording: true });
           showToast('Recording was too short to save.', 'info', 3500);
           return;
         }
 
-        recordedTakesCount++;
-        const takeName = `Recorded Take ${recordedTakesCount}`;
-        audio.addRecordedTrackChunks(takeName, materialized.chunks, materialized.duration, startPlayheadSnap, '#ef4444');
+        const committed = commitRecordedTakeToProject({
+          chunks: materialized.chunks,
+          duration: materialized.duration,
+          offset: startPlayheadSnap,
+          retakeTrackId: retakeTrackIdSnap
+        });
+        const takeName = committed.takeName;
 
         const totalStopDur = Number((performance.now() - stopStartPerf).toFixed(2));
         const takeDurationSec = Number(materialized.duration.toFixed(3));
@@ -9157,7 +10440,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
 
         const chTag = materialized.channels === 2 ? ' · Stereo' : '';
-        showToast(`Added "${takeName}" (${materialized.duration.toFixed(1)}s${chTag}) to project!`, 'success', 4000);
+        const actionVerb = committed.wasRetake ? 'Replaced' : 'Added';
+        showToast(`${actionVerb} "${takeName}" (${materialized.duration.toFixed(1)}s${chTag})!`, 'success', 4000);
         audio.seek(startPlayheadSnap, { allowDuringRecording: true });
         timeline.render();
         timeline.renderWaveforms();
@@ -9206,6 +10490,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         showToast(`Error processing recording: ${procErr && procErr.message ? procErr.message : procErr}`, 'error', 5500);
       }
     } finally {
+      restoreRetakePlaybackMute();
       pass2AudioStore.reset(4);
       pass2AudioStoreR.reset(4);
       if (typeof audio.resetLiveRecordingHorizon === 'function') {
@@ -9440,10 +10725,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
 
-    recordedTakesCount++;
-    const takeName = `Recorded Take ${recordedTakesCount}`;
     const insertIdx = (isTrackMode && resolvedGuideIdx !== null && resolvedGuideIdx >= 0) ? (resolvedGuideIdx + 1) : null;
-    audio.addRecordedTrackChunks(takeName, materialized.chunks, materialized.duration, finalOffset, '#ef4444', insertIdx);
+    const committed = commitRecordedTakeToProject({
+      chunks: materialized.chunks,
+      duration: materialized.duration,
+      offset: finalOffset,
+      preferredInsertIdx: insertIdx,
+      retakeTrackId: stopCtx.retakeTrackIdSnap
+    });
+    const takeName = committed.takeName;
+    const finalRecIdx = committed.trackIndex;
 
     audio.seek(startPlayheadSnap, { allowDuringRecording: true });
     timeline.render();
@@ -9451,9 +10742,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     if (isTrackMode && resolvedGuideIdx !== null && resolvedGuideIdx >= 0) {
       const recPeaksTimelineSec = takePeaksSec.map(tSec => finalOffset + (tSec - trimmedSec));
+      const newGuideIdx = syncSession.guideTrackId
+        ? audio.tracks.findIndex((t) => t && t.trackId === syncSession.guideTrackId)
+        : resolvedGuideIdx;
       timeline.setSyncLines({
-        metroTrackIndex: resolvedGuideIdx,
-        recTrackIndex: insertIdx,
+        metroTrackIndex: newGuideIdx >= 0 ? newGuideIdx : resolvedGuideIdx,
+        recTrackIndex: finalRecIdx,
         metroPeaksTimelineSec: refTimelineSec,
         recPeaksTimelineSec
       });
@@ -9520,10 +10814,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
     if (!materialized) return false;
 
-    recordedTakesCount++;
-    const takeName = `Recorded Take ${recordedTakesCount}`;
     const insertIdx = (guideIdx !== null && guideIdx !== undefined && guideIdx >= 0) ? guideIdx + 1 : audio.tracks.length;
-    audio.addRecordedTrackChunks(takeName, materialized.chunks, materialized.duration, startPlayheadSnap, '#ef4444', insertIdx);
+    const committed = commitRecordedTakeToProject({
+      chunks: materialized.chunks,
+      duration: materialized.duration,
+      offset: startPlayheadSnap,
+      preferredInsertIdx: insertIdx,
+      retakeTrackId: stopCtx.retakeTrackIdSnap
+    });
+    const takeName = committed.takeName;
 
     const takeDurationSec = Number(materialized.duration.toFixed(3));
     recDiag('REC_NANODAW_SYNC_FALLBACK_ADDED', {
@@ -9681,73 +10980,82 @@ document.addEventListener('DOMContentLoaded', async () => {
       closeRecordSetupModalCleanly('cancel_btn');
     });
   }
-  if (btnStartRecordingAction) {
-    btnStartRecordingAction.addEventListener('click', () => {
-      if (isPlayheadAtMaxRecordingLimit()) {
-        const maxMins = Math.round(getMaxRecordingTimelineSec() / 60);
-        showToast(`Playhead is at the maximum ${maxMins}:00 project length. Rewind or seek earlier to record.`, 'warning', 4500);
-        syncStartRecordingButtonState();
-        return;
+  function launchSessionFromModal({ practice = false, skipModalReadyGuard = false } = {}) {
+    if (isPlayheadAtMaxRecordingLimit()) {
+      const maxMins = Math.round(getMaxRecordingTimelineSec() / 60);
+      showToast(`Playhead is at the maximum ${maxMins}:00 project length. Rewind or seek earlier to record.`, 'warning', 4500);
+      syncStartRecordingButtonState();
+      return;
+    }
+    if (!skipModalReadyGuard && !canStartRecordingFromModal()) {
+      if (isRecordDialogEngineReady() && !isGuideTrackRequirementMet() && hasOnlyNoneGuideOption()) {
+        showGuideTrackEmptyHintPopup();
       }
-      // Guard: Strictly block starting until play(silence), record capture, and mic permissions are all ready (plus Option 1 Guide Track)
-      if (!canStartRecordingFromModal()) {
-        if (isRecordDialogEngineReady() && !isGuideTrackRequirementMet() && hasOnlyNoneGuideOption()) {
-          showGuideTrackEmptyHintPopup();
-        }
-        syncStartRecordingButtonState();
-        return;
-      }
+      syncStartRecordingButtonState();
+      return;
+    }
 
-      isRecordingStarting = true;
-      syncRecordingBusyFlag();
-      hideGuideTrackEmptyHintPopup(true);
-      disarmVuPermBanner();
-      invalidateDialogEngineReady();
-      disposeReusableEnumeratedStream();
-      if (typeof audio.stopDialogSilenceLoop === 'function') {
-        audio.stopDialogSilenceLoop();
-      }
+    isPracticeSession = Boolean(practice);
+    if (isPracticeSession && record2PassSync && !record2PassSync.checked) {
+      record2PassSync.checked = true;
+      updateRecordModalToggles();
+    }
 
-      // 1. Immediate visual feedback on the button
+    hideMatchboxSyncOverlay();
+    isRecordingStarting = true;
+    syncRecordingBusyFlag();
+    hideGuideTrackEmptyHintPopup(true);
+    setGearPopoverOpen(false);
+    disarmVuPermBanner();
+    invalidateDialogEngineReady();
+    disposeReusableEnumeratedStream();
+    if (typeof audio.stopDialogSilenceLoop === 'function') {
+      audio.stopDialogSilenceLoop();
+    }
+
+    if (btnStartRecordingAction) {
       btnStartRecordingAction.textContent = '⏳ Initializing...';
       btnStartRecordingAction.disabled = true;
+    }
+    if (btnStartPracticeAction) {
+      btnStartPracticeAction.disabled = true;
+    }
 
-      // 2. Transfer active VU stream to recStream ONLY if it matches selected device AND satisfies selected channel count! (M3)
-      const sel = parseChannelSelection(recordChannelSelect ? recordChannelSelect.value : 'mono:0');
-      const selectedDevId = recordDeviceSelect ? recordDeviceSelect.value : '';
-      const vuStreamLive = Boolean(vuStream && vuStream.active && vuStream.getAudioTracks().length > 0 && vuStream.getAudioTracks()[0].readyState === 'live');
-      const vuTrackDevId = vuStreamLive ? (vuStream.getAudioTracks()[0].getSettings?.()?.deviceId || '') : '';
-      const vuMatchesDevice = !selectedDevId || !vuTrackDevId || selectedDevId === 'default' || vuTrackDevId === selectedDevId;
-      const canTransferVuStream = vuStreamLive && vuMatchesDevice && (getStreamActualChannels(vuStream) >= sel.neededChannels);
-      recDiag('REC_START_BTN_CLICK', {
-        channelSelection: sel,
-        transferredVuStream: canTransferVuStream,
-        vuStreamChannels: vuStreamLive ? getStreamActualChannels(vuStream) : 0,
-        vuStreamSpec: vuStreamLive ? inspectMediaStream(vuStream) : null,
-        ctx: inspectAudioCtx(audio.audioCtx)
-      }, { forcePersist: true });
+    const sel = parseChannelSelection(recordChannelSelect ? recordChannelSelect.value : 'mono:0');
+    const selectedDevId = recordDeviceSelect ? recordDeviceSelect.value : '';
+    const vuStreamLive = Boolean(vuStream && vuStream.active && vuStream.getAudioTracks().length > 0 && vuStream.getAudioTracks()[0].readyState === 'live');
+    const vuTrackDevId = vuStreamLive ? (vuStream.getAudioTracks()[0].getSettings?.()?.deviceId || '') : '';
+    const vuMatchesDevice = !selectedDevId || !vuTrackDevId || selectedDevId === 'default' || vuTrackDevId === selectedDevId;
+    const canTransferVuStream = vuStreamLive && vuMatchesDevice && (getStreamActualChannels(vuStream) >= sel.neededChannels);
+    recDiag(isPracticeSession ? 'REC_PRACTICE_BTN_CLICK' : 'REC_START_BTN_CLICK', {
+      isPractice: isPracticeSession,
+      channelSelection: sel,
+      transferredVuStream: canTransferVuStream,
+      vuStreamChannels: vuStreamLive ? getStreamActualChannels(vuStream) : 0,
+      vuStreamSpec: vuStreamLive ? inspectMediaStream(vuStream) : null,
+      ctx: inspectAudioCtx(audio.audioCtx)
+    }, { forcePersist: true });
 
-      if (canTransferVuStream) {
-        recStream = vuStream;
-        vuStream = null;
-        stopVUMonitor(true);
-      } else {
-        stopVUMonitor(false);
-      }
+    if (canTransferVuStream) {
+      recStream = vuStream;
+      vuStream = null;
+      stopVUMonitor(true);
+    } else {
+      stopVUMonitor(false);
+    }
 
-      // 3. Close the modal
-      if (recordSetupModal) {
-        recordSetupModal.classList.add('hidden');
-        recordSetupModal.style.display = 'none';
-      }
+    if (recordSetupModal) {
+      recordSetupModal.classList.add('hidden');
+      recordSetupModal.style.display = 'none';
+    }
 
-      // 4. Immediate visual feedback: Show recording HUD with SYNC/REC badge, initial (F - 1) green triangles & wide Stop button!
+    const isSyncEnabled = isPracticeSession || (record2PassSync ? record2PassSync.checked : true);
+    if (!isPracticeSession) {
       setTransportRecordingUI(true);
       if (recordingHUD) {
         recordingHUD.classList.remove('hidden');
         recordingHUD.style.display = 'flex';
       }
-      const isSyncEnabled = record2PassSync ? record2PassSync.checked : true;
       if (hudRecStatusText) {
         hudRecStatusText.textContent = isSyncEnabled ? 'SYNC' : 'REC';
       }
@@ -9760,9 +11068,48 @@ document.addEventListener('DOMContentLoaded', async () => {
       } else {
         initHudPreSyncTriangles(4);
       }
+    } else if (recordingHUD) {
+      recordingHUD.classList.add('hidden');
+      recordingHUD.style.display = 'none';
+    }
 
-      // 5. Kick off recording flow
-      startRecordingFlow();
+    startRecordingFlow();
+  }
+
+  if (btnStartRecordingAction) {
+    btnStartRecordingAction.addEventListener('click', () => {
+      launchSessionFromModal({ practice: false });
+    });
+  }
+  if (btnStartPracticeAction) {
+    btnStartPracticeAction.addEventListener('click', () => {
+      launchSessionFromModal({ practice: true });
+    });
+  }
+
+  if (btnMatchboxCancel) {
+    btnMatchboxCancel.addEventListener('click', () => {
+      if (isRecording || isRecordingStarting) {
+        cancelRecording('matchbox_cancel_btn');
+      } else {
+        hideMatchboxSyncOverlay();
+      }
+    });
+  }
+  if (btnPracticeAgain) {
+    btnPracticeAgain.addEventListener('click', () => {
+      launchSessionFromModal({ practice: true, skipModalReadyGuard: true });
+    });
+  }
+  if (btnPracticeRecordNow) {
+    btnPracticeRecordNow.addEventListener('click', () => {
+      launchSessionFromModal({ practice: false, skipModalReadyGuard: true });
+    });
+  }
+  if (btnPracticeBackSetup) {
+    btnPracticeBackSetup.addEventListener('click', () => {
+      hideMatchboxSyncOverlay();
+      if (btnRecord) btnRecord.click();
     });
   }
   if (recordSetupModal) {
@@ -11548,8 +12895,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   const wfConceptStageSvg = document.getElementById('wfConceptStageSvg');
 
   function syncStudioLandingVisibility() {
-    if (!studioLandingOverlay) return;
     const trackCount = state.project && Array.isArray(state.project.tracks) ? state.project.tracks.length : 0;
+    document.body.classList.toggle('has-no-tracks', trackCount === 0);
+    if (!studioLandingOverlay) return;
     const shouldHide = trackCount > 0 || isRecording || isRecordingStarting || transportRecModeActive || isWaveEditActive;
     studioLandingOverlay.hidden = shouldHide;
     if (shouldHide && wfConceptModalOverlay && !wfConceptModalOverlay.hidden) {
@@ -11565,51 +12913,101 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  // 3D Horizontal ♫-Paperclip Flip Rig
+  // 3D Horizontal ♫-Paperclip Flip Rig (Pixel-exact match to mockup kinematics & Z-spread)
   let landingFlipped = false;
   let landingAngleDeg = 0;
   let landingFlipRafId = null;
 
-  function applyLandingPaperclipAngle(deg) {
-    landingAngleDeg = deg;
-    if (landingFlipInner) {
-      landingFlipInner.style.transform = `rotateY(${deg.toFixed(2)}deg)`;
+  function syncPaperclipRigForAngle(angleDeg, clipSpringDeg = 0, clipSpreadZ = 10) {
+    const showBack = angleDeg >= 90;
+    if (clipRigFrontBehind) {
+      clipRigFrontBehind.style.visibility = showBack ? 'hidden' : 'visible';
+      clipRigFrontBehind.style.transform = `translateZ(${(-clipSpreadZ).toFixed(2)}px) rotateZ(${clipSpringDeg.toFixed(2)}deg)`;
     }
-    const isBackHalf = deg >= 90;
-    if (clipRigFrontBehind) clipRigFrontBehind.style.visibility = isBackHalf ? 'hidden' : 'visible';
-    if (clipRigFrontOver) clipRigFrontOver.style.visibility = isBackHalf ? 'hidden' : 'visible';
-    if (clipRigBackBehind) clipRigBackBehind.style.visibility = isBackHalf ? 'visible' : 'hidden';
-    if (clipRigBackOver) clipRigBackOver.style.visibility = isBackHalf ? 'visible' : 'hidden';
+    if (clipRigFrontOver) {
+      clipRigFrontOver.style.visibility = showBack ? 'hidden' : 'visible';
+      clipRigFrontOver.style.transform = `translateZ(${clipSpreadZ.toFixed(2)}px) rotateZ(${clipSpringDeg.toFixed(2)}deg)`;
+    }
+    if (clipRigBackBehind) {
+      clipRigBackBehind.style.visibility = showBack ? 'visible' : 'hidden';
+      clipRigBackBehind.style.transform = `rotateY(180deg) translateZ(${(-clipSpreadZ).toFixed(2)}px) rotateZ(${clipSpringDeg.toFixed(2)}deg)`;
+    }
+    if (clipRigBackOver) {
+      clipRigBackOver.style.visibility = showBack ? 'visible' : 'hidden';
+      clipRigBackOver.style.transform = `rotateY(180deg) translateZ(${clipSpreadZ.toFixed(2)}px) rotateZ(${clipSpringDeg.toFixed(2)}deg)`;
+    }
   }
 
-  function toggleLandingCardFlip() {
-    landingFlipped = !landingFlipped;
-    const targetDeg = landingFlipped ? 180 : 0;
-    const startDeg = landingAngleDeg;
+  function animatePaperclipCardFlip(targetFlipped) {
+    if (!landingFlipInner) return;
+    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (landingFlipRafId !== null) {
       cancelAnimationFrame(landingFlipRafId);
       landingFlipRafId = null;
     }
-    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduced) {
-      applyLandingPaperclipAngle(targetDeg);
+
+    landingFlipped = Boolean(targetFlipped);
+    const startAngle = landingAngleDeg;
+    const endAngle = landingFlipped ? 180 : 0;
+    const dir = endAngle >= startAngle ? 1 : -1;
+
+    if (reducedMotion) {
+      landingAngleDeg = endAngle;
+      landingFlipInner.style.transform = `rotateY(${endAngle}deg)`;
+      syncPaperclipRigForAngle(endAngle, 0, 10);
       return;
     }
-    const durMs = 540;
+
+    const durationMs = 580;
     const t0 = performance.now();
+
     const step = (now) => {
-      const t = Math.min(1, (now - t0) / durMs);
-      const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-      applyLandingPaperclipAngle(startDeg + (targetDeg - startDeg) * ease);
-      if (t < 1) {
+      const rawT = Math.min(1, (now - t0) / durationMs);
+      const eased = rawT < 0.5
+        ? 4 * rawT * rawT * rawT
+        : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+
+      const angle = startAngle + (endAngle - startAngle) * eased;
+      landingAngleDeg = angle;
+
+      // Physical card lift + slight pitch/bank as if pinched & flipped from the top-center ♫ paperclip
+      const bell = Math.sin(rawT * Math.PI);
+      const liftZ = bell * 34;
+      const pitchX = bell * 7.5;
+      const bankZ = Math.sin(rawT * Math.PI * 2) * (-2.6 * dir);
+
+      // Widen 3D paperclip leg separation mid-flip to prevent any Z-fighting with card shells, plus elastic settle wobble
+      const clipSpreadZ = 10 + bell * 6;
+      let clipSpringDeg = 0;
+      if (rawT < 0.22) {
+        clipSpringDeg = Math.sin((rawT / 0.22) * Math.PI) * (-4.5 * dir);
+      } else if (rawT > 0.68) {
+        const settleT = (rawT - 0.68) / 0.32;
+        clipSpringDeg = Math.sin(settleT * Math.PI * 2.5) * (1 - settleT) * (6.2 * dir);
+      }
+
+      landingFlipInner.style.transform =
+        `translateZ(${liftZ.toFixed(2)}px) rotateX(${pitchX.toFixed(2)}deg) rotateZ(${bankZ.toFixed(2)}deg) rotateY(${angle.toFixed(2)}deg)`;
+      syncPaperclipRigForAngle(angle, clipSpringDeg, clipSpreadZ);
+
+      if (rawT < 1) {
         landingFlipRafId = requestAnimationFrame(step);
       } else {
         landingFlipRafId = null;
-        applyLandingPaperclipAngle(targetDeg);
+        landingAngleDeg = endAngle;
+        landingFlipInner.style.transform = `rotateY(${endAngle}deg)`;
+        syncPaperclipRigForAngle(endAngle, 0, 10);
       }
     };
+
     landingFlipRafId = requestAnimationFrame(step);
   }
+
+  function toggleLandingCardFlip() {
+    if (landingFlipInner) landingFlipInner.classList.remove('is-clip-hovered');
+    animatePaperclipCardFlip(!landingFlipped);
+  }
+  syncPaperclipRigForAngle(0, 0, 10);
 
   [btnPaperclipFront, btnPaperclipBack].forEach((clipBtn) => {
     if (!clipBtn) return;
@@ -12378,11 +13776,23 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
 
+    if (matchboxSyncOverlay && !matchboxSyncOverlay.hidden && !isRecording && !isRecordingStarting) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        hideMatchboxSyncOverlay();
+        return;
+      }
+    }
+
     // Treat div-based modals (#recordSetupModal, #shareModal) as full modals for keyboard shortcuts (H3)
     if (isRecordSetupModalOpen()) {
       if (e.code === 'Escape') {
         e.preventDefault();
-        closeRecordSetupModalCleanly('escape_key');
+        if (recGearPopover && !recGearPopover.hidden) {
+          setGearPopoverOpen(false);
+        } else {
+          closeRecordSetupModalCleanly('escape_key');
+        }
       }
       return;
     }
