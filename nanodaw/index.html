@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=a3">
+  <link rel="stylesheet" href="styles.css?v=a4">
 </head>
 <body class="has-no-tracks">
   <!-- Stationary Top App Header (Does NOT flip; File icon & version badge removed) -->
@@ -141,7 +141,7 @@
 
             <!-- Fixed-width Play + Record slot -->
             <div class="transport-play-rec-slot" id="transportPlayRecSlot">
-              <button type="button" class="transport-btn btn-play-hero" id="btnPlay" title="Play (Space)">
+              <button type="button" class="transport-btn btn-play-hero" id="btnPlay" title="Add or record a track to play" aria-label="Play (no tracks)" disabled>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                   <polygon points="6 4 20 12 6 20 6 4"/>
                 </svg>
@@ -307,20 +307,14 @@
         <!-- Wave Editing Mode Primary Toolbar (Desktop Full Row / Mobile Sub-Row 1) -->
         <section class="transport-bar transport-bar-edit">
           <div id="waveEditToolbar" class="wave-edit-toolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Waveform editing controls">
-            <!-- Combined Start + Duration Selection Readout + Vertically-Stacked Tempo/Signature Shortcut -->
-            <div class="wave-edit-time-box" role="group" aria-label="Selection start, duration, and tempo">
-              <div class="wave-edit-time-col wave-edit-time-desktop">
-                <span class="wave-edit-time-cap">Start</span>
-                <span class="wave-edit-time-val" id="editSelStartDisplay">--:--.---</span>
-              </div>
-              <span class="wave-edit-time-short" id="editSelStartShort">--:--.-</span>
+            <!-- Combined Start + Duration Selection Readout + Vertically-Stacked Tempo/Signature Shortcut (same graphic language as main shuttle) -->
+            <div class="time-display-box wave-edit-time-box" role="group" aria-label="Selection start, duration, and tempo">
+              <span class="time-readout wave-edit-time-desktop" id="editSelStartDisplay">--:--.---</span>
+              <span class="time-readout wave-edit-time-short" id="editSelStartShort">--:--.-</span>
               <span class="wave-edit-time-plus" aria-hidden="true">+</span>
-              <div class="wave-edit-time-col wave-edit-time-desktop">
-                <span class="wave-edit-time-cap wave-edit-time-cap-dur">Duration</span>
-                <span class="wave-edit-time-val wave-edit-time-val-dur" id="editSelDurDisplay">--:--.---</span>
-              </div>
-              <span class="wave-edit-time-short wave-edit-time-val-dur" id="editSelDurShort">--.-s</span>
-              <button type="button" class="wave-edit-clear-pins-btn" id="btnClearEditPins" title="Unpin selected markers" aria-label="Unpin selected markers">&times;</button>
+              <span class="time-readout wave-edit-time-desktop" id="editSelDurDisplay">--:--.---</span>
+              <span class="time-readout wave-edit-time-short" id="editSelDurShort">--.-s</span>
+              <button type="button" class="wave-edit-clear-pins-btn" id="btnClearEditPins" title="Unpin selected markers" aria-label="Unpin selected markers" disabled>&times;</button>
 
               <span class="time-tempo-divider" aria-hidden="true"></span>
               <button type="button" class="wave-edit-inline-tempo-btn" id="btnEditTempoMeter" title="Change Project Tempo (with Tap Tempo) &amp; Time Signature">
@@ -1192,7 +1186,7 @@
           <span>Files And Settings</span>
         </h1>
         <div class="modal-header-right-controls">
-          <span class="version-badge" id="appVersionBadge" title="NANOdaw Build Version">a3</span>
+          <span class="version-badge" id="appVersionBadge" title="NANOdaw Build Version">a4</span>
           <button type="button" class="btn-discreet-modal-log" data-download-diag-log="file_dialog" title="Download Diagnostic JSON Log" aria-label="Download diagnostic log">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
@@ -1917,29 +1911,30 @@
   <!-- Zero-Scroll Compact Record & Click Track Setup Modal -->
   <div class="modal-backdrop hidden" id="recordSetupModal" style="display: none;">
     <div class="modal-card nd-rec-modal-card">
-      <!-- Row 1: Unified Segmented Header (Record | Click Track + Log + Close) -->
-      <div class="nd-rec-header-row">
+      <!-- Row 1: Browser / Drawer Folder-Tab Header (matching main shuttle drawer-tab graphic language; neutral, non-button colors) -->
+      <div class="nd-rec-folder-header">
         <span id="recordModalHeaderTitle" class="visually-hidden">Record and Click Track Setup</span>
-        <div class="nd-rec-tab-seg" role="tablist" aria-label="Recording mode">
-          <button id="tabBtnRecord" type="button" role="tab" aria-selected="true" class="nd-rec-tab-btn is-active-record">
-            <span class="nd-rec-tab-dot" aria-hidden="true"></span>
+        <div class="nd-rec-tablist" role="tablist" aria-label="Recording mode">
+          <button id="tabBtnRecord" type="button" role="tab" aria-selected="true" tabindex="0" class="nd-rec-folder-tab">
             <span>Record</span>
           </button>
-          <button id="tabBtnMetronome" type="button" role="tab" aria-selected="false" class="nd-rec-tab-btn">
-            <span aria-hidden="true">&#9201;</span>
+          <button id="tabBtnMetronome" type="button" role="tab" aria-selected="false" tabindex="-1" class="nd-rec-folder-tab">
             <span>Click Track</span>
           </button>
         </div>
-        <button type="button" class="btn-discreet-modal-log nd-rec-log-btn" id="btnRecModalGetLog" title="Download Realtime Diagnostic Log" aria-label="Download diagnostic log">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
-          </svg>
-        </button>
-        <button type="button" class="nd-rec-close-btn" id="btnCloseRecordSetupModal" aria-label="Close record dialog">&times;</button>
+        <div class="nd-rec-header-actions">
+          <button type="button" class="btn-discreet-modal-log nd-rec-log-btn" id="btnRecModalGetLog" title="Download Realtime Diagnostic Log" aria-label="Download diagnostic log">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
+            </svg>
+          </button>
+          <button type="button" class="nd-rec-close-btn" id="btnCloseRecordSetupModal" aria-label="Close record dialog">&times;</button>
+        </div>
       </div>
 
-      <!-- Tab 1: Compact Zero-Scroll Audio Record Deck -->
-      <div id="tabContentRecord" class="nd-rec-tab-pane">
+      <div class="nd-rec-body-wrap">
+        <!-- Tab 1: Compact Zero-Scroll Audio Record Deck -->
+        <div id="tabContentRecord" role="tabpanel" aria-labelledby="tabBtnRecord" class="nd-rec-tab-pane">
         <!-- Retake Indicator / Option for New Track (shown when an existing track can be replaced) -->
         <div id="recRetakeBar" class="nd-rec-retake-bar" hidden>
           <div id="recRetakeNewView" class="nd-rec-retake-inner nd-rec-retake-idle">
@@ -2163,7 +2158,7 @@
       </div>
 
       <!-- Tab 2: Compact Zero-Scroll Click Track Generator -->
-      <div id="tabContentMetronome" class="nd-rec-tab-pane" style="display: none;">
+      <div id="tabContentMetronome" role="tabpanel" aria-labelledby="tabBtnMetronome" class="nd-rec-tab-pane" style="display: none;">
         <div class="nd-metro-grid-2">
           <div class="nd-metro-field">
             <label for="metroTrackName">Track Name</label>
@@ -2238,6 +2233,7 @@
             Generate Click Track
           </button>
         </div>
+      </div>
       </div>
     </div>
   </div>
@@ -2631,28 +2627,28 @@
 
   <!-- Script Modules -->
   <script src="js/lame.min.js"></script>
-  <script src="js/flac-codec.js?v=a3"></script>
-  <script src="js/project-bundle.js?v=a3"></script>
-  <script src="js/profiler.js?v=a3"></script>
-  <script src="js/mp3-decoder.js?v=a3"></script>
-  <script src="js/state-manager.js?v=a3"></script>
-  <script src="js/waveform-cache.js?v=a3"></script>
-  <script src="js/audio-engine.js?v=a3"></script>
-  <script src="js/timeline-ui.js?v=a3"></script>
-  <script src="js/cloud-client.js?v=a3"></script>
-  <script src="js/app.js?v=a3"></script>
+  <script src="js/flac-codec.js?v=a4"></script>
+  <script src="js/project-bundle.js?v=a4"></script>
+  <script src="js/profiler.js?v=a4"></script>
+  <script src="js/mp3-decoder.js?v=a4"></script>
+  <script src="js/state-manager.js?v=a4"></script>
+  <script src="js/waveform-cache.js?v=a4"></script>
+  <script src="js/audio-engine.js?v=a4"></script>
+  <script src="js/timeline-ui.js?v=a4"></script>
+  <script src="js/cloud-client.js?v=a4"></script>
+  <script src="js/app.js?v=a4"></script>
   <script>
     (function () {
-      if (window.__NANODAW_APP_VER === 'a3') return;
+      if (window.__NANODAW_APP_VER === 'a4') return;
       try {
-        if (sessionStorage.getItem('nanodaw_sw_heal_a3')) return;
-        sessionStorage.setItem('nanodaw_sw_heal_a3', '1');
+        if (sessionStorage.getItem('nanodaw_sw_heal_a4')) return;
+        sessionStorage.setItem('nanodaw_sw_heal_a4', '1');
       } catch (_) {}
       var tasks = [];
       if ('caches' in window) {
         tasks.push(caches.keys().then(function (ks) {
           return Promise.all(ks.filter(function (k) {
-            return k.indexOf('nanodaw-shell-') === 0 && k !== 'nanodaw-shell-a3';
+            return k.indexOf('nanodaw-shell-') === 0 && k !== 'nanodaw-shell-a4';
           }).map(function (k) { return caches.delete(k); }));
         }).catch(function () {}));
       }

@@ -2001,6 +2001,12 @@ class AudioEngine {
    * Start multitrack playback from current playhead position
    */
   play(when = null) {
+    if (!this.isRecording && !this.isRecordingMode && (!this.tracks || this.tracks.length === 0)) {
+      this.playheadPosition = 0;
+      if (this.state) this.state.setCurrentTime(0);
+      this.emit('time_update', { time: 0 });
+      return;
+    }
     if (typeof this.onBeforePlaybackStart === 'function') {
       try { this.onBeforePlaybackStart(); } catch (_) {}
     }
@@ -2482,8 +2488,9 @@ class AudioEngine {
     if ((this.isRecording || this.isRecordingBusy) && !(options && options.allowDuringRecording)) {
       return;
     }
-    const totalDur = this.getTotalDuration();
-    const targetTime = Math.max(0, Math.min(totalDur, timeInSeconds));
+    const noTracksIdle = (!this.tracks || this.tracks.length === 0) && !this.isRecording && !this.isRecordingMode;
+    const totalDur = noTracksIdle ? 0 : this.getTotalDuration();
+    const targetTime = noTracksIdle ? 0 : Math.max(0, Math.min(totalDur, timeInSeconds));
 
     this.playheadPosition = targetTime;
     this.state.setCurrentTime(targetTime);

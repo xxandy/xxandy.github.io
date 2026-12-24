@@ -4,7 +4,7 @@
  * native OS sharing, and toast notifications.
  */
 
-window.__NANODAW_APP_VER = 'a3';
+window.__NANODAW_APP_VER = 'a4';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const state = new StateManager();
@@ -262,7 +262,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (state.zoom && timeline && typeof timeline.applyZoom === 'function') {
       timeline.applyZoom(state.zoom);
     }
-    if (state.currentTime > 0) {
+    const hasTracks = Boolean(audio.tracks && audio.tracks.length > 0);
+    if (!hasTracks) {
+      state.setCurrentTime(0);
+      audio.seek(0);
+      if (timeline.scrollToStart) timeline.scrollToStart();
+    } else if (state.currentTime > 0) {
       audio.seek(state.currentTime);
       timeline.scrollToTime(state.currentTime);
     } else {
@@ -272,6 +277,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     timeline.render();
     timeline.renderWaveforms();
     timeline.updateInspectorPane();
+    if (typeof updatePlayButtonUI === 'function') {
+      updatePlayButtonUI(audio.isPlaying);
+    }
   }
 
   async function initEmptyNoneProject(tempo = 90, isExplicitNew = false, extraOpts = {}) {
@@ -643,7 +651,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         stopRecording();
       } else if (isRecordingStarting || transportRecModeActive) {
         cancelRecording('stopped_during_start');
-      } else {
+      } else if (audio.tracks && audio.tracks.length > 0) {
         audio.togglePlay();
       }
     });
@@ -946,23 +954,30 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // Playback & Recording state UI changes: Toggle hero button between Play (green triangle) and Stop (red square)
+  // Playback & Recording state UI changes: Toggle hero button between Play (green triangle) and Stop (red square),
+  // and disable Play when the project has 0 tracks (outside active recording).
   function updatePlayButtonUI(isPlaying) {
     if (!btnPlay) return;
-    const showStop = Boolean(isPlaying || transportRecModeActive || isRecording);
+    const hasTracks = Boolean(
+      (audio.tracks && audio.tracks.length > 0) ||
+      (state.project && Array.isArray(state.project.tracks) && state.project.tracks.length > 0)
+    );
+    const showStop = Boolean(isPlaying || transportRecModeActive || isRecording || isRecordingStarting);
     if (showStop) {
+      btnPlay.disabled = false;
       btnPlay.classList.add('playing');
-      btnPlay.title = (transportRecModeActive || isRecording) ? 'Stop Recording (Space)' : 'Stop (Space)';
-      btnPlay.setAttribute('aria-label', (transportRecModeActive || isRecording) ? 'Stop recording' : 'Stop playback');
+      btnPlay.title = (transportRecModeActive || isRecording || isRecordingStarting) ? 'Stop Recording (Space)' : 'Stop (Space)';
+      btnPlay.setAttribute('aria-label', (transportRecModeActive || isRecording || isRecordingStarting) ? 'Stop recording' : 'Stop playback');
       btnPlay.innerHTML = `
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
           <rect x="5" y="5" width="14" height="14" rx="2"/>
         </svg>
       `;
     } else {
+      btnPlay.disabled = !hasTracks;
       btnPlay.classList.remove('playing');
-      btnPlay.title = 'Play (Space)';
-      btnPlay.setAttribute('aria-label', 'Play');
+      btnPlay.title = hasTracks ? 'Play (Space)' : 'Add or record a track to play';
+      btnPlay.setAttribute('aria-label', hasTracks ? 'Play' : 'Play (no tracks)');
       btnPlay.innerHTML = `
         <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
           <polygon points="6 4 20 12 6 20 6 4"/>
@@ -970,6 +985,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       `;
     }
   }
+  updatePlayButtonUI(audio.isPlaying);
 
   function setTransportRecordingUI(active) {
     transportRecModeActive = Boolean(active);
@@ -4854,18 +4870,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     setGearPopoverOpen(false);
   });
 
-  function switchRecordModalTab(tab) {
+  function switchRecordModalTab(tab, moveFocus = false) {
     activeRecordModalTab = tab;
     hideGuideTrackEmptyHintPopup(true);
     setGearPopoverOpen(false);
     if (tab === 'metronome') {
       if (tabBtnRecord) {
-        tabBtnRecord.classList.remove('is-active-record');
         tabBtnRecord.setAttribute('aria-selected', 'false');
+        tabBtnRecord.tabIndex = -1;
       }
       if (tabBtnMetronome) {
-        tabBtnMetronome.classList.add('is-active-metro');
         tabBtnMetronome.setAttribute('aria-selected', 'true');
+        tabBtnMetronome.tabIndex = 0;
+        if (moveFocus) tabBtnMetronome.focus();
       }
       if (tabContentRecord) tabContentRecord.style.display = 'none';
       if (tabContentMetronome) tabContentMetronome.style.display = 'flex';
@@ -4878,12 +4895,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (metroTempo) metroTempo.value = String(getAuthoritativeProjectTempo());
     } else {
       if (tabBtnRecord) {
-        tabBtnRecord.classList.add('is-active-record');
         tabBtnRecord.setAttribute('aria-selected', 'true');
+        tabBtnRecord.tabIndex = 0;
+        if (moveFocus) tabBtnRecord.focus();
       }
       if (tabBtnMetronome) {
-        tabBtnMetronome.classList.remove('is-active-metro');
         tabBtnMetronome.setAttribute('aria-selected', 'false');
+        tabBtnMetronome.tabIndex = -1;
       }
       if (tabContentRecord) tabContentRecord.style.display = 'flex';
       if (tabContentMetronome) tabContentMetronome.style.display = 'none';
@@ -5179,7 +5197,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     audio.setPlaybackAudioSession();
   }
 
-  // Tab Switcher and Metronome Generation Listeners
+  // Tab Switcher and Metronome Generation Listeners (Selection Follows Focus on ArrowLeft/ArrowRight)
   if (tabBtnRecord) {
     tabBtnRecord.addEventListener('click', () => {
       switchRecordModalTab('record');
@@ -5195,6 +5213,20 @@ document.addEventListener('DOMContentLoaded', async () => {
       syncRecordDialogSilencePlayback();
     });
   }
+  [tabBtnRecord, tabBtnMetronome].forEach((tBtn) => {
+    if (!tBtn) return;
+    tBtn.addEventListener('keydown', (ev) => {
+      if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') {
+        ev.preventDefault();
+        const nextTab = activeRecordModalTab === 'record' ? 'metronome' : 'record';
+        switchRecordModalTab(nextTab, true);
+        syncRecordDialogSilencePlayback();
+        if (nextTab === 'record' && micPermissionState !== 'denied') {
+          startVUMonitor();
+        }
+      }
+    });
+  });
 
   if (btnCancelMetronome && recordSetupModal) {
     btnCancelMetronome.addEventListener('click', () => {
@@ -12897,6 +12929,15 @@ document.addEventListener('DOMContentLoaded', async () => {
   function syncStudioLandingVisibility() {
     const trackCount = state.project && Array.isArray(state.project.tracks) ? state.project.tracks.length : 0;
     document.body.classList.toggle('has-no-tracks', trackCount === 0);
+    if (trackCount === 0 && !isRecording && !isRecordingStarting && !transportRecModeActive) {
+      if (audio.isPlaying) {
+        audio.stop();
+      }
+      if ((audio.playheadPosition || 0) !== 0 || (state.currentTime || 0) !== 0) {
+        audio.seek(0);
+      }
+    }
+    updatePlayButtonUI(audio.isPlaying);
     if (!studioLandingOverlay) return;
     const shouldHide = trackCount > 0 || isRecording || isRecordingStarting || transportRecModeActive || isWaveEditActive;
     studioLandingOverlay.hidden = shouldHide;
@@ -13857,7 +13898,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           stopRecording();
         } else if (isRecordingStarting || transportRecModeActive) {
           cancelRecording('space_during_start');
-        } else {
+        } else if (audio.tracks && audio.tracks.length > 0) {
           audio.togglePlay();
         }
         break;

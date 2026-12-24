@@ -307,6 +307,9 @@ class StateManager {
       ? options.hashOverride
       : window.location.hash;
     this.parseUrlHash(hashSource);
+    if (tracks.length === 0) {
+      this.currentTime = 0;
+    }
 
     this.clearUnsavedChanges();
     this.suppressUrlSync = Boolean(options && options.suppressUrlUpdate);
@@ -655,7 +658,7 @@ class StateManager {
   }
 
   getProjectDuration() {
-    if (!this.project || !this.project.tracks || this.project.tracks.length === 0) return 266;
+    if (!this.project || !this.project.tracks || this.project.tracks.length === 0) return 30;
     let hasExplicit = false;
     let maxDur = 0;
     this.project.tracks.forEach(t => {

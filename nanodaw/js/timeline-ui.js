@@ -266,6 +266,10 @@ class TimelineUI {
       rulerTarget.addEventListener('mousedown', (e) => {
         if (e.button !== 0) return;
         if (this.isWaveEditMode || this.isRecordingLocked()) return;
+        if (!this.audio.tracks || this.audio.tracks.length === 0) {
+          this.audio.seek(0);
+          return;
+        }
         const rect = rulerTarget.getBoundingClientRect();
         const clickX = e.clientX - rect.left;
         const time = Math.max(0, clickX / this.pixelsPerSecond);
@@ -323,6 +327,10 @@ class TimelineUI {
     if (this.playheadHandle) {
       this.playheadHandle.addEventListener('mousedown', (e) => {
         if (e.button !== 0 || this.isWaveEditMode || this.isRecordingLocked()) return;
+        if (!this.audio.tracks || this.audio.tracks.length === 0) {
+          this.audio.seek(0);
+          return;
+        }
         e.stopPropagation();
         this.isDraggingPlayhead = true;
         const startX = e.clientX;
