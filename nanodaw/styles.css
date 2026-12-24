@@ -3619,7 +3619,7 @@ body.is-wave-edit-mode .transport-bar {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   font-family: var(--font-main);
   font-size: 12px;
   font-weight: 600;
@@ -3628,8 +3628,8 @@ body.is-wave-edit-mode .transport-bar {
   border: 1px solid #2d3b54;
   background: #1a2334;
   color: #e2e8f0;
-  padding: 7px 10px;
-  min-height: 34px;
+  padding: 6px 9px;
+  min-height: 32px;
   cursor: pointer;
   white-space: nowrap;
   transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease, box-shadow 0.14s ease;
@@ -3645,7 +3645,6 @@ body.is-wave-edit-mode .transport-bar {
 
 .wave-edit-btn:focus-visible,
 .wave-edit-btn-mini:focus-visible,
-.wave-edit-clear-pins-btn:focus-visible,
 .track-sidebar-cell[role="checkbox"]:focus-visible {
   outline: 2px solid #38bdf8;
   outline-offset: 2px;
@@ -3670,6 +3669,12 @@ body.is-wave-edit-mode .transport-bar {
     background: linear-gradient(135deg, #38bdf8, #0ea5e9);
     border-color: #7dd3fc;
     color: #020b14;
+  }
+
+  .wave-edit-btn-deselect-op:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: rgba(56, 189, 248, 0.14);
+    border-color: rgba(125, 211, 252, 0.68);
+    color: #ffffff;
   }
 
   .wave-edit-btn-delete-op:hover:not(:disabled):not([aria-disabled="true"]) {
@@ -3710,29 +3715,6 @@ body.is-wave-edit-mode .transport-bar {
   line-height: 1;
 }
 
-.wave-edit-clear-pins-btn {
-  background: transparent;
-  border: none;
-  color: #94a3b8;
-  font-size: 14px;
-  font-weight: 700;
-  line-height: 1;
-  padding: 1px 3px;
-  border-radius: 4px;
-  cursor: pointer;
-}
-
-@media (hover: hover) {
-  .wave-edit-clear-pins-btn:hover:not(:disabled) {
-    color: #ffffff;
-    background: rgba(255, 255, 255, 0.08);
-  }
-}
-
-.wave-edit-clear-pins-btn:disabled {
-  display: none;
-}
-
 .wave-edit-tempo-btn {
   font-family: var(--font-mono);
 }
@@ -3742,12 +3724,12 @@ body.is-wave-edit-mode .transport-bar {
   color: #7dd3fc;
 }
 
-/* Narrow In-Edit Selection Loop Play / Stop Button (same 30px width as zoom trio buttons) */
+/* Narrow In-Edit Selection Loop Play / Stop Button (same 30px rail as zoom & display toggles) */
 .wave-edit-preview-play-btn {
   width: 30px;
   min-width: 30px;
   max-width: 30px;
-  height: 34px;
+  height: 32px;
   padding: 0;
   border-radius: 6px;
   background: #10b981;
@@ -3778,18 +3760,28 @@ body.is-wave-edit-mode .transport-bar {
   }
 }
 
-/* Light-Blue Icon-Only Grid Toggles: Bars (◆) & Single-Dot Beats (•) */
+/* Right-Side Display Cluster: Light-Blue Measure (◆) & Beat (•) Toggles + Zoom Trio */
+.wave-edit-display-cluster {
+  gap: 6px;
+}
+
+.wave-edit-display-sep {
+  block-size: 18px;
+}
+
 .wave-edit-grid-group {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 3px;
   flex-shrink: 0;
 }
 
 .wave-edit-icon-toggle {
-  width: 36px;
-  height: 34px;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
   padding: 0;
+  border-radius: 6px;
   flex-shrink: 0;
   color: #93c5fd;
 }
@@ -3801,10 +3793,10 @@ body.is-wave-edit-mode .transport-bar {
   box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.38);
 }
 
-/* Desktop Fixed-Width Operations Slot & 2-Step Mutually Exclusive Undo/Keep */
+/* Desktop Fixed-Width Operations Slot (Deselect + 5 Ops) & 2-Step Mutually Exclusive Undo/Keep */
 .wave-edit-desktop-ops-slot {
-  width: 412px;
-  min-height: 34px;
+  width: 486px;
+  min-height: 32px;
   display: flex;
   align-items: center;
   flex-shrink: 0;
@@ -3813,8 +3805,21 @@ body.is-wave-edit-mode .transport-bar {
 .wave-edit-5btn-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   width: 100%;
+}
+
+@media (min-width: 769px) and (max-width: 980px) {
+  .wave-edit-desktop-ops-slot {
+    width: 242px;
+  }
+  .wave-edit-desktop-ops-slot .wave-edit-op-btn {
+    width: 36px;
+    padding: 0;
+  }
+  .wave-edit-desktop-ops-slot .wave-edit-op-btn > span {
+    display: none;
+  }
 }
 
 .wave-edit-undo-keep-stack {
@@ -3917,7 +3922,7 @@ body.is-wave-edit-mode .transport-bar {
 
 .wave-edit-mobile-op-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 5px;
   width: 100%;
 }
@@ -4146,7 +4151,19 @@ body.is-wave-edit-mode .track-sidebar-cell {
     width: 30px;
     min-width: 30px;
     max-width: 30px;
-    height: 32px;
+    height: 30px;
+  }
+
+  body.is-wave-edit-mode .wave-edit-display-cluster {
+    gap: 5px;
+  }
+}
+
+@media (max-width: 480px) {
+  .wave-edit-icon-toggle {
+    width: 28px;
+    height: 30px;
+    min-height: 30px;
   }
 }
 
@@ -4173,8 +4190,15 @@ body.is-wave-edit-mode .track-sidebar-cell {
   }
 
   body.is-wave-edit-mode .wave-edit-time-short {
-    font-size: 12px;
+    font-size: 11.5px;
     letter-spacing: 0;
+  }
+
+  body.is-wave-edit-mode .wave-edit-preview-play-btn {
+    width: 27px;
+    min-width: 27px;
+    max-width: 27px;
+    height: 30px;
   }
 
   body.is-wave-edit-mode .wave-edit-tempo-btn {
@@ -4182,6 +4206,11 @@ body.is-wave-edit-mode .track-sidebar-cell {
     font-size: 10.5px;
   }
 
+  body.is-wave-edit-mode .wave-edit-display-cluster {
+    gap: 4px;
+  }
+
+  body.is-wave-edit-mode .wave-edit-grid-group,
   body.is-wave-edit-mode .zoom-controls {
     gap: 2px;
   }

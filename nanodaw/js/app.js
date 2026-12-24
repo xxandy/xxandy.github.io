@@ -4,7 +4,7 @@
  * native OS sharing, and toast notifications.
  */
 
-window.__NANODAW_APP_VER = 'a6';
+window.__NANODAW_APP_VER = 'a7';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const state = new StateManager();
@@ -11879,17 +11879,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   const editSelDurDisplay = document.getElementById('editSelDurDisplay');
   const editSelStartShort = document.getElementById('editSelStartShort');
   const editSelDurShort = document.getElementById('editSelDurShort');
-  const btnClearEditPins = document.getElementById('btnClearEditPins');
 
   const btnEditTempoMeter = document.getElementById('btnEditTempoMeter');
   const editTempoMeterFull = document.getElementById('editTempoMeterFull');
   const editTempoMeterShort = document.getElementById('editTempoMeterShort');
   const btnEditPreviewPlay = document.getElementById('btnEditPreviewPlay');
 
-  const btnToggleBarsDesktop = document.getElementById('btnToggleBarsDesktop');
-  const btnToggleBeatsDesktop = document.getElementById('btnToggleBeatsDesktop');
-  const btnToggleBarsMobile = document.getElementById('btnToggleBarsMobile');
-  const btnToggleBeatsMobile = document.getElementById('btnToggleBeatsMobile');
+  const btnToggleBars = document.getElementById('btnToggleBars');
+  const btnToggleBeats = document.getElementById('btnToggleBeats');
 
   const desktopEdit5BtnGroup = document.getElementById('desktopEdit5BtnGroup');
   const desktopEditUndoKeepGroup = document.getElementById('desktopEditUndoKeepGroup');
@@ -11903,12 +11900,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   const btnMobileEditUndo = document.getElementById('btnMobileEditUndo');
   const btnMobileEditKeep = document.getElementById('btnMobileEditKeep');
 
+  const btnEditDeselect = document.getElementById('btnEditDeselect');
   const btnEditClear = document.getElementById('btnEditClear');
   const btnEditDelete = document.getElementById('btnEditDelete');
   const btnEditLoop = document.getElementById('btnEditLoop');
   const btnEditGap = document.getElementById('btnEditGap');
   const btnEditMove = document.getElementById('btnEditMove');
 
+  const btnMobileEditDeselect = document.getElementById('btnMobileEditDeselect');
   const btnMobileEditClear = document.getElementById('btnMobileEditClear');
   const btnMobileEditDelete = document.getElementById('btnMobileEditDelete');
   const btnMobileEditLoop = document.getElementById('btnMobileEditLoop');
@@ -12063,6 +12062,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function installToolbarRovingFallback(toolbarEl) {
     if (!toolbarEl || ('focusGroup' in HTMLElement.prototype)) return;
+    toolbarEl.addEventListener('focusin', ({ target }) => {
+      const stops = getVisibleToolbarStops(toolbarEl);
+      if (stops.includes(target)) {
+        stops.forEach((el) => { el.tabIndex = el === target ? 0 : -1; });
+      }
+    });
     toolbarEl.addEventListener('keydown', (ev) => {
       if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(ev.key)) return;
       const stops = getVisibleToolbarStops(toolbarEl);
@@ -12097,12 +12102,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   function syncWaveEditGridToggleButtons() {
     const barsOn = Boolean(timeline.editShowBars);
     const beatsOn = Boolean(timeline.editShowBeats);
-    [btnToggleBarsDesktop, btnToggleBarsMobile].forEach((b) => {
-      if (b) b.setAttribute('aria-pressed', barsOn ? 'true' : 'false');
-    });
-    [btnToggleBeatsDesktop, btnToggleBeatsMobile].forEach((b) => {
-      if (b) b.setAttribute('aria-pressed', beatsOn ? 'true' : 'false');
-    });
+    if (btnToggleBars) btnToggleBars.setAttribute('aria-pressed', barsOn ? 'true' : 'false');
+    if (btnToggleBeats) btnToggleBeats.setAttribute('aria-pressed', beatsOn ? 'true' : 'false');
   }
 
   function syncWaveEditTempoBadge() {
@@ -12148,19 +12149,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (editSelDurDisplay) editSelDurDisplay.textContent = timeline.formatTimecode(range.dur);
       if (editSelStartShort) editSelStartShort.textContent = formatCompactEditTime(range.t1);
       if (editSelDurShort) editSelDurShort.textContent = formatCompactEditDur(range.dur);
-      if (btnClearEditPins) btnClearEditPins.disabled = locked;
     } else if (pins.length === 1) {
       if (editSelStartDisplay) editSelStartDisplay.textContent = timeline.formatTimecode(pins[0].time);
       if (editSelDurDisplay) editSelDurDisplay.textContent = 'Pick 2nd';
       if (editSelStartShort) editSelStartShort.textContent = formatCompactEditTime(pins[0].time);
       if (editSelDurShort) editSelDurShort.textContent = '2nd\u2026';
-      if (btnClearEditPins) btnClearEditPins.disabled = locked;
     } else {
       if (editSelStartDisplay) editSelStartDisplay.textContent = '--:--.---';
       if (editSelDurDisplay) editSelDurDisplay.textContent = '--:--.---';
       if (editSelStartShort) editSelStartShort.textContent = '--:--.-';
       if (editSelDurShort) editSelDurShort.textContent = '--.-s';
-      if (btnClearEditPins) btnClearEditPins.disabled = true;
     }
 
     // 2. Synchronize Move button's blue triangle direction with the waveform selection's "From" triangle!
@@ -12209,7 +12207,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     }
 
-    // 5. 5 Edit Action Buttons aria-disabled state
+    // 5. Deselect & 5 Edit Action Buttons aria-disabled state
+    const canDeselect = Boolean(!locked && pins.length > 0);
+    [btnEditDeselect, btnMobileEditDeselect].forEach((btn) => {
+      if (btn) btn.setAttribute('aria-disabled', canDeselect ? 'false' : 'true');
+    });
     const canRunOps = Boolean(!locked && range && selCount > 0);
     [
       btnEditClear, btnEditDelete, btnEditLoop, btnEditGap, btnEditMove,
@@ -12359,11 +12361,20 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (btnExitWaveEdit) {
     btnExitWaveEdit.addEventListener('click', exitWaveEditMode);
   }
-  if (btnClearEditPins) {
-    btnClearEditPins.addEventListener('click', () => timeline.clearEditPins());
-  }
 
-  // Light-Blue Icon-Only Bars (◆) & Single-Dot Beats (•) Toggles
+  function handleWaveEditDeselect() {
+    if (waveEditOpInFlight) return;
+    if (pendingWaveEditUndo) {
+      showToast(`Choose "Undo" or "Keep" on "${pendingWaveEditUndo.opLabel} applied" first.`, 'info', 2200);
+      return;
+    }
+    if (!timeline.editPins || timeline.editPins.length === 0) return;
+    stopWaveEditPreviewIfPlaying();
+    timeline.clearEditPins();
+  }
+  [btnEditDeselect, btnMobileEditDeselect].forEach((b) => b?.addEventListener('click', handleWaveEditDeselect));
+
+  // Light-Blue Icon-Only Bars (◆) & Single-Dot Beats (•) Toggles (placed left of Zoom Trio)
   function handleToggleBars() {
     const next = !timeline.editShowBars;
     timeline.setEditGridVisibility({ showBars: next });
@@ -12374,8 +12385,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     timeline.setEditGridVisibility({ showBeats: next });
     syncWaveEditGridToggleButtons();
   }
-  [btnToggleBarsDesktop, btnToggleBarsMobile].forEach((b) => b?.addEventListener('click', handleToggleBars));
-  [btnToggleBeatsDesktop, btnToggleBeatsMobile].forEach((b) => b?.addEventListener('click', handleToggleBeats));
+  btnToggleBars?.addEventListener('click', handleToggleBars);
+  btnToggleBeats?.addEventListener('click', handleToggleBeats);
 
   // Ruler Corner All / None Track Selection Buttons
   if (btnEditTracksAll) {

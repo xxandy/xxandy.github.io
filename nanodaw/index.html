@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=a6">
+  <link rel="stylesheet" href="styles.css?v=a7">
 </head>
 <body class="has-no-tracks">
   <!-- Stationary Top App Header (Does NOT flip; File icon & version badge removed) -->
@@ -306,8 +306,8 @@
         </div>
 
         <!-- Wave Editing Mode Primary Toolbar (Desktop Full Row / Mobile Sub-Row 1) -->
-        <section class="transport-bar transport-bar-edit">
-          <div id="waveEditToolbar" class="wave-edit-toolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Waveform editing controls">
+        <section id="waveEditToolbar" class="transport-bar transport-bar-edit" role="toolbar" focusgroup="toolbar wrap" aria-label="Waveform editing controls">
+          <div class="wave-edit-toolbar">
             <!-- Combined Start + Duration Selection Readout + Vertically-Stacked Tempo/Signature Shortcut (same graphic language as main shuttle) -->
             <div class="time-display-box wave-edit-time-box" role="group" aria-label="Selection start, duration, and tempo">
               <span class="time-readout wave-edit-time-desktop" id="editSelStartDisplay">--:--.---</span>
@@ -315,7 +315,6 @@
               <span class="wave-edit-time-plus" aria-hidden="true">+</span>
               <span class="time-readout wave-edit-time-desktop" id="editSelDurDisplay">--:--.---</span>
               <span class="time-readout wave-edit-time-short" id="editSelDurShort">--.-s</span>
-              <button type="button" class="wave-edit-clear-pins-btn" id="btnClearEditPins" title="Unpin selected markers" aria-label="Unpin selected markers" disabled>&times;</button>
 
               <span class="time-tempo-divider" aria-hidden="true"></span>
               <button type="button" class="wave-edit-inline-tempo-btn" id="btnEditTempoMeter" title="Change Project Tempo (with Tap Tempo) &amp; Time Signature">
@@ -335,26 +334,18 @@
 
             <span class="wave-edit-sep desktop-only" role="separator" aria-orientation="vertical"></span>
 
-            <!-- Desktop Icon-Only Light-Blue Grid Toggles: Bars (◆) & Single-Dot Beats (•) -->
-            <div class="wave-edit-grid-group desktop-only" role="group" aria-label="Grid markers">
-              <button type="button" class="wave-edit-btn wave-edit-icon-toggle" id="btnToggleBarsDesktop" aria-pressed="true" aria-label="Toggle Measure Markers (Bars)" title="Measure Markers (Bars)">
-                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-                  <polygon points="12,5 19,12 12,19 5,12" fill="currentColor"/>
-                </svg>
-              </button>
-              <button type="button" class="wave-edit-btn wave-edit-icon-toggle" id="btnToggleBeatsDesktop" aria-pressed="false" aria-label="Toggle Beat Markers (Beats)" title="Beat Markers (Beats)">
-                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-                  <circle cx="12" cy="12" r="4.5" fill="currentColor"/>
-                </svg>
-              </button>
-            </div>
-
-            <span class="wave-edit-sep desktop-only" role="separator" aria-orientation="vertical"></span>
-
-            <!-- Desktop Operations Slot: Strictly Mutually Exclusive between [5 Edit Buttons] and ["xxx applied" + Undo/Keep] -->
+            <!-- Desktop Operations Slot: Strictly Mutually Exclusive between [6 Edit Buttons] and ["xxx applied" + Undo/Keep] -->
             <div class="wave-edit-desktop-ops-slot desktop-only">
               <div id="desktopEdit5BtnGroup" class="wave-edit-5btn-row" role="group" aria-label="Waveform edit actions">
-                <button type="button" class="wave-edit-btn wave-edit-op-btn" id="btnEditClear" aria-disabled="true" title="Clear selection to silence in-place">
+                <button type="button" class="wave-edit-btn wave-edit-btn-deselect-op wave-edit-op-btn" id="btnEditDeselect" aria-disabled="true" aria-label="Deselect range" title="Deselect (remove start and end selection)">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M9.5 4H13.5M17 4H18.5A1.5 1.5 0 0 1 20 5.5V7M20 10.5V14.5M4 9.5V13.5M4 17V18.5A1.5 1.5 0 0 0 5.5 20H7M10.5 20H14.5" stroke="#7dd3fc"/>
+                    <line x1="3.2" y1="3.2" x2="20.8" y2="20.8" stroke="currentColor" stroke-width="2.15"/>
+                  </svg>
+                  <span>Deselect</span>
+                </button>
+
+                <button type="button" class="wave-edit-btn wave-edit-op-btn" id="btnEditClear" aria-disabled="true" aria-label="Clear selection" title="Clear selection to silence in-place">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M20 20H7L3 16c-.8-.8-.8-2 0-2.8L13.8 2.4c.8-.8 2-.8 2.8 0L21 6.8c.8.8.8 2 0 2.8L11 19.6"/>
                     <path d="M6.5 12.5l5 5"/>
@@ -362,7 +353,7 @@
                   <span>Clear</span>
                 </button>
 
-                <button type="button" class="wave-edit-btn wave-edit-btn-delete-op wave-edit-op-btn" id="btnEditDelete" aria-disabled="true" title="Delete selection and pull right audio earlier">
+                <button type="button" class="wave-edit-btn wave-edit-btn-delete-op wave-edit-op-btn" id="btnEditDelete" aria-disabled="true" aria-label="Delete selection" title="Delete selection and pull right audio earlier">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <line x1="4" y1="4" x2="4" y2="20" stroke-dasharray="2.5 2.5"/>
                     <line x1="20" y1="4" x2="20" y2="20"/>
@@ -374,7 +365,7 @@
                   <span>Delete</span>
                 </button>
 
-                <button type="button" class="wave-edit-btn wave-edit-op-btn" id="btnEditLoop" aria-disabled="true" title="Insert n additional copies of selection">
+                <button type="button" class="wave-edit-btn wave-edit-op-btn" id="btnEditLoop" aria-disabled="true" aria-label="Loop selection" title="Insert n additional copies of selection">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <polyline points="17 1 21 5 17 9"/>
                     <path d="M3 11V9a4 4 0 0 1 4-4h14"/>
@@ -384,7 +375,7 @@
                   <span>Loop&hellip;</span>
                 </button>
 
-                <button type="button" class="wave-edit-btn wave-edit-op-btn" id="btnEditGap" aria-disabled="true" title="Insert n &times; selection duration of blank silence">
+                <button type="button" class="wave-edit-btn wave-edit-op-btn" id="btnEditGap" aria-disabled="true" aria-label="Insert gap" title="Insert n &times; selection duration of blank silence">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <line x1="4" y1="4" x2="4" y2="20"/>
                     <line x1="20" y1="4" x2="20" y2="20" stroke-dasharray="2.5 2.5"/>
@@ -394,7 +385,7 @@
                   <span>Gap&hellip;</span>
                 </button>
 
-                <button type="button" class="wave-edit-btn wave-edit-op-btn" id="btnEditMove" aria-disabled="true" title="Move selected tracks from 1st marker (From) to 2nd marker (To)">
+                <button type="button" class="wave-edit-btn wave-edit-op-btn" id="btnEditMove" aria-disabled="true" aria-label="Move selection" title="Move selected tracks from 1st marker (From) to 2nd marker (To)">
                   <svg class="move-tri-svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                     <path d="M 3.65 9.3 H 9.75 V 5 L 21.25 12 L 9.75 19 V 14.7 H 3.65 A 0.9 0.9 0 0 1 2.75 13.8 V 10.2 A 0.9 0.9 0 0 1 3.65 9.3 Z"/>
                   </svg>
@@ -412,9 +403,24 @@
             </div>
           </div>
 
-          <!-- Right-justified Cluster: Zoom Controls Trio on Edit Face -->
-          <div class="transport-right-group">
-            <div class="zoom-controls">
+          <!-- Right-justified Display Cluster: Measure/Beat Toggles + Zoom Controls Trio on Edit Face -->
+          <div class="transport-right-group wave-edit-display-cluster">
+            <div class="wave-edit-grid-group" role="group" aria-label="Grid markers">
+              <button type="button" class="wave-edit-btn wave-edit-icon-toggle" id="btnToggleBars" aria-pressed="true" aria-label="Toggle Measure Markers (Bars)" title="Measure Markers (Bars)">
+                <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+                  <polygon points="12,5 19,12 12,19 5,12" fill="currentColor"/>
+                </svg>
+              </button>
+              <button type="button" class="wave-edit-btn wave-edit-icon-toggle" id="btnToggleBeats" aria-pressed="false" aria-label="Toggle Beat Markers (Beats)" title="Beat Markers (Beats)">
+                <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="12" r="4.5" fill="currentColor"/>
+                </svg>
+              </button>
+            </div>
+
+            <span class="wave-edit-sep wave-edit-display-sep" role="separator" aria-orientation="vertical"></span>
+
+            <div class="zoom-controls" role="group" aria-label="Timeline zoom">
               <button type="button" class="transport-btn btn-zoom-action" data-zoom-proxy="out" title="Zoom Out (-)" aria-label="Zoom Out">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                   <circle cx="11" cy="11" r="6"/>
@@ -441,23 +447,15 @@
 
         <!-- Mobile Sub-Row 2 inside Edit Face (Flips together with the edit drawer on <= 768px) -->
         <section id="waveEditMobileOpsBar" class="wave-edit-mobile-ops-bar" role="toolbar" focusgroup="toolbar wrap" aria-label="Mobile waveform editing actions">
-          <div class="wave-edit-grid-group" role="group" aria-label="Grid markers">
-            <button type="button" class="wave-edit-btn wave-edit-icon-toggle" id="btnToggleBarsMobile" aria-pressed="true" aria-label="Toggle Measure Markers (Bars)" title="Measure Markers (Bars)">
-              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-                <polygon points="12,5 19,12 12,19 5,12" fill="currentColor"/>
-              </svg>
-            </button>
-            <button type="button" class="wave-edit-btn wave-edit-icon-toggle" id="btnToggleBeatsMobile" aria-pressed="false" aria-label="Toggle Beat Markers (Beats)" title="Beat Markers (Beats)">
-              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-                <circle cx="12" cy="12" r="4.5" fill="currentColor"/>
-              </svg>
-            </button>
-          </div>
-
-          <span class="wave-edit-sep" role="separator" aria-orientation="vertical"></span>
-
           <div class="wave-edit-mobile-ops-slot">
             <div id="mobileEdit5BtnGroup" class="wave-edit-mobile-op-grid" role="group" aria-label="Waveform edit actions">
+              <button type="button" class="wave-edit-btn wave-edit-btn-deselect-op wave-edit-mobile-op-btn wave-edit-op-btn" id="btnMobileEditDeselect" aria-disabled="true" aria-label="Deselect range" title="Deselect (Remove Start &amp; End Selection)">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9.5 4H13.5M17 4H18.5A1.5 1.5 0 0 1 20 5.5V7M20 10.5V14.5M4 9.5V13.5M4 17V18.5A1.5 1.5 0 0 0 5.5 20H7M10.5 20H14.5" stroke="#7dd3fc"/>
+                  <line x1="3.2" y1="3.2" x2="20.8" y2="20.8" stroke="currentColor" stroke-width="2.15"/>
+                </svg>
+              </button>
+
               <button type="button" class="wave-edit-btn wave-edit-mobile-op-btn wave-edit-op-btn" id="btnMobileEditClear" aria-disabled="true" aria-label="Clear selection to silence" title="Clear (Silence)">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M20 20H7L3 16c-.8-.8-.8-2 0-2.8L13.8 2.4c.8-.8 2-.8 2.8 0L21 6.8c.8.8.8 2 0 2.8L11 19.6"/>
@@ -1187,7 +1185,7 @@
           <span>Files And Settings</span>
         </h1>
         <div class="modal-header-right-controls">
-          <span class="version-badge" id="appVersionBadge" title="NANOdaw Build Version">a6</span>
+          <span class="version-badge" id="appVersionBadge" title="NANOdaw Build Version">a7</span>
           <button type="button" class="btn-discreet-modal-log" data-download-diag-log="file_dialog" title="Download Diagnostic JSON Log" aria-label="Download diagnostic log">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
@@ -2628,28 +2626,28 @@
 
   <!-- Script Modules -->
   <script src="js/lame.min.js"></script>
-  <script src="js/flac-codec.js?v=a6"></script>
-  <script src="js/project-bundle.js?v=a6"></script>
-  <script src="js/profiler.js?v=a6"></script>
-  <script src="js/mp3-decoder.js?v=a6"></script>
-  <script src="js/state-manager.js?v=a6"></script>
-  <script src="js/waveform-cache.js?v=a6"></script>
-  <script src="js/audio-engine.js?v=a6"></script>
-  <script src="js/timeline-ui.js?v=a6"></script>
-  <script src="js/cloud-client.js?v=a6"></script>
-  <script src="js/app.js?v=a6"></script>
+  <script src="js/flac-codec.js?v=a7"></script>
+  <script src="js/project-bundle.js?v=a7"></script>
+  <script src="js/profiler.js?v=a7"></script>
+  <script src="js/mp3-decoder.js?v=a7"></script>
+  <script src="js/state-manager.js?v=a7"></script>
+  <script src="js/waveform-cache.js?v=a7"></script>
+  <script src="js/audio-engine.js?v=a7"></script>
+  <script src="js/timeline-ui.js?v=a7"></script>
+  <script src="js/cloud-client.js?v=a7"></script>
+  <script src="js/app.js?v=a7"></script>
   <script>
     (function () {
-      if (window.__NANODAW_APP_VER === 'a6') return;
+      if (window.__NANODAW_APP_VER === 'a7') return;
       try {
-        if (sessionStorage.getItem('nanodaw_sw_heal_a6')) return;
-        sessionStorage.setItem('nanodaw_sw_heal_a6', '1');
+        if (sessionStorage.getItem('nanodaw_sw_heal_a7')) return;
+        sessionStorage.setItem('nanodaw_sw_heal_a7', '1');
       } catch (_) {}
       var tasks = [];
       if ('caches' in window) {
         tasks.push(caches.keys().then(function (ks) {
           return Promise.all(ks.filter(function (k) {
-            return k.indexOf('nanodaw-shell-') === 0 && k !== 'nanodaw-shell-a6';
+            return k.indexOf('nanodaw-shell-') === 0 && k !== 'nanodaw-shell-a7';
           }).map(function (k) { return caches.delete(k); }));
         }).catch(function () {}));
       }
