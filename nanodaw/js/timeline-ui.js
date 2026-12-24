@@ -310,9 +310,10 @@ class TimelineUI {
         this.handleWaveEditRulerClick(e, rulerTarget);
       });
 
-      // Double click ruler to add marker (Play mode only)
+      // Double click ruler to add marker (Play mode only, when project has tracks)
       rulerTarget.addEventListener('dblclick', (e) => {
         if (this.isWaveEditMode || this.isRecordingLocked()) return;
+        if (!this.audio.tracks || this.audio.tracks.length === 0) return;
         const rect = rulerTarget.getBoundingClientRect();
         const clickX = e.clientX - rect.left;
         const time = Math.max(0, clickX / this.pixelsPerSecond);

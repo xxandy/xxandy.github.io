@@ -5872,11 +5872,25 @@ dialog::backdrop {
 }
 
 @media (hover: hover) {
-  .btn-add-marker:hover {
+  .btn-add-marker:hover:not(:disabled) {
     background: rgba(56, 189, 248, 0.2);
     border-color: #38bdf8;
     color: #e0f2fe;
   }
+}
+
+.btn-add-marker:disabled {
+  background: #1b2434;
+  border-color: rgba(148, 163, 184, 0.22);
+  color: rgba(148, 163, 184, 0.45);
+  opacity: 0.55;
+  box-shadow: none;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.btn-add-marker:disabled svg path[fill] {
+  fill: rgba(148, 163, 184, 0.12);
 }
 
 .time-tempo-shortcut-btn {

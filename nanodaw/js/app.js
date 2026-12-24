@@ -4,7 +4,7 @@
  * native OS sharing, and toast notifications.
  */
 
-window.__NANODAW_APP_VER = 'a4';
+window.__NANODAW_APP_VER = 'a5';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const state = new StateManager();
@@ -738,6 +738,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         showToast('Stop recording before adding markers.', 'info', 2200);
         return;
       }
+      if (!audio.tracks || audio.tracks.length === 0) return;
       if (typeof openEditLauncherDialog === 'function') {
         openEditLauncherDialog({ focusMarkerInput: true });
       }
@@ -957,12 +958,21 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Playback & Recording state UI changes: Toggle hero button between Play (green triangle) and Stop (red square),
   // and disable Play when the project has 0 tracks (outside active recording).
   function updatePlayButtonUI(isPlaying) {
-    if (!btnPlay) return;
     const hasTracks = Boolean(
       (audio.tracks && audio.tracks.length > 0) ||
       (state.project && Array.isArray(state.project.tracks) && state.project.tracks.length > 0)
     );
-    const showStop = Boolean(isPlaying || transportRecModeActive || isRecording || isRecordingStarting);
+    const inActiveRec = Boolean(transportRecModeActive || isRecording || isRecordingStarting);
+    if (btnAddMarker) {
+      const disableMarker = !hasTracks && !inActiveRec;
+      btnAddMarker.disabled = disableMarker;
+      btnAddMarker.title = disableMarker
+        ? 'Add or record a track before adding markers'
+        : 'Add Marker at Playhead (Shift+M)';
+      btnAddMarker.setAttribute('aria-label', disableMarker ? 'Add Marker (no tracks)' : 'Add Marker at Playhead');
+    }
+    if (!btnPlay) return;
+    const showStop = Boolean(isPlaying || inActiveRec);
     if (showStop) {
       btnPlay.disabled = false;
       btnPlay.classList.add('playing');
@@ -13959,7 +13969,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (!isRecordingBusy()) jumpToRelativeMarker(1);
         break;
       case 'KeyM':
-        if (e.shiftKey && !isRecordingBusy()) {
+        if (e.shiftKey && !isRecordingBusy() && audio.tracks && audio.tracks.length > 0) {
           e.preventDefault();
           openEditLauncherDialog({ focusMarkerInput: true });
         }
