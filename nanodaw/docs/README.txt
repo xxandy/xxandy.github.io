@@ -95,6 +95,9 @@ Active Workspace Root (`nanodaw/`):
                             Facebook), Cloud Open/Save/Version management,
                             unlisted share links, and Founder Admin Console UI.
 - `docs/README.txt`         This agent-oriented specification (tracked in Git).
+- `docs/e2e_physical_debugging_plan.md`
+                            Hardware-in-the-loop E2E movie + Bluetooth stereo-split
+                            debugging & Golden Run regression architecture plan.
 - `AGENTS.md` & `.agents/skills/nanodaw/`
                             Agent rule & progressive-disclosure skill + scripts.
 
