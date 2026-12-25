@@ -4,7 +4,7 @@
  * native OS sharing, and toast notifications.
  */
 
-window.__NANODAW_APP_VER = 'a8';
+window.__NANODAW_APP_VER = 'a9';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const state = new StateManager();
@@ -1820,8 +1820,46 @@ document.addEventListener('DOMContentLoaded', async () => {
   let dialogBackingDecodeWaitTimedOut = false;
   let duplexVerifyTimerId = null;
   let reusableEnumeratedStream = null;
+  let warmScoreCardStream = null;
+  let warmScoreCardTimerId = null;
   let isBlockingEnumerateInFlight = false;
   let devicesDirtySinceLastEnumerate = true;
+
+  function releaseWarmScoreCardStream(reason = 'release') {
+    if (warmScoreCardTimerId) {
+      clearTimeout(warmScoreCardTimerId);
+      warmScoreCardTimerId = null;
+    }
+    if (warmScoreCardStream) {
+      const s = warmScoreCardStream;
+      warmScoreCardStream = null;
+      try {
+        s.getTracks().forEach((t) => t.stop());
+      } catch (_) {}
+      recDiag('REC_SCORECARD_WARM_STREAM_RELEASED', { reason });
+    }
+  }
+
+  function parkWarmScoreCardStream(stream) {
+    releaseWarmScoreCardStream('superseded');
+    if (!stream || !stream.active) return false;
+    const trk = stream.getAudioTracks && stream.getAudioTracks()[0];
+    if (!trk || trk.readyState !== 'live') {
+      try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+      return false;
+    }
+    warmScoreCardStream = stream;
+    // Safety auto-release after 90s of sitting idle on the Practice Score Card so the mic indicator never stays on indefinitely
+    warmScoreCardTimerId = setTimeout(() => {
+      warmScoreCardTimerId = null;
+      releaseWarmScoreCardStream('idle_timeout_90s');
+      if (!isRecordSetupModalOpen() && !isRecording && !isRecordingStarting) {
+        if (typeof audio.stopDialogSilenceLoop === 'function') audio.stopDialogSilenceLoop();
+        if (typeof audio.setCaptureSessionLease === 'function') audio.setCaptureSessionLease(false);
+      }
+    }, 90000);
+    return true;
+  }
 
   function isRecordingBusy() {
     return Boolean(isRecording || isRecordingStarting || isProcessingTake);
@@ -2327,6 +2365,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function inspectAudioCtx(ctx) {
     if (!ctx) return { exists: false };
+    const snap = (audio && audio.audioCtx === ctx && typeof audio.getOutputClockSnapshot === 'function')
+      ? audio.getOutputClockSnapshot()
+      : null;
     return {
       exists: true,
       state: ctx.state,
@@ -2334,6 +2375,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       currentTime: Number((ctx.currentTime || 0).toFixed(4)),
       baseLatency: typeof ctx.baseLatency === 'number' ? Number(ctx.baseLatency.toFixed(5)) : null,
       outputLatency: typeof ctx.outputLatency === 'number' ? Number(ctx.outputLatency.toFixed(5)) : null,
+      renderAheadMs: snap && snap.hasTimestamp ? Number((snap.renderAheadSec * 1000).toFixed(2)) : null,
+      estOutputLatMs: snap ? Number((snap.totalLagSec * 1000).toFixed(2)) : null,
       destChannelCount: ctx.destination ? ctx.destination.channelCount : null,
       destMaxChannelCount: ctx.destination ? ctx.destination.maxChannelCount : null,
       destChannelCountMode: ctx.destination ? ctx.destination.channelCountMode : null,
@@ -5192,6 +5235,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     disarmVuPermBanner();
     invalidateDialogEngineReady();
     disposeReusableEnumeratedStream();
+    releaseWarmScoreCardStream('modal_closed');
     if (typeof audio.stopDialogSilenceLoop === 'function') {
       audio.stopDialogSilenceLoop();
     }
@@ -5203,8 +5247,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (typeof audio.setRecordingMonitorCompensation === 'function') {
       audio.setRecordingMonitorCompensation(false);
     }
-    audio.isRecordingMode = false;
-    audio.setPlaybackAudioSession();
+    if (typeof audio.setCaptureSessionLease === 'function') {
+      audio.setCaptureSessionLease(false);
+    } else {
+      audio.isRecordingMode = false;
+      audio.setPlaybackAudioSession();
+    }
   }
 
   // Tab Switcher and Metronome Generation Listeners (Selection Follows Focus on ArrowLeft/ArrowRight)
@@ -6914,6 +6962,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         setVUMeterPermissionDeniedUI(false);
         setVUMeterGrayedOut(true);
       }
+      if (isRecordSetupModalOpen() && !isRecording && !isRecordingStarting) {
+        syncRecordDialogSilencePlayback();
+      }
     } finally {
       vuIsStarting = false;
       syncStartRecordingButtonState();
@@ -7757,6 +7808,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       osc.connect(g);
       const targetOut = destNode || (typeof audio.getMonitorOutputNode === 'function' ? audio.getMonitorOutputNode() : null) || recAudioCtx.destination;
       g.connect(targetOut);
+      if (audio && typeof audio.registerAuxSource === 'function') {
+        audio.registerAuxSource(osc, g);
+      }
       osc.start(playTime);
       osc.stop(playTime + dur + 0.02);
       return osc;
@@ -7775,6 +7829,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       g.gain.setValueAtTime(3.0, time); // Boost user click playback for mobile audibility
       src.connect(g);
       g.connect(recAudioCtx.destination);
+      if (audio && typeof audio.registerAuxSource === 'function') {
+        audio.registerAuxSource(src, g);
+      }
       src.start(time);
     } catch (e) {
       console.warn('User click playback error:', e);
@@ -8001,13 +8058,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         ctxTime: Number(curCtx.toFixed(4))
       });
 
-      if (!isRecording && !isRecordingStarting && !isRecordSetupModalOpen()) {
+      if (!isRecording && !isRecordingStarting && !isRecordSetupModalOpen() && !warmScoreCardStream) {
         audio.isRecording = false;
-        audio.isRecordingMode = false;
         if (typeof audio.setRecordingMonitorCompensation === 'function') {
           audio.setRecordingMonitorCompensation(false);
         }
-        audio.setPlaybackAudioSession();
+        if (typeof audio.setCaptureSessionLease === 'function') {
+          audio.setCaptureSessionLease(false);
+        } else {
+          audio.isRecordingMode = false;
+          audio.setPlaybackAudioSession();
+        }
         if (typeof audio.notifyAudioSessionSwitchedDuringDrain === 'function') {
           audio.notifyAudioSessionSwitchedDuringDrain(0.48);
         }
@@ -8019,9 +8080,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function cleanupRecordingNodes(options = {}) {
     const deferSessionAndStreamRelease = Boolean(options && options.deferSessionAndStreamRelease);
+    const preserveStreamForScoreCard = Boolean(options && options.preserveStreamForScoreCard);
     const shouldCloseModal = Boolean(options && options.closeModal);
     stopRecordingWatchdog();
     stopLiveMetronome();
+    if (audio && typeof audio.stopAllAuxSources === 'function') {
+      audio.stopAllAuxSources();
+    }
     clearActiveSyncTimers();
     clearPendingWorkletFlushes('cleanup');
     clearHudSyncFeedback();
@@ -8063,7 +8128,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     const deferredStream = deferSessionAndStreamRelease ? recStream : null;
-    if (!deferSessionAndStreamRelease && recStream) {
+    const scoreCardStream = (!deferSessionAndStreamRelease && preserveStreamForScoreCard) ? recStream : null;
+    if (!deferSessionAndStreamRelease && !preserveStreamForScoreCard && recStream) {
       try {
         recStream.getTracks().forEach(t => t.stop());
       } catch (_) {}
@@ -8105,7 +8171,28 @@ document.addEventListener('DOMContentLoaded', async () => {
     activeSyncSession = null;
 
     audio.isRecording = false;
+
+    if (preserveStreamForScoreCard && scoreCardStream) {
+      // Keep warm PlayAndRecord audio session, mic stream, and silent output clock alive while Score Card is visible!
+      const parked = parkWarmScoreCardStream(scoreCardStream);
+      if (parked) {
+        if (typeof audio.setCaptureSessionLease === 'function') {
+          audio.setCaptureSessionLease(true);
+        } else {
+          audio.isRecordingMode = true;
+          audio.setPlayAndRecordAudioSession();
+        }
+        if (typeof audio.startDialogSilenceLoop === 'function') {
+          audio.startDialogSilenceLoop();
+        }
+        return;
+      }
+    }
+
     audio.isRecordingMode = false;
+    if (typeof audio.setCaptureSessionLease === 'function' && !isRecordSetupModalOpen()) {
+      audio.hasWarmCaptureLease = false;
+    }
 
     if (deferSessionAndStreamRelease) {
       schedulePostRecordSessionRelease(deferredStream, options.releaseReason || 'rec_stop');
@@ -8121,6 +8208,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function cancelRecording(reason = 'user_cancelled') {
     const wasPractice = isPracticeSession;
+    const hadActivePlayback = Boolean(audio && audio.isPlaying);
     recordingFlowEpoch++;
     isRecordingStarting = false;
     isRecording = false;
@@ -8132,6 +8220,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     recDiag('REC_CANCELLED', {
       reason,
       wasPractice,
+      hadActivePlayback,
       recordingState,
       capturedSamples: totalPass2Samples,
       chunksTotal: recChunksReceivedTotal
@@ -8147,7 +8236,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (typeof audio.resetLiveRecordingHorizon === 'function') {
       audio.resetLiveRecordingHorizon();
     }
-    audio.stop();
+    if (hadActivePlayback) {
+      audio.stop();
+    } else if (typeof audio.stopAllSources === 'function') {
+      audio.stopAllSources(0);
+    }
     cleanupRecordingNodes({ deferSessionAndStreamRelease: true, releaseReason: 'cancel_recording', closeModal: false });
     pass2AudioStore.reset(4);
     pass2AudioStoreR.reset(4);
@@ -8877,11 +8970,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     const ctx = recAudioCtx || audio.audioCtx;
     if (!ctx || !session.beat1CtxTime || !session.dt) return 0.50;
-    const elapsedSec = ctx.currentTime - session.beat1CtxTime;
+    // Drive visual beat progress from audible speaker output time (not render write-pointer ctx.currentTime)
+    // so Matchbox matches, LISTEN/TAP ALONG flip, and Beat-9 climax lock onto the sound actually reaching the ear!
+    const audibleNow = (audio && audio.audioCtx === ctx && typeof audio.getAudibleContextTime === 'function')
+      ? audio.getAudibleContextTime()
+      : ctx.currentTime;
+    const elapsedSec = audibleNow - session.beat1CtxTime;
     return Math.max(0.50, 1.0 + (elapsedSec / session.dt));
   }
 
-  function hideMatchboxSyncOverlay() {
+  function hideMatchboxSyncOverlay(options = {}) {
+    const preserveWarmStream = Boolean(options && options.preserveWarmStream);
     if (matchboxRafId !== null) {
       cancelAnimationFrame(matchboxRafId);
       matchboxRafId = null;
@@ -8889,6 +8988,24 @@ document.addEventListener('DOMContentLoaded', async () => {
     matchboxIdleScoreSession = null;
     if (practiceScoreCard) practiceScoreCard.hidden = true;
     if (matchboxSyncOverlay) matchboxSyncOverlay.hidden = true;
+    if (!preserveWarmStream) {
+      const hadWarm = Boolean(warmScoreCardStream);
+      releaseWarmScoreCardStream('matchbox_overlay_hidden');
+      if (hadWarm && !isRecordSetupModalOpen() && !isRecording && !isRecordingStarting) {
+        if (typeof audio.stopDialogSilenceLoop === 'function') {
+          audio.stopDialogSilenceLoop();
+        }
+        if (typeof audio.setRecordingMonitorCompensation === 'function') {
+          audio.setRecordingMonitorCompensation(false);
+        }
+        if (typeof audio.setCaptureSessionLease === 'function') {
+          audio.setCaptureSessionLease(false);
+        } else {
+          audio.isRecordingMode = false;
+          audio.setPlaybackAudioSession();
+        }
+      }
+    }
   }
 
   function renderPracticeResultBanner(session) {
@@ -8959,15 +9076,18 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     stopLiveMetronome();
     clearActiveSyncTimers();
-    audio.isDrainingRecordSession = true;
+    const hadActivePlayback = Boolean(audio && audio.isPlaying);
     audio.isRecording = false;
-    audio.isRecordingMode = false;
     if (typeof audio.resetLiveRecordingHorizon === 'function') {
       audio.resetLiveRecordingHorizon();
     }
-    audio.stop();
+    if (hadActivePlayback) {
+      audio.stop();
+    } else if (typeof audio.stopAllSources === 'function') {
+      audio.stopAllSources(0);
+    }
     cleanupRecordingNodes({
-      deferSessionAndStreamRelease: true,
+      preserveStreamForScoreCard: true,
       releaseReason: 'practice_complete',
       closeModal: false,
       keepMatchboxScoreOpen: true
@@ -9108,8 +9228,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Beat F (k = 0) is the wide-window anchor beat so high playback/Bluetooth latency (e.g. 300–850ms on Android)
     // is absorbed cleanly on Beat F; subsequent beats (F+1 .. F+N-1) use a tighter window anchored to Beat F's arrival.
+    const estOutLatInit = (typeof audio.getEstimatedOutputLatencySec === 'function')
+      ? audio.getEstimatedOutputLatencySec()
+      : 0;
     const anchorEarlySec = Math.min(0.38 * dt, 0.22);
-    const anchorLateSec = Math.min(2.10 * dt, Math.max(0.85, 1.45 * dt));
+    const anchorLateSec = Math.max(Math.min(2.10 * dt, Math.max(0.85, 1.45 * dt)), estOutLatInit + 0.55);
     const tightEarlySec = Math.min(0.40 * dt, 0.30);
     const tightLateSec = Math.min(0.44 * dt, 0.30);
 
@@ -9459,7 +9582,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
       audio.play();
       const playSchedLeadSec = Math.max(0, (audio.playbackStartTime || nowAfterAttach) - session.streamStartTime);
-      session.beat1CtxTime = audio.playbackStartTime || nowAfterAttach;
       for (let k = 0; k < numBeats; k++) {
         const baseRelSec = refTimelineSec[k] !== undefined
           ? Math.max(0, refTimelineSec[k] - recordingStartPlayhead)
@@ -9469,6 +9591,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       for (let b = 0; b < Math.max(0, firstBeat - 1); b++) {
         session.expListenBufferSec[b] = session.expSyncBufferSec[0] - ((firstBeat - 1) - b) * dt;
       }
+      // Lock Beat 1 directly to the guide track's true beat grid (refTimelineSec[0] - (F - 1)*dt) rather than assuming playhead was on Beat 1
+      session.beat1CtxTime = session.streamStartTime + (session.expSyncBufferSec[0] || ((firstBeat - 1) * dt)) - (firstBeat - 1) * dt;
       session.downbeatCtxTime = session.beat1CtxTime + preTakeBeats * dt;
       openMatchboxSyncStage(session);
       takeStartTime = performance.now();
@@ -9481,7 +9605,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     } else {
       // Option 2: Metronome Synth Beats (Just-In-Time Metronome, single-pass, no guide track required)
-      const beat1CtxTime = nowAfterAttach + 0.35; // Brief lead-in so initial (F - 1) green triangles are visible before Beat 1
+      const estOutLat = (typeof audio.getEstimatedOutputLatencySec === 'function')
+        ? audio.getEstimatedOutputLatencySec()
+        : 0;
+      const synthLeadSec = Math.max(0.35, Math.min(0.85, estOutLat + 0.24));
+      const beat1CtxTime = nowAfterAttach + synthLeadSec; // Ensures full smooth matchbox flap lead-in before audible Beat 1
       const downbeatCtxTime = beat1CtxTime + preTakeBeats * dt; // Beat F + N downbeat!
       session.beat1CtxTime = beat1CtxTime;
       session.downbeatCtxTime = downbeatCtxTime;
@@ -9555,10 +9683,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // --- Unified Pre-Sync Countdown (3.a & 3.b): (F - 1) green triangles, disappearing 1 per beat from the right down to 0 ---
     const refNowCtx = recAudioCtx ? recAudioCtx.currentTime : nowAfterAttach;
+    const visualOutLagMs = Math.round(((typeof audio.getEstimatedOutputLatencySec === 'function') ? audio.getEstimatedOutputLatencySec() : 0) * 1000);
     const firstSyncStreamTime = session.streamStartTime + (session.expSyncBufferSec[0] || ((firstBeat - 1) * dt));
     for (let b = 0; b < firstBeat - 1; b++) {
       const preSyncBeatStreamTime = firstSyncStreamTime - ((firstBeat - 1) - b) * dt;
-      const rawPreDelayMs = (preSyncBeatStreamTime - refNowCtx) * 1000;
+      const rawPreDelayMs = (preSyncBeatStreamTime - refNowCtx) * 1000 + visualOutLagMs;
       // When Beat 1 is at t=0 in Track Sync mode, keep a brief 160ms visual beat so the initial count is seen before Beat 1 pops it
       const preDelayMs = (b === 0 && rawPreDelayMs < 160) ? Math.min(160, Math.max(40, dt * 280)) : rawPreDelayMs;
       const remainingAfterBeat = (firstBeat - 1) - (b + 1);
@@ -9854,12 +9983,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     const isFlowCancelled = () => (myFlowEpoch !== recordingFlowEpoch);
 
     try {
-      // 1. Flush any lingering post-stop session release and enter recording mode ('play-and-record')
+      // 1. Flush any lingering post-stop session release and run unified engine pre-session readiness & FIFO-health gate
       flushPendingPostRecordReleaseImmediate({ forRecordModal: true });
-      audio.isDrainingRecordSession = false;
-      audio.isRecordingMode = true;
-      audio.isRecording = true;
-      audio.setPlayAndRecordAudioSession();
       recordingStartPlayhead = audio.playheadPosition || 0;
 
       // Clear previous sync lines when a new recording begins
@@ -9867,34 +9992,31 @@ document.addEventListener('DOMContentLoaded', async () => {
         timeline.clearSyncLines();
       }
 
-      // 2. Obtain master AudioContext and ensure it is active
-      recAudioCtx = audio.getOrCreateAudioContext();
-      recDiag('REC_FLOW_CTX_OBTAINED', inspectAudioCtx(recAudioCtx), {
+      const hadInitialWarmStream = Boolean(
+        recStream && recStream.active && recStream.getAudioTracks().length > 0 && recStream.getAudioTracks()[0].readyState === 'live'
+      );
+
+      // 2. Unified engine readiness gate: cancels drains, awaits any in-flight suspend, enters play-and-record,
+      //    restores unity masterGain, verifies hardware render-clock progression, and heals bloated idle FIFOs!
+      const prepStart = performance.now();
+      const prep = (typeof audio.prepareForTimedSession === 'function')
+        ? await audio.prepareForTimedSession({
+            hasWarmStream: hadInitialWarmStream,
+            allowContextHeal: !hadInitialWarmStream
+          })
+        : { ctx: audio.getOrCreateAudioContext(), wasAlreadyRunning: true, clockWaitPolls: 0 };
+      if (isFlowCancelled()) return;
+      recAudioCtx = prep.ctx || audio.getOrCreateAudioContext();
+      recDiag('REC_FLOW_CTX_OBTAINED', {
+        ...inspectAudioCtx(recAudioCtx),
+        wasAlreadyRunning: Boolean(prep.wasAlreadyRunning),
+        clockWaitPolls: prep.clockWaitPolls || 0,
+        prepDurationMs: Number((performance.now() - prepStart).toFixed(2))
+      }, {
         stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_AUDIO_CTX_INIT : undefined,
         extraData: recAudioCtx ? recAudioCtx.sampleRate : 0,
         forcePersist: true
       });
-
-      if (recAudioCtx.state === 'suspended' || recAudioCtx.state === 'interrupted') {
-        const resumeStart = performance.now();
-        recDiag('REC_FLOW_CTX_RESUME_START', { stateBefore: recAudioCtx.state }, {
-          stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_AUDIO_CTX_RESUME : undefined,
-          phase: window.PROFILER_PHASE ? window.PROFILER_PHASE.START : 0,
-          forcePersist: true
-        });
-        await recAudioCtx.resume();
-        if (isFlowCancelled()) return;
-        const resumeDur = Number((performance.now() - resumeStart).toFixed(2));
-        recDiag('REC_FLOW_CTX_RESUME_DONE', {
-          durationMs: resumeDur,
-          ctx: inspectAudioCtx(recAudioCtx)
-        }, {
-          stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_AUDIO_CTX_RESUME : undefined,
-          phase: window.PROFILER_PHASE ? window.PROFILER_PHASE.END : 1,
-          duration: resumeDur,
-          forcePersist: true
-        });
-      }
       const targetSampleRate = recAudioCtx ? recAudioCtx.sampleRate : undefined;
 
       // 3. Acquire mic stream: reuse pre-warmed stream transferred from VU meter monitor if active, matches selected device, & has enough channels!
@@ -10025,17 +10147,20 @@ document.addEventListener('DOMContentLoaded', async () => {
         deviceLabel: rawDeviceLabel || selectedOptionText
       });
 
-      // Stop the dialog silent loop and always give the main AudioEngine ~150ms of silent breathing room during the state transition
+      // Stop the dialog silent loop; use compact 45ms prime when full-duplex stream & clock were already warm, 150ms after cold GUM
+      const wasWarmDuplex = Boolean(isStreamSufficient && prep.wasAlreadyRunning);
+      const targetPrimeMs = wasWarmDuplex ? 45 : 150;
       if (typeof audio.stopDialogSilenceLoop === 'function') {
         audio.stopDialogSilenceLoop();
       }
       if (typeof audio.primeEngineForRecording === 'function') {
         const primeStart = performance.now();
-        await audio.primeEngineForRecording(150);
+        await audio.primeEngineForRecording(targetPrimeMs);
         if (isFlowCancelled() || !isRecording) return;
         recDiag('REC_ENGINE_PRIMED_SILENCE', {
           durationMs: Number((performance.now() - primeStart).toFixed(2)),
-          targetPrimeMs: 150
+          targetPrimeMs,
+          wasWarmDuplex
         }, { forcePersist: true });
       }
 
@@ -10153,7 +10278,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     startRecordingWatchdog();
     clearActiveSyncTimers();
 
-    const startPreludeTime = recAudioCtx.currentTime + 0.35;
+    const estOutLat = (typeof audio.getEstimatedOutputLatencySec === 'function')
+      ? audio.getEstimatedOutputLatencySec()
+      : 0;
+    const preludeLeadSec = Math.max(0.35, Math.min(0.85, estOutLat + 0.24));
+    const startPreludeTime = recAudioCtx.currentTime + preludeLeadSec;
+    const visualOutLagMs = Math.round(estOutLat * 1000);
     recDiag('REC_STD_PRELUDE_START', {
       tempoBpm: tempo,
       dtSec: Number(dt.toFixed(4)),
@@ -10167,7 +10297,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const beatTime = startPreludeTime + i * dt;
       playSynthBeep(beatTime, i === 3 ? 1800 : 900, 0.08);
 
-      const delayMs = Math.max(0, (beatTime - recAudioCtx.currentTime) * 1000);
+      const delayMs = Math.max(0, (beatTime - recAudioCtx.currentTime) * 1000 + visualOutLagMs);
       const remaining = 4 - (i + 1);
       const preTid = setTimeout(() => {
         if (isSuperseded() || recordingState !== 'pass2_prelude') return;
@@ -10925,12 +11055,26 @@ document.addEventListener('DOMContentLoaded', async () => {
         flushPendingPostRecordReleaseImmediate({ forRecordModal: true });
         invalidateDialogEngineReady();
         disposeReusableEnumeratedStream();
+        if (warmScoreCardStream && warmScoreCardStream.active) {
+          if (warmScoreCardTimerId) {
+            clearTimeout(warmScoreCardTimerId);
+            warmScoreCardTimerId = null;
+          }
+          reusableEnumeratedStream = warmScoreCardStream;
+          warmScoreCardStream = null;
+        } else {
+          releaseWarmScoreCardStream('modal_open_stale');
+        }
         if (micPermissionState === 'denied') {
           micPermissionState = 'unknown';
         }
         setVUMeterPermissionDeniedUI(false);
-        audio.isRecordingMode = true;
-        audio.setPlayAndRecordAudioSession();
+        if (typeof audio.setCaptureSessionLease === 'function') {
+          audio.setCaptureSessionLease(true);
+        } else {
+          audio.isRecordingMode = true;
+          audio.setPlayAndRecordAudioSession();
+        }
         populateSyncGuideTracks();
         resetPreRecTapTest();
         updateRecordModalToggles();
@@ -10941,11 +11085,23 @@ document.addEventListener('DOMContentLoaded', async () => {
         hideGuideTrackEmptyHintPopup(true);
         syncStartRecordingButtonState();
 
-        // Proactively pre-allocate standby buffers, unlock AudioContext on user gesture, and pre-warm AudioWorklet!
+        // Proactively pre-allocate standby buffers, unlock AudioContext on first-ever gesture, and pre-warm AudioWorklet!
+        // On 2nd+ cold opens where AudioContext is already gesture-unlocked & suspended, keep it suspended while
+        // getUserMedia() configures iOS CoreAudio PlayAndRecord so CARingBuffer never stalls mid-GUM!
         pass2AudioStore.prepareAheadOfTime(4);
         pass2AudioStoreR.prepareAheadOfTime(2);
         const preCtx = audio.getOrCreateAudioContext();
-        audio.ensureAudioContextUnlocked();
+        const deferResumeUntilGum = Boolean(
+          audio.silentBufferUnlocked &&
+          preCtx &&
+          preCtx.state === 'suspended' &&
+          !isVuCaptureLive() &&
+          !reusableEnumeratedStream &&
+          !warmScoreCardStream
+        );
+        if (!deferResumeUntilGum) {
+          audio.ensureAudioContextUnlocked();
+        }
         if (preCtx) {
           ensureRecorderWorklet(preCtx).finally(() => {
             syncStartRecordingButtonState();
@@ -10961,9 +11117,9 @@ document.addEventListener('DOMContentLoaded', async () => {
           recordSetupModal.classList.remove('hidden');
           recordSetupModal.style.display = 'flex';
           setVUMeterGrayedOut(true);
-          // Start silent playback loop immediately inside the synchronous user tap gesture
-          // (already in 'play-and-record' mode) so output & input initialize concurrently!
-          syncRecordDialogSilencePlayback();
+          if (!deferResumeUntilGum) {
+            syncRecordDialogSilencePlayback();
+          }
           syncStartRecordingButtonState();
 
           const canFastStartWarmVu = Boolean(
@@ -11043,7 +11199,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       updateRecordModalToggles();
     }
 
-    hideMatchboxSyncOverlay();
+    hideMatchboxSyncOverlay({ preserveWarmStream: true });
     isRecordingStarting = true;
     syncRecordingBusyFlag();
     hideGuideTrackEmptyHintPopup(true);
@@ -11069,20 +11225,42 @@ document.addEventListener('DOMContentLoaded', async () => {
     const vuTrackDevId = vuStreamLive ? (vuStream.getAudioTracks()[0].getSettings?.()?.deviceId || '') : '';
     const vuMatchesDevice = !selectedDevId || !vuTrackDevId || selectedDevId === 'default' || vuTrackDevId === selectedDevId;
     const canTransferVuStream = vuStreamLive && vuMatchesDevice && (getStreamActualChannels(vuStream) >= sel.neededChannels);
+
+    const warmStreamLive = Boolean(
+      warmScoreCardStream &&
+      warmScoreCardStream.active &&
+      warmScoreCardStream.getAudioTracks().length > 0 &&
+      warmScoreCardStream.getAudioTracks()[0].readyState === 'live'
+    );
+    const warmTrackDevId = warmStreamLive ? (warmScoreCardStream.getAudioTracks()[0].getSettings?.()?.deviceId || '') : '';
+    const warmMatchesDevice = !selectedDevId || !warmTrackDevId || selectedDevId === 'default' || warmTrackDevId === selectedDevId;
+    const canTransferWarmScoreCardStream = !canTransferVuStream && warmStreamLive && warmMatchesDevice && (getStreamActualChannels(warmScoreCardStream) >= sel.neededChannels);
+
     recDiag(isPracticeSession ? 'REC_PRACTICE_BTN_CLICK' : 'REC_START_BTN_CLICK', {
       isPractice: isPracticeSession,
       channelSelection: sel,
       transferredVuStream: canTransferVuStream,
-      vuStreamChannels: vuStreamLive ? getStreamActualChannels(vuStream) : 0,
-      vuStreamSpec: vuStreamLive ? inspectMediaStream(vuStream) : null,
+      transferredScoreCardStream: canTransferWarmScoreCardStream,
+      vuStreamChannels: vuStreamLive ? getStreamActualChannels(vuStream) : (warmStreamLive ? getStreamActualChannels(warmScoreCardStream) : 0),
+      vuStreamSpec: vuStreamLive ? inspectMediaStream(vuStream) : (warmStreamLive ? inspectMediaStream(warmScoreCardStream) : null),
       ctx: inspectAudioCtx(audio.audioCtx)
     }, { forcePersist: true });
 
     if (canTransferVuStream) {
+      releaseWarmScoreCardStream('vu_stream_preferred');
       recStream = vuStream;
       vuStream = null;
       stopVUMonitor(true);
+    } else if (canTransferWarmScoreCardStream) {
+      if (warmScoreCardTimerId) {
+        clearTimeout(warmScoreCardTimerId);
+        warmScoreCardTimerId = null;
+      }
+      recStream = warmScoreCardStream;
+      warmScoreCardStream = null;
+      stopVUMonitor(true);
     } else {
+      releaseWarmScoreCardStream('stream_upgrade_or_mismatch');
       stopVUMonitor(false);
     }
 
@@ -11150,7 +11328,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   if (btnPracticeBackSetup) {
     btnPracticeBackSetup.addEventListener('click', () => {
-      hideMatchboxSyncOverlay();
+      // Keep warmScoreCardStream alive across hideMatchboxSyncOverlay so btnRecord.click() transfers it directly into VU!
+      hideMatchboxSyncOverlay({ preserveWarmStream: true });
       if (btnRecord) btnRecord.click();
     });
   }
@@ -13955,6 +14134,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             escapeDiscardArmedUntil = 0;
             cancelRecording('escape_confirmed');
           }
+          break;
+        }
+        if (matchboxSyncOverlay && !matchboxSyncOverlay.hidden && !isRecording && !isRecordingStarting) {
+          hideMatchboxSyncOverlay();
           break;
         }
         if (!audio.isPlaying) {

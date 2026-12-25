@@ -198,7 +198,12 @@ class AudioEngine {
     this.onBeforePlaybackStart = null;
     this.eventListeners = new Map();
     this.activeSources = new Set();
+    this.activeAuxSources = new Set();
     this.playbackEpoch = 0;
+    this.hasWarmCaptureLease = false;
+    this._inFlightSuspendPromise = null;
+    this._smoothedOutputLagSec = null;
+    this._lastAudibleCtxTime = 0;
 
     // Record-dialog continuous silent playback loop & recording engine priming state
     this.dialogSilenceBuffer = null;
@@ -225,7 +230,7 @@ class AudioEngine {
   }
 
   setPlaybackAudioSession() {
-    if (this.isRecording || this.isRecordingMode) {
+    if (this.isRecording || this.isRecordingMode || this.hasWarmCaptureLease) {
       this.setPlayAndRecordAudioSession();
       return;
     }
@@ -335,6 +340,65 @@ class AudioEngine {
     this._stopDrainSilencePump();
   }
 
+  resetAudibleClockTracking() {
+    this._smoothedOutputLagSec = null;
+    this._lastAudibleCtxTime = 0;
+  }
+
+  setCaptureSessionLease(active) {
+    const next = Boolean(active);
+    if (next) {
+      this.cancelPendingDrain();
+      this.hasWarmCaptureLease = true;
+      this.isDrainingRecordSession = false;
+      this.isRecordingMode = true;
+      this.setPlayAndRecordAudioSession();
+    } else {
+      this.hasWarmCaptureLease = false;
+      if (!this.isRecording) {
+        this.isRecordingMode = false;
+        if (!this.isDrainingRecordSession) {
+          this.setPlaybackAudioSession();
+        }
+      }
+    }
+  }
+
+  registerAuxSource(sourceNode, gainNode = null) {
+    if (!sourceNode) return;
+    if (!this.activeAuxSources) this.activeAuxSources = new Set();
+    const entry = { source: sourceNode, gain: gainNode };
+    this.activeAuxSources.add(entry);
+    const prevEnded = sourceNode.onended;
+    sourceNode.onended = (ev) => {
+      this.activeAuxSources.delete(entry);
+      try { sourceNode.disconnect(); } catch (_) {}
+      if (gainNode) {
+        try { gainNode.disconnect(); } catch (_) {}
+      }
+      if (typeof prevEnded === 'function') {
+        try { prevEnded.call(sourceNode, ev); } catch (_) {}
+      }
+    };
+  }
+
+  stopAllAuxSources() {
+    if (!this.activeAuxSources || this.activeAuxSources.size === 0) return;
+    for (const entry of Array.from(this.activeAuxSources)) {
+      if (entry && entry.source) {
+        try {
+          entry.source.onended = null;
+          entry.source.stop(0);
+          entry.source.disconnect();
+        } catch (_) {}
+      }
+      if (entry && entry.gain) {
+        try { entry.gain.disconnect(); } catch (_) {}
+      }
+    }
+    this.activeAuxSources.clear();
+  }
+
   notifyAudioSessionSwitchedDuringDrain(postSwitchSilenceSec = 0.48) {
     if (this.audioCtx) {
       this._drainSilenceBaselineCtxTime = this.audioCtx.currentTime || 0;
@@ -377,7 +441,7 @@ class AudioEngine {
         this._stopDrainSilencePump();
         return;
       }
-      if (this.isDialogSilencePlaying || this.isRecording || this.isRecordingMode) {
+      if (this.isDialogSilencePlaying || this.isRecording || this.isRecordingMode || this.hasWarmCaptureLease) {
         this._stopDrainSilencePump();
         return;
       }
@@ -426,9 +490,14 @@ class AudioEngine {
         });
       }
 
-      if (!this.isRecording && !this.isRecordingMode && !this.isDrainingRecordSession && (ctx.state === 'running' || ctx.state === 'interrupted')) {
+      if (!this.isRecording && !this.isRecordingMode && !this.hasWarmCaptureLease && !this.isDialogSilencePlaying && !this.isDrainingRecordSession && (ctx.state === 'running' || ctx.state === 'interrupted')) {
         try {
-          ctx.suspend().catch(() => {});
+          const p = ctx.suspend().catch(() => {}).finally(() => {
+            if (this._inFlightSuspendPromise === p) {
+              this._inFlightSuspendPromise = null;
+            }
+          });
+          this._inFlightSuspendPromise = p;
         } catch (_) {}
       }
     };
@@ -438,27 +507,210 @@ class AudioEngine {
   }
 
   /**
-   * Estimate current system + Bluetooth output pipeline latency in seconds using Web Audio APIs.
-   * Used to keep the visible playhead aligned closer to audible output and to size buffer drain windows.
+   * Snapshot Web Audio render clock vs hardware speaker output clock without double-counting outputLatency.
+   * When getOutputTimestamp() reports a live hardware frame, renderAheadSec = ctx.currentTime - projectedCtxTime
+   * directly measures the full WebAudio-to-hardware pipeline depth (including any CARingBuffer / PushPullFIFO bloat).
    */
-  getEstimatedOutputLatencySec() {
+  getOutputClockSnapshot() {
     const ctx = this.audioCtx;
-    if (!ctx) return 0;
+    if (!ctx) {
+      return {
+        ctxTime: 0,
+        projectedCtxTime: null,
+        renderAheadSec: 0,
+        baseLatSec: 0,
+        outputLatSec: 0,
+        totalLagSec: 0,
+        hasTimestamp: false
+      };
+    }
+    const ctxTime = Number(ctx.currentTime) || 0;
+    const baseLat = (typeof ctx.baseLatency === 'number' && Number.isFinite(ctx.baseLatency) && ctx.baseLatency > 0) ? ctx.baseLatency : 0;
+    const outLat = (typeof ctx.outputLatency === 'number' && Number.isFinite(ctx.outputLatency) && ctx.outputLatency > 0) ? ctx.outputLatency : 0;
+    let hasTimestamp = false;
+    let projectedCtxTime = null;
     let renderAheadSec = 0;
+
     if (typeof ctx.getOutputTimestamp === 'function') {
       try {
         const ts = ctx.getOutputTimestamp();
         if (ts && typeof ts.contextTime === 'number' && ts.contextTime > 0 && typeof ts.performanceTime === 'number' && ts.performanceTime > 0) {
           const nowPerf = performance.now();
-          const projectedCtxTime = ts.contextTime + Math.max(0, (nowPerf - ts.performanceTime) / 1000);
-          renderAheadSec = Math.max(0, Math.min(1.0, ctx.currentTime - projectedCtxTime));
+          projectedCtxTime = Math.min(ctxTime, ts.contextTime + Math.max(0, (nowPerf - ts.performanceTime) / 1000));
+          renderAheadSec = Math.max(0, Math.min(2.5, ctxTime - projectedCtxTime));
+          hasTimestamp = true;
         }
       } catch (_) {}
     }
-    const baseLat = (typeof ctx.baseLatency === 'number' && Number.isFinite(ctx.baseLatency) && ctx.baseLatency > 0) ? ctx.baseLatency : 0;
-    const outLat = (typeof ctx.outputLatency === 'number' && Number.isFinite(ctx.outputLatency) && ctx.outputLatency > 0) ? ctx.outputLatency : 0;
-    const totalLat = outLat + Math.max(baseLat, renderAheadSec);
-    return Math.max(0, Math.min(1.2, totalLat));
+
+    const staticLatSec = Math.max(0, baseLat + outLat);
+    const totalLagSec = Math.max(0, Math.min(2.0, Math.max(renderAheadSec, staticLatSec)));
+    return {
+      ctxTime,
+      projectedCtxTime,
+      renderAheadSec,
+      baseLatSec: baseLat,
+      outputLatSec: outLat,
+      totalLagSec,
+      hasTimestamp
+    };
+  }
+
+  /**
+   * Estimate current system + Bluetooth output pipeline latency in seconds using Web Audio APIs.
+   * Used to keep visible playhead and countdown animations aligned to audible output and to size drain windows.
+   */
+  getEstimatedOutputLatencySec() {
+    return this.getOutputClockSnapshot().totalLagSec;
+  }
+
+  /**
+   * Smooth, strictly monotonic audible speaker time on the AudioContext timeline.
+   * Drives time-critical countdown visuals (Matchbox sync animation) so visual beats coincide with heard sound
+   * regardless of device output latency, Bluetooth profile, or WebAudio FIFO depth.
+   */
+  getAudibleContextTime() {
+    const ctx = this.audioCtx;
+    if (!ctx) return 0;
+    const snap = this.getOutputClockSnapshot();
+    if (this._smoothedOutputLagSec === null || !Number.isFinite(this._smoothedOutputLagSec)) {
+      this._smoothedOutputLagSec = snap.totalLagSec;
+    } else {
+      const delta = snap.totalLagSec - this._smoothedOutputLagSec;
+      const alpha = Math.abs(delta) > 0.12 ? 0.45 : 0.14;
+      this._smoothedOutputLagSec += alpha * delta;
+    }
+    const rawAudible = Math.max(0, snap.ctxTime - this._smoothedOutputLagSec);
+    if (rawAudible > this._lastAudibleCtxTime) {
+      this._lastAudibleCtxTime = rawAudible;
+    }
+    return this._lastAudibleCtxTime;
+  }
+
+  async ensureContextRunning() {
+    this.cancelPendingDrain();
+    if (this._inFlightSuspendPromise) {
+      try { await this._inFlightSuspendPromise; } catch (_) {}
+    }
+    const ctx = this.getOrCreateAudioContext();
+    if (!ctx) return { ctx: null, wasAlreadyRunning: false };
+    const wasAlreadyRunning = (ctx.state === 'running');
+    if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+      try { await ctx.resume(); } catch (_) {}
+      this.resetAudibleClockTracking();
+    }
+    return { ctx, wasAlreadyRunning };
+  }
+
+  /**
+   * Emergency self-healing context recycle (preserving all loaded tracks and their context-independent AudioBuffers)
+   * if an idle AudioContext ever accumulates severe internal ring-buffer bloat (>320ms excess beyond base+output latency).
+   */
+  async recycleAudioContextKeepTracks(reason = 'fifo_bloat') {
+    if (this.isPlaying || this.isEditPreviewPlaying) return this.audioCtx;
+    this.cancelPendingDrain();
+    this.stopDialogSilenceLoop();
+    this.stopAllSources(0);
+    if (this._inFlightSuspendPromise) {
+      try { await this._inFlightSuspendPromise; } catch (_) {}
+    }
+    if (this.audioCtx) {
+      try { await this.audioCtx.close(); } catch (_) {}
+    }
+    this.audioCtx = null;
+    this.masterGain = null;
+    this.recMonitorBoostGain = null;
+    this.recMonitorLimiter = null;
+    this.masterAnalyser = null;
+    this.dialogSilenceBuffer = null;
+    this.dialogSilenceBufferSampleRate = 0;
+    this.drainSilenceZeroBuffer = null;
+    this.drainSilenceZeroSr = 0;
+    this.silentBufferUnlocked = false;
+    this.resetAudibleClockTracking();
+
+    this.tracks.forEach((track) => {
+      if (track) {
+        track.gainNode = null;
+        track.analyserNode = null;
+        track.sourceNode = null;
+        if (track.sourceNodes) track.sourceNodes.clear();
+      }
+    });
+
+    const freshCtx = this.getOrCreateAudioContext();
+    this.ensureAudioContextUnlocked();
+    if (freshCtx && (freshCtx.state === 'suspended' || freshCtx.state === 'interrupted')) {
+      try { await freshCtx.resume(); } catch (_) {}
+    }
+    if (typeof window !== 'undefined' && window.zoomProfiler && typeof window.zoomProfiler.logDiag === 'function') {
+      window.zoomProfiler.logDiag('AUDIO_CTX_FIFO_HEALED', {
+        reason,
+        sampleRate: freshCtx ? freshCtx.sampleRate : null,
+        state: freshCtx ? freshCtx.state : 'none'
+      }, { level: 'warn', forcePersist: true });
+    }
+    return freshCtx;
+  }
+
+  /**
+   * Single engine-owned pre-session gate for all timed Record & Practice sessions (from Setup Modal or Score Card).
+   * Cancels drains, awaits any in-flight suspend, enters play-and-record, restores unity masterGain, verifies live
+   * audio-clock advancement, heals bloated idle FIFOs if detected, and seeds the audible clock tracker.
+   */
+  async prepareForTimedSession(options = {}) {
+    const hasWarmStream = Boolean(options && options.hasWarmStream);
+    const allowContextHeal = options && options.allowContextHeal !== undefined ? Boolean(options.allowContextHeal) : !hasWarmStream;
+
+    if (this.isEditPreviewPlaying) {
+      this.stopEditPreviewLoop();
+    }
+    this.cancelPendingDrain();
+    this.stopAllAuxSources();
+    if (!this.isPlaying) {
+      this.stopAllSources(0);
+    }
+    this.setCaptureSessionLease(true);
+    this.isRecording = true;
+
+    let { ctx, wasAlreadyRunning } = await this.ensureContextRunning();
+    if (!ctx) return { ctx: null, wasAlreadyRunning: false, clockSnapshot: this.getOutputClockSnapshot() };
+
+    this.ensureAudioContextUnlocked();
+    if (this.masterGain) {
+      try {
+        this.masterGain.gain.cancelScheduledValues(0);
+        this.masterGain.gain.value = this.masterVolume;
+        if (ctx.state === 'running') {
+          this.masterGain.gain.setValueAtTime(this.masterVolume, ctx.currentTime);
+        }
+      } catch (_) {}
+    }
+
+    // Verify hardware render clock advances cleanly across ~2 render quanta before scheduling deterministic count-in beats
+    const t0Ctx = ctx.currentTime || 0;
+    const t0Perf = performance.now();
+    let polls = 0;
+    while ((ctx.currentTime - t0Ctx) < 0.012 && (performance.now() - t0Perf) < 180) {
+      polls++;
+      if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+        try { await ctx.resume(); } catch (_) {}
+      }
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
+    let snap = this.getOutputClockSnapshot();
+    const maxExpectedAhead = Math.max(0.48, (snap.baseLatSec + snap.outputLatSec) + 0.32);
+    if (allowContextHeal && !hasWarmStream && !this.isPlaying && snap.hasTimestamp && snap.renderAheadSec > maxExpectedAhead) {
+      ctx = await this.recycleAudioContextKeepTracks(`render_ahead_${Math.round(snap.renderAheadSec * 1000)}ms`);
+      wasAlreadyRunning = false;
+      snap = this.getOutputClockSnapshot();
+    }
+
+    this._smoothedOutputLagSec = snap.totalLagSec;
+    this._lastAudibleCtxTime = Math.max(0, snap.ctxTime - snap.totalLagSec);
+
+    return { ctx, wasAlreadyRunning, clockWaitPolls: polls, clockSnapshot: snap };
   }
 
   /**
@@ -2020,8 +2272,16 @@ class AudioEngine {
     if (!this.audioCtx) return;
     if (this.isPlaying) return;
 
+    if (this._inFlightSuspendPromise) {
+      this._inFlightSuspendPromise.then(() => {
+        if (this.audioCtx && (this.isPlaying || this.isRecording || this.isRecordingMode || this.hasWarmCaptureLease)) {
+          this.audioCtx.resume().catch(() => {});
+        }
+      });
+    }
     if (this.audioCtx.state === 'suspended' || this.audioCtx.state === 'interrupted') {
       this.audioCtx.resume().catch(() => {});
+      this.resetAudibleClockTracking();
     }
 
     // Reconnect track audio nodes cleanly and restore exact master volume (both direct property & AudioParam timeline)
@@ -2277,7 +2537,28 @@ class AudioEngine {
    * Guarantees zero leftover buffered audio can ever play unsolicited on a later seek or touch.
    */
   stop() {
-    if (!this.isPlaying && (!this.audioCtx || this.audioCtx.state === 'suspended')) return;
+    const wasPlaying = this.isPlaying;
+    const hadActiveSources = Boolean(
+      (this.activeSources && this.activeSources.size > 0) ||
+      (this.activeAuxSources && this.activeAuxSources.size > 0)
+    );
+    if (!wasPlaying && !hadActiveSources) {
+      if (this.isDialogSilencePlaying || this.isRecording || this.isRecordingMode || this.hasWarmCaptureLease) {
+        if (this.masterGain && this.audioCtx) {
+          try {
+            this.masterGain.gain.cancelScheduledValues(0);
+            this.masterGain.gain.value = this.masterVolume;
+            if (this.audioCtx.state === 'running') {
+              this.masterGain.gain.setValueAtTime(this.masterVolume, this.audioCtx.currentTime);
+            }
+          } catch (_) {}
+        }
+        return;
+      }
+      if (!this.audioCtx || this.audioCtx.state === 'suspended') {
+        return;
+      }
+    }
     this.cancelPendingDrain();
     this.isPlaying = false;
     this.playbackEpoch++;
@@ -2382,10 +2663,14 @@ class AudioEngine {
       this.stopEditPreviewLoop();
     }
     this.isDrainingRecordSession = false;
+    this.hasWarmCaptureLease = false;
+    this._inFlightSuspendPromise = null;
+    this.resetAudibleClockTracking();
     this.resetLiveRecordingHorizon();
     this.cancelPendingDrain();
     this.stopDialogSilenceLoop();
     this._stopDrainSilencePump();
+    this.stopAllAuxSources();
     this.dialogSilenceBuffer = null;
     this.dialogSilenceBufferSampleRate = 0;
     this.drainSilenceZeroBuffer = null;
@@ -2441,6 +2726,9 @@ class AudioEngine {
       }
     }
 
+    if (!isScheduled) {
+      this.stopAllAuxSources();
+    }
     if (!isScheduled && this.editPreviewIterGains && this.editPreviewIterGains.size > 0) {
       for (const g of this.editPreviewIterGains) {
         try { g.disconnect(); } catch (_) {}
