@@ -29,7 +29,7 @@ NANOdaw is a zero-build, offline-first PWA multitrack audio studio (`index.html`
   2. `index.html` (`styles.css?v=aN`, `js/app.js?v=aN`, `#appVersionBadge`, and inline SW heal check)
   3. `sw.js` (`const APP_SHELL_VER = 'aN';`)
   4. `cloudflare/worker.js` (`const APP_VERSION = "aN";`)
-- **Public Git vs. Private Backend:** Mirror client files and `docs/README.txt` to `.repo/nanodaw/`, never `cloudflare/`, `pvtdocs/`, or `projects/`.
+- **Public Git vs. Private Backend & Merchant Secret Limits:** Mirror only public client files and `docs/README.txt` to `.repo/nanodaw/` — never `cloudflare/`, `pvtdocs/`, `.env*`, Cloudflare Account IDs, or `projects/`. All OAuth and merchant/billing secrets (`GOOGLE_CLIENT_*`, `META_APP_*`, `sk_live_*`, `rk_live_*`, `whsec_*`, merchant passwords) must live **only** in Cloudflare Worker encrypted `secret_text`/`secret_key` bindings, and all webhook/entitlement/ledger logic must stay server-side in `cloudflare/worker.js` (or a dedicated private repo per Section 5 of [docs/README.txt](../../../docs/README.txt)).
 
 ## 3. Standard Verification & Maintenance Workflow
 

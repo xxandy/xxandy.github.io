@@ -475,4 +475,79 @@ Local-Only / Git-Excluded Directories (NEVER copy to `.repo/`):
      watchdog, serve on `http://localhost:<port>/`, wait for
      `document.readyState === 'complete'`, and dispatch a trusted CDP mouse
      click before starting WebAudio/Record flows so tests never hang.
+
+================================================================================
+5. SECURITY BOUNDARIES, SECRET PROTECTION & MERCHANT / BILLING EXPANSION PLAN
+================================================================================
+
+5.1 Current Three-Layer Secret Isolation Model (OAuth & Auth)
+-------------------------------------------------------------
+Because public client files currently mirror to a public GitHub repository
+(`.repo/nanodaw/` -> `xxandy/xxandy.github.io`), NANOdaw enforces three layers
+of secret isolation:
+
+1. ZERO SECRETS ON DISK OR IN GIT:
+   - Literal values for `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
+     `META_APP_ID`, and `META_APP_SECRET` are NEVER stored in source files,
+     `.env` files, scripts, or docs.
+   - They exist solely as encrypted Cloudflare Worker `secret_text` bindings
+     (`env.*`) and are preserved across Worker updates via
+     `keep_bindings: ["secret_text", "secret_key"]`.
+2. 100% SERVER-SIDE OAUTH HANDSHAKE:
+   - Public frontend code (`js/cloud-client.js`) never embeds OAuth credentials;
+     it opens `/api/auth/google/start` or `/api/auth/facebook/start`.
+   - The Cloudflare Worker executes the OAuth redirect and `client_secret`
+     exchange server-side and issues an `HttpOnly` session cookie (`nanodaw_sid`).
+3. STRICT PUBLIC-REPO EXCLUSION:
+   - `cloudflare/` (`worker.js` and D1 SQL migrations), `pvtdocs/`, `.env*`,
+     Cloudflare Account IDs, and local `projects/` MUST NEVER be copied or
+     committed into `.repo/`.
+
+5.2 Hard Limits for Merchant Accounts & Payment Expansion
+---------------------------------------------------------
+As NANOdaw expands to paid plans, storage credits, and merchant accounts
+(e.g., Stripe, GMO, or similar payment processors), agents MUST strictly
+enforce what may vs. must never enter public files or public Git history:
+
+ALLOWED IN PUBLIC CLIENT CODE (`index.html`, `styles.css`, `js/*`):
+- Only code and assets that every visitor's browser already downloads from
+  `https://nanodaw.com/`:
+  - Upgrade / Buy-Credits UI modals, plan/quota badges, and credit ledger views.
+  - Authenticated `fetch` / navigation calls to server-side billing endpoints
+    (e.g., `POST /api/billing/checkout`, `POST /api/billing/portal`).
+  - A payment provider's *publishable* client key (`pk_live_...` / `pk_test_...`)
+    ONLY if an embedded client widget requires it. Prefer server-created Hosted
+    Checkout session URLs so zero merchant keys are needed in frontend JS.
+
+STRICTLY FORBIDDEN IN PUBLIC CLIENT CODE OR PUBLIC GITHUB (`.repo/`):
+- ALL merchant secret keys, restricted API keys, webhook signing secrets, and
+  merchant shop/site credentials (e.g., `sk_live_...`, `sk_test_...`,
+  `rk_live_...`, `whsec_...`, merchant passwords, private keys):
+  - MUST be stored exclusively in Cloudflare Worker encrypted `secret_text` /
+    `secret_key` bindings (`env.*`) — NEVER in `worker.js`, client JS, scripts,
+    test fixtures, or documentation.
+- ALL server-side payment & entitlement logic (`cloudflare/`):
+  - Webhook signature verification, payment-to-credit ledger mutations, quota/
+    tier upgrade logic, D1 billing schema migrations, anti-abuse/rate-limit
+    thresholds, and Founder Admin Console routes.
+- ALL private commercial, pricing, fee, and margin documents (`pvtdocs/`).
+
+5.3 Repository Strategy Options Prior to Merchant Launch
+--------------------------------------------------------
+Because `https://nanodaw.com/` is served directly by Cloudflare Workers +
+Workers Static Assets (and does NOT depend on GitHub Pages to run in
+production), choose one of two sanctioned Git backup topologies before enabling
+live merchant billing:
+
+- OPTION A — Split Public Frontend + Private Backend Repo:
+  Keep public client assets in `xxandy.github.io/nanodaw`, and track
+  `cloudflare/` + `pvtdocs/` in a separate **strictly Private** GitHub
+  repository so backend billing code and D1 migrations have versioned off-PC
+  backup without public exposure (with all secret values still stored only in
+  Cloudflare encrypted bindings).
+- OPTION B — Unified Private Monorepo:
+  Migrate the entire NANOdaw repository (client + `cloudflare/` + `pvtdocs/`)
+  to a single **strictly Private** GitHub repository if public client mirroring
+  on `xxandy.github.io` is no longer desired (continuing to keep all OAuth and
+  merchant secrets exclusively in Cloudflare encrypted bindings).
 ================================================================================

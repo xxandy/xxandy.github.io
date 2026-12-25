@@ -231,3 +231,20 @@ assert(mbSandbox.buildLiveMatchboxSvg(winSession, 9.18, 4.6).includes('url(#ndFl
 assert(mbSandbox.buildLiveMatchboxSvg({ ...winSession, isPractice: true, speakerBleedDetected: true }, 9.18, 4.6).includes('url(#ndVanishSmokeBodyGrad)'));
 
 console.log('[PASS] Matchbox SVG renderer unit tests passed.');
+
+// 9. Public Repository Secret & Boundary Audit (OAuth + Merchant Secret Guard)
+const secretRegex = /\b(GOCSPX-[A-Za-z0-9_-]{10,}|sk_live_[A-Za-z0-9]{12,}|sk_test_[A-Za-z0-9]{12,}|rk_live_[A-Za-z0-9]{12,}|whsec_[A-Za-z0-9]{12,})\b/;
+const publicCheckFiles = ['index.html', 'styles.css', 'sw.js', 'docs/README.txt', 'AGENTS.md', ...jsFiles];
+for (const rel of publicCheckFiles) {
+  const full = path.join(ROOT, rel);
+  if (!fs.existsSync(full)) continue;
+  const txt = fs.readFileSync(full, 'utf8');
+  const hit = txt.match(secretRegex);
+  assert(!hit, `FORBIDDEN SECRET TOKEN detected in public file ${rel}: ${hit ? hit[1].slice(0, 10) + '...' : ''}`);
+}
+const repoDir = path.join(ROOT, '.repo/nanodaw');
+if (fs.existsSync(repoDir)) {
+  assert(!fs.existsSync(path.join(repoDir, 'cloudflare')), 'FORBIDDEN: cloudflare/ directory must NEVER exist inside .repo/nanodaw!');
+  assert(!fs.existsSync(path.join(repoDir, 'pvtdocs')), 'FORBIDDEN: pvtdocs/ directory must NEVER exist inside .repo/nanodaw!');
+}
+console.log('[PASS] Secret & public-repo boundary audit passed (0 OAuth/merchant secret tokens or private dirs exposed).');
