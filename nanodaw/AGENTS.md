@@ -1,0 +1,6 @@
+# NANOdaw Agent Instructions
+
+- **Read Architecture & Context First:** Before modifying features, UI flows, audio/recording logic, or cloud/PWA behavior, read [docs/README.txt](./docs/README.txt) and activate the workspace skill [.agents/skills/nanodaw/SKILL.md](./.agents/skills/nanodaw/SKILL.md).
+- **Keep Documentation Up to Date:** Whenever you add, change, or remove any NANOdaw user-facing feature, UI layout, audio-engine behavior, data format, or API route, update [docs/README.txt](./docs/README.txt) (and [.agents/skills/nanodaw/SKILL.md](./.agents/skills/nanodaw/SKILL.md) if workflows or invariants changed) in the same task before committing.
+- **Public vs. Local-Only Boundary:** Public client assets and `docs/README.txt` mirror into `.repo/nanodaw/` (`origin/main`). Never copy `cloudflare/`, `pvtdocs/`, or `projects/` into `.repo/`.
+- **Build Integrity & Verification:** NANOdaw has zero npm build step, so always run `node .agents/skills/nanodaw/scripts/verify_build.js` (which validates JS/Worker syntax, `js/app.js` truncation/line-count integrity, DOM/SVG ID resolution, version sync, speaker-bleed DSP, and Matchbox SVG rendering) before syncing `.repo` or deploying to Cloudflare.
