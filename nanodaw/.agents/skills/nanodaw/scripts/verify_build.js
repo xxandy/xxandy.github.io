@@ -230,7 +230,48 @@ const winSession = {
 assert(mbSandbox.buildLiveMatchboxSvg(winSession, 9.18, 4.6).includes('url(#ndFlameNoteAuraGrad)'));
 assert(mbSandbox.buildLiveMatchboxSvg({ ...winSession, isPractice: true, speakerBleedDetected: true }, 9.18, 4.6).includes('url(#ndVanishSmokeBodyGrad)'));
 
-console.log('[PASS] Matchbox SVG renderer unit tests passed.');
+// Practice end-of-run checks (a11):
+// 1) Practice 4/4 clean -> matchbox shows GREAT! (no TAP ALONG) and all 4 matches keep burning even at frozenBeatFloat = 9.96
+const pracGreatSvg = mbSandbox.buildLiveMatchboxSvg({
+  ...winSession,
+  isPractice: true,
+  practiceFinished: true,
+  climaxStartBeat: 9.0
+}, 9.96, 6.0);
+assert(pracGreatSvg.includes('>GREAT!</text>') && !pracGreatSvg.includes('>TAP ALONG</text>'), 'Practice 4/4 must replace TAP ALONG with GREAT!');
+assert.strictEqual((pracGreatSvg.match(/fill="url\(#ndLitMatchHeadGrad\)"/g) || []).length, 4, 'All 4 matches must remain lit on Practice GREAT!');
+assert.strictEqual((pracGreatSvg.match(/fill="url\(#ndMatchOuterFlameGrad\)"/g) || []).length, 4, 'All 4 match flames must keep burning on Practice GREAT!');
+
+// 2) Practice partial miss (3/4 hits, 1 miss, no bleed) -> matchbox shows FAILED, 3 detected matches keep burning, 1 missed match stays black/smoking
+const pracPartialSvg = mbSandbox.buildLiveMatchboxSvg({
+  ...baseSession,
+  isPractice: true,
+  practiceFinished: true,
+  climaxStartBeat: 9.0,
+  earlyVerifiedResult: { ok: false, foundCount: 3 },
+  syncSlotStates: ['detected', 'detected', 'missed', 'detected'],
+  matchLitAtBeat: [5.1, 6.1, null, 8.1],
+  matchMissedAtBeat: [null, null, 7.5, null]
+}, 9.96, 6.0);
+assert(pracPartialSvg.includes('>FAILED</text>') && !pracPartialSvg.includes('>TAP ALONG</text>'), 'Practice partial miss must replace TAP ALONG with FAILED');
+assert.strictEqual((pracPartialSvg.match(/fill="url\(#ndMatchOuterFlameGrad\)"/g) || []).length, 3, '3 detected matches must keep burning on Practice 3/4!');
+assert.strictEqual((pracPartialSvg.match(/fill="#171b22"/g) || []).length, 1, '1 missed match must stay black/carbonized on Practice 3/4!');
+assert.strictEqual((pracPartialSvg.match(/stroke="url\(#ndSmokeWispGrad\)"/g) || []).length, 2, '1 missed match must keep smoking (2 smoke paths per smoking match)!');
+
+// 3) Practice speaker bleed (even if 4/4 tapped!) -> matchbox shows FAILED, ALL 4 matches stay smoking, and score banner never says "LOSS"
+const pracBleedSvg = mbSandbox.buildLiveMatchboxSvg({
+  ...winSession,
+  isPractice: true,
+  practiceFinished: true,
+  speakerBleedDetected: true,
+  climaxStartBeat: 9.0
+}, 9.96, 6.0);
+assert(pracBleedSvg.includes('>FAILED</text>') && !pracBleedSvg.includes('>TAP ALONG</text>'), 'Practice bleed must replace TAP ALONG with FAILED');
+assert.strictEqual((pracBleedSvg.match(/fill="url\(#ndMatchOuterFlameGrad\)"/g) || []).length, 0, 'Zero matches may burn on Practice speaker bleed!');
+assert.strictEqual((pracBleedSvg.match(/fill="#171b22"/g) || []).length, 4, 'All 4 matches must remain black/smoking on Practice speaker bleed!');
+assert(!appSrc.includes('LOSS · SPEAKER BLEED'), 'Practice score card must not say LOSS!');
+
+console.log('[PASS] Matchbox SVG renderer & Practice end-of-run unit tests passed.');
 
 // 9. Public Repository Secret & Boundary Audit (OAuth + Merchant Secret Guard)
 const secretRegex = /\b(GOCSPX-[A-Za-z0-9_-]{10,}|sk_live_[A-Za-z0-9]{12,}|sk_test_[A-Za-z0-9]{12,}|rk_live_[A-Za-z0-9]{12,}|whsec_[A-Za-z0-9]{12,})\b/;

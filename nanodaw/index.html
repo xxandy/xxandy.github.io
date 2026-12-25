@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=a10">
+  <link rel="stylesheet" href="styles.css?v=a11">
 </head>
 <body class="has-no-tracks">
   <!-- Stationary Top App Header (Does NOT flip; File icon & version badge removed) -->
@@ -1190,7 +1190,7 @@
           <span>Files And Settings</span>
         </h1>
         <div class="modal-header-right-controls">
-          <span class="version-badge" id="appVersionBadge" title="NANOdaw Build Version">a10</span>
+          <span class="version-badge" id="appVersionBadge" title="NANOdaw Build Version">a11</span>
           <button type="button" class="btn-discreet-modal-log" data-download-diag-log="file_dialog" title="Download Diagnostic JSON Log" aria-label="Download diagnostic log">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
@@ -2268,10 +2268,10 @@
       <div class="nd-matchbox-stage-wrap">
         <svg id="matchboxStageSvg" viewBox="0 0 360 284" class="nd-matchbox-stage-svg" role="img" aria-label="Matchbox sync countdown"></svg>
 
-        <!-- Gamified Practice Result Banner (Video-game score / Bleed Loss card at end of Practice run) -->
+        <!-- Gamified Practice Result Banner (Brief issue / sync status card at end of Practice run) -->
         <div id="practiceScoreCard" class="nd-practice-score-card" hidden role="status" aria-live="polite">
-          <div id="practiceScoreHeadline" class="nd-practice-score-headline">PERFECT! 4/4 &#128293;</div>
-          <div id="practiceScoreSub" class="nd-practice-score-sub">FLAME SYNC LOCKED!</div>
+          <div id="practiceScoreHeadline" class="nd-practice-score-headline">4/4 BEATS SYNCED</div>
+          <div id="practiceScoreSub" class="nd-practice-score-sub">Clean sync &mdash; ready to record.</div>
           <div class="nd-practice-score-actions">
             <button type="button" id="btnPracticeRecordNow" class="nd-practice-act-rec" hidden>
               &#9679; RECORD NOW
@@ -2631,28 +2631,28 @@
 
   <!-- Script Modules -->
   <script src="js/lame.min.js"></script>
-  <script src="js/flac-codec.js?v=a10"></script>
-  <script src="js/project-bundle.js?v=a10"></script>
-  <script src="js/profiler.js?v=a10"></script>
-  <script src="js/mp3-decoder.js?v=a10"></script>
-  <script src="js/state-manager.js?v=a10"></script>
-  <script src="js/waveform-cache.js?v=a10"></script>
-  <script src="js/audio-engine.js?v=a10"></script>
-  <script src="js/timeline-ui.js?v=a10"></script>
-  <script src="js/cloud-client.js?v=a10"></script>
-  <script src="js/app.js?v=a10"></script>
+  <script src="js/flac-codec.js?v=a11"></script>
+  <script src="js/project-bundle.js?v=a11"></script>
+  <script src="js/profiler.js?v=a11"></script>
+  <script src="js/mp3-decoder.js?v=a11"></script>
+  <script src="js/state-manager.js?v=a11"></script>
+  <script src="js/waveform-cache.js?v=a11"></script>
+  <script src="js/audio-engine.js?v=a11"></script>
+  <script src="js/timeline-ui.js?v=a11"></script>
+  <script src="js/cloud-client.js?v=a11"></script>
+  <script src="js/app.js?v=a11"></script>
   <script>
     (function () {
-      if (window.__NANODAW_APP_VER === 'a10') return;
+      if (window.__NANODAW_APP_VER === 'a11') return;
       try {
-        if (sessionStorage.getItem('nanodaw_sw_heal_a10')) return;
-        sessionStorage.setItem('nanodaw_sw_heal_a10', '1');
+        if (sessionStorage.getItem('nanodaw_sw_heal_a11')) return;
+        sessionStorage.setItem('nanodaw_sw_heal_a11', '1');
       } catch (_) {}
       var tasks = [];
       if ('caches' in window) {
         tasks.push(caches.keys().then(function (ks) {
           return Promise.all(ks.filter(function (k) {
-            return k.indexOf('nanodaw-shell-') === 0 && k !== 'nanodaw-shell-a10';
+            return k.indexOf('nanodaw-shell-') === 0 && k !== 'nanodaw-shell-a11';
           }).map(function (k) { return caches.delete(k); }));
         }).catch(function () {}));
       }

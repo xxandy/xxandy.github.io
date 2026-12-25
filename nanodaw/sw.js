@@ -1,5 +1,5 @@
 /**
- * NANOdaw Offline-First Service Worker (a10)
+ * NANOdaw Offline-First Service Worker (a11)
  * - Precaches the complete NANOdaw studio shell, CSS, JS, AudioWorklet, and WebAssembly codecs (libFLAC + minimp3)
  *   so multitrack recording, sync, wave editing, local .nanodaw / audio / video import, and Local Save work 100% offline.
  * - Background-warms the built-in "Midnight Groove" demo stems and supports HTTP 206 Range requests from cache.
@@ -7,7 +7,7 @@
  */
 'use strict';
 
-const APP_SHELL_VER = 'a10';
+const APP_SHELL_VER = 'a11';
 const SHELL_CACHE = `nanodaw-shell-${APP_SHELL_VER}`;
 const MEDIA_CACHE = 'nanodaw-media-v1';
 

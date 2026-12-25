@@ -4,7 +4,7 @@
  * native OS sharing, and toast notifications.
  */
 
-window.__NANODAW_APP_VER = 'a10';
+window.__NANODAW_APP_VER = 'a11';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const state = new StateManager();
@@ -8678,8 +8678,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       `;
     }
 
+    const isPractice = Boolean(session.isPractice);
     const allSlotsResolved = session.earlyVerifiedResult !== null || session.syncSlotStates.every((s) => s !== 'pending');
-    const climaxTriggered = rawBeatFloat >= downbeatNum && (allSlotsResolved || rawBeatFloat >= downbeatNum + 0.55);
+    const climaxTriggered = Boolean(session.practiceFinished) || (rawBeatFloat >= downbeatNum && (allSlotsResolved || rawBeatFloat >= downbeatNum + 0.55));
     if (climaxTriggered && session.climaxStartBeat === null) {
       session.climaxStartBeat = rawBeatFloat;
     }
@@ -8688,12 +8689,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     const allPeaksDetected = session.earlyVerifiedResult
       ? Boolean(session.earlyVerifiedResult.ok)
       : session.syncSlotStates.slice(0, numMatches).every((s) => s === 'detected');
-    const practiceBleedLoss = Boolean(session.isPractice && session.speakerBleedDetected);
-    const flameSuccess = allPeaksDetected && !practiceBleedLoss;
-    const allSmokedOutAtEnd = climaxTriggered && !flameSuccess;
+    const hasPracticeIssue = Boolean(isPractice && (session.speakerBleedDetected || session.guideMissingError));
+    const flameSuccess = allPeaksDetected && !hasPracticeIssue;
+    // In Real Recording: < 4/4 snuffs all matches to smoked-out before auto-dismiss.
+    // In Practice: speaker bleed (or guide issue) leaves ALL matches smoking; otherwise detected matches keep burning & missed matches stay black/smoking!
+    const forceAllSmokedOut = climaxTriggered && (isPractice ? hasPracticeIssue : !flameSuccess);
 
     const convergeStart = downbeatNum - 0.24;
-    const convergeProg = flameSuccess && rawBeatFloat >= convergeStart
+    const convergeProg = (!isPractice && flameSuccess && rawBeatFloat >= convergeStart)
       ? mbEaseOutCubic(Math.min(1, (rawBeatFloat - convergeStart) / 0.24))
       : 0;
 
@@ -8714,9 +8717,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const slotState = session.syncSlotStates[i] || 'pending';
       const rawIsHit = slotState === 'detected';
-      const rawIsMissed = slotState === 'missed';
-      const isCarbonized = rawIsMissed || allSmokedOutAtEnd;
-      const isHit = rawIsHit && !allSmokedOutAtEnd;
+      const rawIsMissed = slotState === 'missed' || (isPractice && climaxTriggered && !rawIsHit);
+      const isCarbonized = rawIsMissed || forceAllSmokedOut;
+      const isHit = rawIsHit && !isCarbonized;
 
       const peakBeat = firstBeat + i;
       const isWaitingTarget = !isHit && !isCarbonized && !climaxTriggered
@@ -8778,7 +8781,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             `;
           }
 
-          if (!climaxTriggered) {
+          if (isPractice || !climaxTriggered) {
             const fx = mx + (180 - mx) * convergeProg;
             const fy = (121 + ySlide) + (102 - (121 + ySlide)) * convergeProg;
             const fScale = (0.75 + 0.25 * Math.min(1, litAge / 0.14)) * (1 - convergeProg * 0.15);
@@ -8793,14 +8796,39 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     }
 
-    // Switch brand word "LISTEN" -> "TAP ALONG" at 15% of the interval between the last listen beat and first sync beat!
+    // Switch brand word "LISTEN" -> "TAP ALONG" at 15% between last listen beat & first sync beat,
+    // and in Practice mode replace "TAP ALONG" at end-of-run with "GREAT!" (clean all-in) or "FAILED" (any miss or bleed/issue)!
     const switchBeat = (firstBeat - 1) + 0.15;
-    const isTapAlongBrand = rawBeatFloat >= switchBeat;
-    const brandWord = isTapAlongBrand ? 'TAP ALONG' : 'LISTEN';
-    const brandFontSize = isTapAlongBrand ? '20.5' : '24.5';
-    const brandLetterSpacing = isTapAlongBrand ? '2.8' : '5.5';
-    const brandFill = isTapAlongBrand ? '#fde68a' : '#fef3c7';
-    const showBleedCaution = Boolean(session.speakerBleedDetected);
+    const isPracticeResultBrand = Boolean(isPractice && climaxTriggered);
+    const isTapAlongBrand = !isPracticeResultBrand && rawBeatFloat >= switchBeat;
+    const brandWord = isPracticeResultBrand
+      ? (flameSuccess ? 'GREAT!' : 'FAILED')
+      : (isTapAlongBrand ? 'TAP ALONG' : 'LISTEN');
+    const brandFontSize = isPracticeResultBrand
+      ? (flameSuccess ? '24.5' : '23.5')
+      : (isTapAlongBrand ? '20.5' : '24.5');
+    const brandLetterSpacing = isPracticeResultBrand
+      ? (flameSuccess ? '4.0' : '4.2')
+      : (isTapAlongBrand ? '2.8' : '5.5');
+    const brandFill = isPracticeResultBrand
+      ? (flameSuccess ? '#6ee7b7' : '#fca5a5')
+      : (isTapAlongBrand ? '#fde68a' : '#fef3c7');
+    const brandStroke = isPracticeResultBrand
+      ? (flameSuccess ? 'rgba(16, 185, 129, 0.45)' : 'rgba(239, 68, 68, 0.45)')
+      : 'rgba(217, 119, 6, 0.45)';
+    const showBleedCaution = Boolean(session.speakerBleedDetected) && !isPracticeResultBrand;
+    const plateOuterStroke = isPracticeResultBrand
+      ? (flameSuccess ? '#10b981' : '#ef4444')
+      : (showBleedCaution ? '#ef4444' : '#d97706');
+    const plateInnerStroke = isPracticeResultBrand
+      ? (flameSuccess ? 'rgba(52, 211, 153, 0.48)' : 'rgba(248, 113, 113, 0.45)')
+      : (showBleedCaution ? 'rgba(248, 113, 113, 0.45)' : 'rgba(251, 191, 36, 0.48)');
+    const plateRuleStroke = isPracticeResultBrand
+      ? (flameSuccess ? 'rgba(52, 211, 153, 0.32)' : 'rgba(248, 113, 113, 0.32)')
+      : 'rgba(251, 191, 36, 0.32)';
+    const plateDiamondFill = isPracticeResultBrand
+      ? (flameSuccess ? '#34d399' : '#f87171')
+      : '#f59e0b';
     const brandYShadow = showBleedCaution ? '239.2' : '244.2';
     const brandYMain = showBleedCaution ? '237.4' : '242.4';
 
@@ -8889,18 +8917,18 @@ document.addEventListener('DOMContentLoaded', async () => {
         <rect x="300" y="201" width="12" height="66" rx="2" fill="#5b2320" stroke="#7f3732" stroke-width="1"/>
         <rect x="300" y="201" width="12" height="66" rx="2" fill="url(#ndStrikerDots)"/>
 
-        <rect x="66" y="200" width="228" height="68" rx="4" fill="#101829" stroke="${showBleedCaution ? '#ef4444' : '#d97706'}" stroke-width="1.8"/>
-        <rect x="71" y="205" width="218" height="58" rx="2.5" fill="none" stroke="${showBleedCaution ? 'rgba(248, 113, 113, 0.45)' : 'rgba(251, 191, 36, 0.48)'}" stroke-width="1"/>
-        <line x1="92" y1="213" x2="268" y2="213" stroke="rgba(251, 191, 36, 0.32)" stroke-width="0.9"/>
-        ${!showBleedCaution ? `<line x1="92" y1="255" x2="268" y2="255" stroke="rgba(251, 191, 36, 0.32)" stroke-width="0.9"/>` : ''}
-        <polygon points="81,234 85,230 89,234 85,238" fill="#f59e0b" opacity="0.85"/>
-        <polygon points="271,234 275,230 279,234 275,238" fill="#f59e0b" opacity="0.85"/>
+        <rect x="66" y="200" width="228" height="68" rx="4" fill="#101829" stroke="${plateOuterStroke}" stroke-width="1.8"/>
+        <rect x="71" y="205" width="218" height="58" rx="2.5" fill="none" stroke="${plateInnerStroke}" stroke-width="1"/>
+        <line x1="92" y1="213" x2="268" y2="213" stroke="${plateRuleStroke}" stroke-width="0.9"/>
+        ${!showBleedCaution ? `<line x1="92" y1="255" x2="268" y2="255" stroke="${plateRuleStroke}" stroke-width="0.9"/>` : ''}
+        <polygon points="81,234 85,230 89,234 85,238" fill="${plateDiamondFill}" opacity="0.85"/>
+        <polygon points="271,234 275,230 279,234 275,238" fill="${plateDiamondFill}" opacity="0.85"/>
 
         <text
           x="181.5"
           y="${brandYShadow}"
           text-anchor="middle"
-          fill="#451a03"
+          fill="#090d16"
           font-size="${brandFontSize}"
           font-family="Georgia, 'Times New Roman', Times, serif"
           font-weight="900"
@@ -8911,7 +8939,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           y="${brandYMain}"
           text-anchor="middle"
           fill="${brandFill}"
-          stroke="rgba(217, 119, 6, 0.45)"
+          stroke="${brandStroke}"
           stroke-width="0.45"
           font-size="${brandFontSize}"
           font-family="Georgia, 'Times New Roman', Times, serif"
@@ -9024,28 +9052,40 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     if (session.speakerBleedDetected) {
       practiceScoreCard.className = 'nd-practice-score-card is-bleed-loss';
-      practiceScoreHeadline.textContent = 'LOSS · SPEAKER BLEED! 🔊→🎤';
-      practiceScoreSub.textContent = 'The "listen" beats bled from your speaker into the mic. Connect headphones (or lower speaker volume) so only your taps are heard.';
+      practiceScoreHeadline.textContent = 'SPEAKER BLEED INTO MIC';
+      practiceScoreSub.textContent = 'Use headphones (or lower volume) so clicks don\u2019t leak in.';
+      if (btnPracticeRecordNow) btnPracticeRecordNow.hidden = true;
+    } else if (session.guideMissingError) {
+      practiceScoreCard.className = 'nd-practice-score-card is-bleed-loss';
+      practiceScoreHeadline.textContent = 'NO CLEAR GUIDE BEATS';
+      practiceScoreSub.textContent = 'Pick a rhythmic guide track or switch sync to Click.';
       if (btnPracticeRecordNow) btnPracticeRecordNow.hidden = true;
     } else if (hitCount === numBeats) {
-      practiceScoreCard.className = 'nd-practice-score-card';
-      practiceScoreHeadline.textContent = `PERFECT! ${numBeats}/${numBeats} 🔥`;
-      practiceScoreSub.textContent = 'FLAME SYNC LOCKED — READY TO RECORD!';
+      practiceScoreCard.className = 'nd-practice-score-card is-great';
+      practiceScoreHeadline.textContent = `${numBeats}/${numBeats} BEATS SYNCED`;
+      practiceScoreSub.textContent = 'Clean sync \u2014 ready to record.';
       if (btnPracticeRecordNow) btnPracticeRecordNow.hidden = false;
     } else if (hitCount > 0) {
       practiceScoreCard.className = 'nd-practice-score-card is-partial';
-      const missStr = missedNums.length > 0 ? ` · MISSED ${missedNums.join(', ')}` : '';
-      practiceScoreHeadline.textContent = `${hitCount}/${numBeats} HIT${missStr}`;
-      practiceScoreSub.textContent = 'TAP LOUDER ON "TAP ALONG" (OR LOWER VU THRESHOLD)';
+      practiceScoreHeadline.textContent = missedNums.length === 1
+        ? `MISSED BEAT ${missedNums[0]}`
+        : `MISSED BEATS ${missedNums.join(', ')}`;
+      practiceScoreSub.textContent = 'Tap louder on beats 5\u20138 (or lower threshold).';
       if (btnPracticeRecordNow) btnPracticeRecordNow.hidden = true;
     } else {
       practiceScoreCard.className = 'nd-practice-score-card is-smoked';
-      practiceScoreHeadline.textContent = `0/${numBeats} · ALL SMOKED 💨`;
-      practiceScoreSub.textContent = 'TAP OR CLAP NEAR MIC ON "TAP ALONG"';
+      practiceScoreHeadline.textContent = 'NO TAPS DETECTED';
+      practiceScoreSub.textContent = 'Tap or clap near the mic on beats 5\u20138.';
       if (btnPracticeRecordNow) btnPracticeRecordNow.hidden = true;
     }
     practiceScoreCard.hidden = false;
     if (btnMatchboxCancel) btnMatchboxCancel.textContent = '✕ Close';
+    const primaryBtn = (btnPracticeRecordNow && !btnPracticeRecordNow.hidden)
+      ? btnPracticeRecordNow
+      : btnPracticeAgain;
+    if (primaryBtn && typeof primaryBtn.focus === 'function') {
+      try { primaryBtn.focus({ preventScroll: true }); } catch (_) {}
+    }
   }
 
   function finishPracticeSession(session) {
@@ -9053,6 +9093,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     session.practiceFinished = true;
     const finalBeat = getSessionRawBeatFloat(session);
     session.frozenBeatFloat = Math.max(session.firstBeat + session.numBeats + 0.96, finalBeat);
+    const numB = Math.max(1, session.numBeats || 4);
+    for (let k = 0; k < numB; k++) {
+      if (session.syncSlotStates[k] === 'pending') {
+        if (session.liveTapMatched[k] || (session.earlyVerifiedResult && session.earlyVerifiedResult.ok)) {
+          session.syncSlotStates[k] = 'detected';
+          if (session.matchLitAtBeat[k] === null) session.matchLitAtBeat[k] = session.firstBeat + k;
+        } else {
+          session.syncSlotStates[k] = 'missed';
+          if (session.matchMissedAtBeat[k] === null) session.matchMissedAtBeat[k] = session.frozenBeatFloat;
+        }
+      }
+    }
     matchboxIdleScoreSession = session;
 
     recDiag('REC_PRACTICE_FINISHED', {
@@ -9101,12 +9153,26 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     timeline.render();
 
+    if (matchboxStageSvg) {
+      matchboxStageSvg.innerHTML = buildLiveMatchboxSvg(session, session.frozenBeatFloat, performance.now() / 1000);
+      const hasIssue = Boolean(session.speakerBleedDetected || session.guideMissingError);
+      const detectedCnt = hasIssue ? 0 : session.syncSlotStates.slice(0, numB).filter((s) => s === 'detected').length;
+      const isGreat = !hasIssue && detectedCnt === numB;
+      matchboxStageSvg.setAttribute(
+        'aria-label',
+        isGreat
+          ? `Matchbox result: GREAT! All ${numB} matches burning`
+          : `Matchbox result: FAILED, ${detectedCnt} burning and ${numB - detectedCnt} smoking`
+      );
+    }
+    updateMatchboxTopBarUI(session, session.frozenBeatFloat);
     renderPracticeResultBanner(session);
   }
 
   function openMatchboxSyncStage(session) {
     if (!matchboxSyncOverlay || !matchboxStageSvg) return;
     matchboxIdleScoreSession = null;
+    matchboxStageSvg.setAttribute('aria-label', 'Matchbox sync countdown');
     if (practiceScoreCard) practiceScoreCard.hidden = true;
     if (mbPracticeBadge) mbPracticeBadge.hidden = !session.isPractice;
     if (btnMatchboxCancel) btnMatchboxCancel.textContent = '✕ Cancel';

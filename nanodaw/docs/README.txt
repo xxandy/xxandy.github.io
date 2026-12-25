@@ -1,7 +1,7 @@
 ================================================================================
 NANOdaw — AGENT-ORIENTED ARCHITECTURE & FUNCTIONAL SPECIFICATION
 ================================================================================
-Last Updated: 2026-12-25 (Baseline Build: a10)
+Last Updated: 2026-12-25 (Baseline Build: a11)
 Production Origin: https://nanodaw.com/
 Companion Agent Skill: .agents/skills/nanodaw/SKILL.md
 
@@ -308,12 +308,22 @@ Local-Only / Git-Excluded Directories (NEVER copy to `.repo/`):
     - During Sync Beats `5..8`, each match from left to right either ignites
       into an animated multi-layered flame (tap peak detected) or carbonizes
       with rising smoke wisps (missed peak).
-    - At **Beat 9** (recording downbeat):
-      - If all `4/4` peaks were detected (and no Practice bleed loss occurred),
-        all 4 flames converge into a **Flaming Beamed Music Note** that pops and
-        fades out cleanly.
-      - If `< 4/4` peaks were detected (or Practice flagged speaker bleed), all
-        matches snuff to smoked-out state and emit a **Vanishing Smoke Cloud**.
+    - At **Beat 9** (downbeat / Practice completion):
+      - **Real Recording (`!session.isPractice`)**: If all `4/4` peaks were
+        detected, all 4 flames converge into a **Flaming Beamed Music Note**
+        that pops and fades out before auto-dismissing; if `< 4/4` peaks were
+        detected, all matches snuff to smoked-out state and emit a **Vanishing
+        Smoke Cloud** before auto-dismissing.
+      - **Practice Mode (`session.isPractice`)**:
+        - Matchbox front brand replaces `TAP ALONG` with **`GREAT!`** (no bleed
+          or issue, all beats detected) or **`FAILED`** (any missed beat,
+          speaker bleed, or guide issue).
+        - If speaker bleed (or a guide issue) occurred, **all matches enter and
+          remain in the black/smoking state** until the user tries again or
+          exits Practice.
+        - Otherwise (clean success or missed beats), **detected matches remain
+          burning** and **missed matches remain black/smoking** continuously
+          until the user tries again, starts recording, or exits Practice.
 - **Listen-Window Speaker-Bleed Defense (`Beats 1..4`)**:
   - Two-tier detector checks whether the speaker's `Beats 1..4` clicks leaked
     into the microphone before the user starts tapping on Beat 5:
@@ -324,16 +334,17 @@ Local-Only / Git-Excluded Directories (NEVER copy to `.repo/`):
        crest click transients at tight causal lag consistency (`<= 38ms` spread)
        so single mic bumps or steady room hum/fan noise never false-trigger.
   - Behavior split:
-    - **Practice Mode**: Speaker bleed counts as a **Practice Game Loss**,
-      snuffs the Beat-9 flame into smoke, and explains on the Score Card that
-      speaker audio bled into the mic (prompting headphones).
+    - **Practice Mode**: Never displays `"LOSS"`; states the issue with brief
+      wording (`SPEAKER BLEED INTO MIC` — use headphones or lower volume),
+      marks the matchbox `FAILED`, and keeps all matches smoking.
     - **Real Recording**: Speaker bleed NEVER blocks or aborts a take; instead,
       small red warning print `"caution: speaker bleeding into mic"` appears
       under `LISTEN` on the matchbox front.
 - **Gamified Practice Mode & Warm Score Card Handoff**:
   - Discards captured audio at Beat `9.48` and displays `#practiceScoreCard`
-    with video-game-style feedback (`4/4` sync lock vs missed beats vs speaker
-    bleed warning) and actions: **Practice Again**, **Record Now**, or **Setup**.
+    stacked cleanly above `#matchboxStageSvg` with brief status wording (zero
+    `"LOSS"` terminology) and actions: **AGAIN**, **RECORD NOW** (on `GREAT!`),
+    or **SETUP**.
   - `parkWarmScoreCardStream()` keeps the mic `MediaStream`, `'play-and-record'`
     session lease, and running `AudioContext` warm while the Score Card is open
     (up to a safety timeout, released immediately on Close/Dismiss) so
