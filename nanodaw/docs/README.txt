@@ -1,7 +1,7 @@
 ================================================================================
 NANOdaw — AGENT-ORIENTED ARCHITECTURE & FUNCTIONAL SPECIFICATION
 ================================================================================
-Last Updated: 2026-12-26 (Baseline Build: a12)
+Last Updated: 2026-12-26 (Baseline Build: a13)
 Production Origin: https://nanodaw.com/
 Companion Agent Skill: .agents/skills/nanodaw/SKILL.md
 
@@ -115,7 +115,10 @@ Local-Only / Git-Excluded Directories (NEVER copy to `.repo/`):
 
 3.1 Startup, Empty-Project State & Flippable Landing Greeting Card
 ------------------------------------------------------------------
-- NANOdaw boots into a clean empty project (no auto-loaded demo at startup).
+- NANOdaw boots into a clean empty project (no auto-loaded demo at startup),
+  keeping the browser URL bar cleanly at `https://nanodaw.com/` (no `:none:` or
+  default `#z=60` query/hash pollution) so both `nanodaw.com` and `nanodaw.com/`
+  resolve identically to the Landing Flippable Card.
   URL query `/?new` forces a blank project; `/?share=shr_...` loads a shared
   cloud project; `#...` restores URL-encoded project/view parameters.
 - Empty-Project UI Guards (`0` tracks, outside active recording):

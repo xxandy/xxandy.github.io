@@ -4,7 +4,7 @@
  * native OS sharing, and toast notifications.
  */
 
-window.__NANODAW_APP_VER = 'a12';
+window.__NANODAW_APP_VER = 'a13';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const state = new StateManager();
@@ -95,9 +95,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   let isNewProjectSession = Boolean(!hasStartupShareUrl && (isExplicitNewQuery || !rawStartupProject || rawStartupProject === ':none:'));
   let isStartupExternalLoadInFlight = Boolean(hasStartupShareUrl || (!isNewProjectSession && rawStartupProject));
 
-  // Register PWA Service Worker immediately before any async startup work so installed PWAs always check for updates
+  // Register PWA Service Worker immediately before any async startup work (bypassing HTTP cache on sw.js so updates land immediately)
   if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
-    navigator.serviceWorker.register('sw.js').catch((err) => {
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+      if (reg && typeof reg.update === 'function') {
+        reg.update().catch(() => {});
+      }
+    }).catch((err) => {
       console.warn('[PWA] Service Worker registration skipped:', err);
     });
   }
@@ -301,7 +305,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  async function initEmptyNoneProject(tempo = 90, isExplicitNew = false, extraOpts = {}) {
+  async function initEmptyNoneProject(tempo = 120, isExplicitNew = false, extraOpts = {}) {
     if (audio && audio.isPlaying) {
       audio.stop();
     }

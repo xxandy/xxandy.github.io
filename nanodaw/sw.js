@@ -1,5 +1,5 @@
 /**
- * NANOdaw Offline-First Service Worker (a12)
+ * NANOdaw Offline-First Service Worker (a13)
  * - Precaches the complete NANOdaw studio shell, CSS, JS, AudioWorklet, and WebAssembly codecs (libFLAC + minimp3)
  *   so multitrack recording, sync, wave editing, local .nanodaw / audio / video import, and Local Save work 100% offline.
  * - Background-warms the built-in "Midnight Groove" demo stems and supports HTTP 206 Range requests from cache.
@@ -7,13 +7,12 @@
  */
 'use strict';
 
-const APP_SHELL_VER = 'a12';
+const APP_SHELL_VER = 'a13';
 const SHELL_CACHE = `nanodaw-shell-${APP_SHELL_VER}`;
 const MEDIA_CACHE = 'nanodaw-media-v1';
 
 const SHELL_REL_PATHS = [
   '',
-  'index.html',
   'manifest.webmanifest',
   'styles.css',
   'nanodaw_logo.svg',
@@ -71,10 +70,20 @@ function getShellNormalizedKeySet() {
 
 const SHELL_KEY_SET = getShellNormalizedKeySet();
 
+async function cleanRedirectedResponse(res) {
+  if (!res || !res.redirected) return res;
+  const body = await res.arrayBuffer();
+  return new Response(body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers: new Headers(res.headers)
+  });
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(SHELL_CACHE);
-    // Fetch fresh assets on install and store under search-stripped canonical keys so ?v=b3 and worklet/WASM loads both hit cache
+    // Fetch fresh assets on install, stripping any 301/307 redirected flag so navigation requests (redirect: 'manual') never fail
     await Promise.all(
       SHELL_REL_PATHS.map(async (rel) => {
         const targetUrl = resolveScopedUrl(rel);
@@ -82,13 +91,13 @@ self.addEventListener('install', (event) => {
         try {
           const res = await fetch(targetUrl, { cache: 'reload' });
           if (res && res.ok) {
-            await cache.put(canonicalKey, res);
+            await cache.put(canonicalKey, await cleanRedirectedResponse(res));
           }
         } catch (err) {
           // Fallback to default cache mode if reload fails on transient hiccup
           const fallbackRes = await fetch(targetUrl);
           if (fallbackRes && fallbackRes.ok) {
-            await cache.put(canonicalKey, fallbackRes);
+            await cache.put(canonicalKey, await cleanRedirectedResponse(fallbackRes));
           }
         }
       })
@@ -123,7 +132,7 @@ self.addEventListener('activate', (event) => {
     const keys = await caches.keys();
     await Promise.all(
       keys.map((k) => {
-        if (k.startsWith('nanodaw-shell-') && k !== SHELL_CACHE) {
+        if (k !== SHELL_CACHE && k !== MEDIA_CACHE) {
           return caches.delete(k);
         }
         return Promise.resolve();
@@ -243,7 +252,7 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate') {
     event.respondWith((async () => {
       const shellCache = await caches.open(SHELL_CACHE);
-      let fallbackShellKey = resolveScopedUrl('index.html');
+      let fallbackShellKey = scopeBase;
       const cleanPath = url.pathname.replace(/\/+$/, '');
       if (cleanPath.endsWith('/privacy') || cleanPath.endsWith('/privacy.html')) {
         fallbackShellKey = resolveScopedUrl('privacy.html');
@@ -254,19 +263,27 @@ self.addEventListener('fetch', (event) => {
       }
 
       try {
-        const netRes = await fetchWithTimeout(request, 2500);
+        // Fetch with redirect: 'follow' explicitly so http->https or /index.html->/ redirects resolve cleanly for manual-redirect navigations
+        const navFetchReq = new Request(request.url, {
+          method: 'GET',
+          headers: request.headers,
+          credentials: 'same-origin',
+          redirect: 'follow'
+        });
+        const netRes = await fetchWithTimeout(navFetchReq, 2500);
         if (netRes && netRes.ok) {
+          const cleanRes = await cleanRedirectedResponse(netRes);
           if (canonicalUrl === scopeBase || canonicalUrl === resolveScopedUrl('index.html')) {
-            await shellCache.put(resolveScopedUrl('index.html'), netRes.clone());
+            await shellCache.put(scopeBase, cleanRes.clone());
           }
-          return netRes;
+          return cleanRes;
         }
       } catch (_) {}
 
       const cachedPage = (await shellCache.match(fallbackShellKey)) ||
         (await shellCache.match(canonicalUrl)) ||
-        (await shellCache.match(resolveScopedUrl('index.html')));
-      if (cachedPage) return cachedPage;
+        (await shellCache.match(scopeBase));
+      if (cachedPage) return cleanRedirectedResponse(cachedPage);
       return fetch(request);
     })());
     return;

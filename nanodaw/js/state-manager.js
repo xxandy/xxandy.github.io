@@ -431,10 +431,12 @@ class StateManager {
       url.search = '';
       url.searchParams.set('share', activeShareToken);
     } else if (this.isNoneProject || this.projectUrl === ':none:') {
-      const bpmSuffix = (this.project && this.project.tempo && this.project.tempo !== 90)
-        ? `&bpm=${encodeURIComponent(this.project.tempo)}`
-        : '';
-      url.search = `?project=:none:${bpmSuffix}`;
+      const defaultEmptyBpm = 120;
+      const curBpm = (this.project && Number(this.project.tempo)) || defaultEmptyBpm;
+      const hasCustomEmptyBpm = Math.abs(curBpm - defaultEmptyBpm) > 1e-4;
+      // Keep root URL clean (https://nanodaw.com/) on an untouched empty landing project so browser history
+      // and omnibox autocomplete treat both nanodaw.com and nanodaw.com/ identically as the landing card.
+      url.search = hasCustomEmptyBpm ? `?bpm=${encodeURIComponent(curBpm)}` : '';
     } else if (this.cloudProjectName) {
       url.search = '';
       url.searchParams.set('project', `cloud:${this.cloudProjectName}`);
@@ -478,8 +480,12 @@ class StateManager {
       hashParams.set('markers', markerStr);
     }
 
-    // Zoom factor
-    if (this.zoom) {
+    // Zoom factor (omit default 60 on an empty 0-track, 0-marker landing project so root URL stays clean https://nanodaw.com/)
+    const isEmptyLandingDefaultZoom = (this.isNoneProject || this.projectUrl === ':none:')
+      && this.tracksState.length === 0
+      && this.markers.length === 0
+      && Math.round(this.zoom) === 60;
+    if (this.zoom && !isEmptyLandingDefaultZoom) {
       hashParams.set('z', Math.round(this.zoom));
     }
 
