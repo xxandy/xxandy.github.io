@@ -2404,7 +2404,7 @@ class AudioEngine {
     if (!this.audioCtx) return;
     this.reconnectAllTrackNodes();
     if (!(options && options.skipStopAll)) {
-      this.stopAllSources();
+      this.stopAllSources(0, { preserveAux: true });
     }
 
     const currentPos = this.playheadPosition;
@@ -2523,7 +2523,7 @@ class AudioEngine {
     const estLatSec = this.getEstimatedOutputLatencySec();
     setTimeout(() => {
       if (this.isPlaying || this.isEditPreviewPlaying || this.playbackEpoch !== currentEpoch) return;
-      this.stopAllSources(0);
+      this.stopAllSources(0, { preserveAux: this.isRecording });
       if (!this.isDialogSilencePlaying && this.masterGain) {
         try { this.masterGain.gain.value = 0; } catch (_) {}
       }
@@ -2579,8 +2579,9 @@ class AudioEngine {
       });
     }
 
-    // 3. Immediately recall any future scheduled lookahead sources before they emit a single sample,
-    //    and apply a fast 15ms anti-click ramp to 0 on currently-playing sources.
+    // 3. Immediately stop any auxiliary count-in/metronome oscillators, recall future scheduled lookahead sources
+    //    before they emit a single sample, and apply a fast 15ms anti-click ramp to 0 on currently-playing track sources.
+    this.stopAllAuxSources();
     const estLatSec = this.getEstimatedOutputLatencySec();
     if (this.masterGain && this.audioCtx && this.audioCtx.state === 'running') {
       try {
@@ -2630,7 +2631,7 @@ class AudioEngine {
     //    then pump verified audio-clock silence through CARingBuffer / Bluetooth FIFO before suspending AudioContext!
     setTimeout(() => {
       if (this.isPlaying || this.isEditPreviewPlaying || this.playbackEpoch !== currentEpoch) return;
-      this.stopAllSources(0);
+      this.stopAllSources(0, { preserveAux: this.isRecording });
       if (!this.isDialogSilencePlaying) {
         if (this.masterGain) {
           try { this.masterGain.gain.value = 0; } catch (_) {}
@@ -2705,8 +2706,9 @@ class AudioEngine {
     return true;
   }
 
-  stopAllSources(stopTime = 0) {
+  stopAllSources(stopTime = 0, options = {}) {
     const isScheduled = typeof stopTime === 'number' && stopTime > 0;
+    const includeAux = !(options && options.preserveAux);
 
     // 1. Terminate all globally tracked active sources across the engine
     if (this.activeSources) {
@@ -2726,7 +2728,7 @@ class AudioEngine {
       }
     }
 
-    if (!isScheduled) {
+    if (!isScheduled && includeAux) {
       this.stopAllAuxSources();
     }
     if (!isScheduled && this.editPreviewIterGains && this.editPreviewIterGains.size > 0) {
@@ -4999,7 +5001,7 @@ class AudioEngine {
 
     setTimeout(() => {
       if (this.isPlaying || this.isEditPreviewPlaying || this.playbackEpoch !== currentEpoch) return;
-      this.stopAllSources(0);
+      this.stopAllSources(0, { preserveAux: this.isRecording });
       if (!this.isDialogSilencePlaying && this.masterGain) {
         try { this.masterGain.gain.value = 0; } catch (_) {}
       }

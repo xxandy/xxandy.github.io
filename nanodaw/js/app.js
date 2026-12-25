@@ -4,7 +4,7 @@
  * native OS sharing, and toast notifications.
  */
 
-window.__NANODAW_APP_VER = 'a9';
+window.__NANODAW_APP_VER = 'a10';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const state = new StateManager();
@@ -9625,14 +9625,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       const takeMetroEnabled = session.isPractice ? false : Boolean(syncMetronomeOn && syncMetronomeOn.checked);
       const takeMetroVol = parseDbToLinear(syncMetronomeVolume ? syncMetronomeVolume.value : '0dB');
 
-      // Early beats (1 .. F + N - 1) ALWAYS play the just-in-time metronome;
-      // from beat F + N onwards, metronome continues ONLY if takeMetroEnabled is true (at takeMetroVol).
-      startLiveMetronome(beat1CtxTime, tempo, takeMetroVol, {
-        preTakeBeats,
-        firstSyncBeatIdx: firstBeat - 1,
-        takeEnabled: takeMetroEnabled
-      });
-
       // Start playhead timeline & any existing project tracks right at the Beat F + N downbeat (skipped in Practice mode)
       if (!session.isPractice) {
         if (Math.abs((audio.playheadPosition || 0) - recordingStartPlayhead) > 0.001) {
@@ -9640,6 +9632,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         audio.play(downbeatCtxTime);
       }
+
+      // Early beats (1 .. F + N - 1) ALWAYS play the just-in-time metronome;
+      // from beat F + N onwards, metronome continues ONLY if takeMetroEnabled is true (at takeMetroVol).
+      startLiveMetronome(beat1CtxTime, tempo, takeMetroVol, {
+        preTakeBeats,
+        firstSyncBeatIdx: firstBeat - 1,
+        takeEnabled: takeMetroEnabled
+      });
       openMatchboxSyncStage(session);
 
       if (hudRecStatusText) hudRecStatusText.textContent = 'SYNC';
@@ -10293,6 +10293,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       stepId: window.PROFILER_STEP ? window.PROFILER_STEP.REC_PASS2_START : undefined,
       forcePersist: true
     });
+    const downbeatTime = startPreludeTime + 4 * dt;
+    pass2DownbeatScheduledTime = downbeatTime;
+
+    if (Math.abs((audio.playheadPosition || 0) - recordingStartPlayhead) > 0.001) {
+      audio.seek(recordingStartPlayhead, { allowDuringRecording: true });
+    }
+    audio.play(downbeatTime);
+
     for (let i = 0; i < 4; i++) {
       const beatTime = startPreludeTime + i * dt;
       playSynthBeep(beatTime, i === 3 ? 1800 : 900, 0.08);
@@ -10305,14 +10313,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       }, delayMs);
       activePreludeTimerIds.push(preTid);
     }
-
-    const downbeatTime = startPreludeTime + 4 * dt;
-    pass2DownbeatScheduledTime = downbeatTime;
-
-    if (Math.abs((audio.playheadPosition || 0) - recordingStartPlayhead) > 0.001) {
-      audio.seek(recordingStartPlayhead, { allowDuringRecording: true });
-    }
-    audio.play(downbeatTime);
 
     // Live metronome during take if requested in non-sync mode
     const shouldSingleMetro = (singleMetronomeOn && singleMetronomeOn.checked);
