@@ -4,7 +4,7 @@
  * native OS sharing, and toast notifications.
  */
 
-window.__NANODAW_APP_VER = 'a11';
+window.__NANODAW_APP_VER = 'a12';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const state = new StateManager();
@@ -75,6 +75,25 @@ document.addEventListener('DOMContentLoaded', async () => {
   const localReopenHintBanner = document.getElementById('localReopenHintBanner');
   const overlayBtnGetProfile = document.getElementById('overlayBtnGetProfile');
   const profileEventCountEl = document.getElementById('profileEventCount');
+  const transportPlayRecSlot = document.getElementById('transportPlayRecSlot');
+  const btnPlay = document.getElementById('btnPlay');
+  const btnRewind = document.getElementById('btnRewind');
+  const btnLoop = document.getElementById('btnLoop');
+  const btnPrevMarker = document.getElementById('btnPrevMarker');
+  const btnNextMarker = document.getElementById('btnNextMarker');
+  const btnEditMenu = document.getElementById('btnEditMenu');
+  const masterVolSlider = document.getElementById('masterVolSlider');
+  const masterVolVal = document.getElementById('masterVolVal');
+  const btnAddMarker = document.getElementById('btnAddMarker');
+  const btnTimeTempoBox = document.getElementById('btnTimeTempoBox');
+
+  const urlParams = new URLSearchParams(window.location.search);
+  const rawStartupShare = (urlParams.get('share') || '').trim();
+  const rawStartupProject = (urlParams.get('project') || '').trim();
+  const hasStartupShareUrl = Boolean(rawStartupShare && /^shr_[A-Za-z0-9_-]{20,80}$/.test(rawStartupShare));
+  const isExplicitNewQuery = urlParams.has('new') || /(?:^\?|&)new(?=&|$)/i.test(window.location.search);
+  let isNewProjectSession = Boolean(!hasStartupShareUrl && (isExplicitNewQuery || !rawStartupProject || rawStartupProject === ':none:'));
+  let isStartupExternalLoadInFlight = Boolean(hasStartupShareUrl || (!isNewProjectSession && rawStartupProject));
 
   // Register PWA Service Worker immediately before any async startup work so installed PWAs always check for updates
   if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
@@ -586,43 +605,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       syncOverlayTimingUI: (...args) => typeof syncOverlayTimingUI === 'function' && syncOverlayTimingUI(...args)
     });
     window.__nanodaw.cloud = cloudController;
-    // Kick off non-blocking session & recent-projects fetch in parallel with initial timeline startup
-    cloudController.refreshSessionAndProjects();
-  }
-
-  // Determine which project to load initially (default: empty 0-track Studio Landing Flip Card — no demo.json autoload!)
-  const urlParams = new URLSearchParams(window.location.search);
-  const rawStartupShare = (urlParams.get('share') || '').trim();
-  const rawStartupProject = (urlParams.get('project') || '').trim();
-  const isExplicitNewQuery = urlParams.has('new') || /(?:^\?|&)new(?=&|$)/i.test(window.location.search);
-  let isNewProjectSession = Boolean(isExplicitNewQuery || !rawStartupProject || rawStartupProject === ':none:');
-
-  try {
-    if (rawStartupShare && /^shr_[A-Za-z0-9_-]{20,80}$/.test(rawStartupShare) && cloudController) {
-      const ok = await cloudController.loadSharedCapabilityProject(rawStartupShare, { preserveCurrentHash: true });
-      if (!ok) {
-        await initEmptyNoneProject(120, false);
-      }
-    } else if (isNewProjectSession) {
-      const tempo = parseInt(urlParams.get('bpm') || '120', 10) || 120;
-      await initEmptyNoneProject(tempo, isExplicitNewQuery);
-    } else {
-      await loadProjectFromUrl(rawStartupProject, { preserveCurrentHash: true });
-    }
-  } catch (startupErr) {
-    console.error('[Startup] Unhandled project startup error:', startupErr);
-    if (window.zoomProfiler && typeof window.zoomProfiler.logDiag === 'function') {
-      window.zoomProfiler.logDiag('STARTUP_PROJECT_LOAD_EXCEPTION', {
-        message: startupErr && startupErr.message ? startupErr.message : String(startupErr),
-        stack: startupErr && startupErr.stack ? String(startupErr.stack).slice(0, 600) : undefined
-      }, { level: 'error', forcePersist: true });
-    }
-    setLoading(false);
-    showToast(`Startup load error: ${startupErr && startupErr.message ? startupErr.message : startupErr}`, 'error', 6000);
-  }
-
-  if (cloudController) {
-    cloudController.checkStartupAuthParams();
   }
 
   // Warn before closing/reloading tab whenever unsaved track or marker edits exist
@@ -634,16 +616,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   // --- Transport Controls ---
-  const transportPlayRecSlot = document.getElementById('transportPlayRecSlot');
-  const btnPlay = document.getElementById('btnPlay');
-  const btnRewind = document.getElementById('btnRewind');
-  const btnLoop = document.getElementById('btnLoop');
-  const btnPrevMarker = document.getElementById('btnPrevMarker');
-  const btnNextMarker = document.getElementById('btnNextMarker');
-  const btnEditMenu = document.getElementById('btnEditMenu');
-  const masterVolSlider = document.getElementById('masterVolSlider');
-  const masterVolVal = document.getElementById('masterVolVal');
-
   if (btnPlay) {
     btnPlay.addEventListener('click', () => {
       if (isProcessingTake) return;
@@ -729,9 +701,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // Add Marker Button & Combined Time + Tempo/Signature Shortcut Button
-  const btnAddMarker = document.getElementById('btnAddMarker');
-  const btnTimeTempoBox = document.getElementById('btnTimeTempoBox');
-
   if (btnAddMarker) {
     btnAddMarker.addEventListener('click', () => {
       if (isRecordingBusy()) {
@@ -13212,7 +13181,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     updatePlayButtonUI(audio.isPlaying);
     if (!studioLandingOverlay) return;
-    const shouldHide = trackCount > 0 || isRecording || isRecordingStarting || transportRecModeActive || isWaveEditActive;
+    const shouldHide = trackCount > 0 || isStartupExternalLoadInFlight || isRecording || isRecordingStarting || transportRecModeActive || isWaveEditActive;
     studioLandingOverlay.hidden = shouldHide;
     if (shouldHide && wfConceptModalOverlay && !wfConceptModalOverlay.hidden) {
       closeWorkflowConceptModal(false);
@@ -14295,5 +14264,46 @@ document.addEventListener('DOMContentLoaded', async () => {
         console.warn('[PWA] launchQueue file open error:', err);
       }
     });
+  }
+
+  // --- Deferred Async Startup Project & Cloud Session Bootstrap ---
+  // Runs ONLY after 100% of DOM handles, state subscribers, and UI event listeners above have initialized synchronously,
+  // guaranteeing zero Temporal Dead Zone (TDZ) ReferenceErrors during ?share=shr_..., ?project=..., or blank startup!
+  if (cloudController) {
+    cloudController.refreshSessionAndProjects();
+  }
+
+  try {
+    if (hasStartupShareUrl && cloudController) {
+      const ok = await cloudController.loadSharedCapabilityProject(rawStartupShare, { preserveCurrentHash: true });
+      if (!ok) {
+        await initEmptyNoneProject(120, false);
+      }
+    } else if (isNewProjectSession) {
+      const tempo = parseInt(urlParams.get('bpm') || '120', 10) || 120;
+      await initEmptyNoneProject(tempo, isExplicitNewQuery);
+    } else {
+      await loadProjectFromUrl(rawStartupProject, { preserveCurrentHash: true });
+    }
+  } catch (startupErr) {
+    console.error('[Startup] Unhandled project startup error:', startupErr);
+    if (window.zoomProfiler && typeof window.zoomProfiler.logDiag === 'function') {
+      window.zoomProfiler.logDiag('STARTUP_PROJECT_LOAD_EXCEPTION', {
+        message: startupErr && startupErr.message ? startupErr.message : String(startupErr),
+        stack: startupErr && startupErr.stack ? String(startupErr.stack).slice(0, 600) : undefined
+      }, { level: 'error', forcePersist: true });
+    }
+    setLoading(false);
+    showToast(`Startup load error: ${startupErr && startupErr.message ? startupErr.message : startupErr}`, 'error', 6000);
+  } finally {
+    isStartupExternalLoadInFlight = false;
+    syncWaveEditTempoBadge();
+    syncOverlayTimingUI(true);
+    syncRecordModalTemposFromProject();
+    syncStudioLandingVisibility();
+  }
+
+  if (cloudController) {
+    cloudController.checkStartupAuthParams();
   }
 });

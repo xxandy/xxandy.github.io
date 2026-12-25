@@ -14,6 +14,49 @@ const appLineCount = appSrc.split(/\r?\n/).length;
 assert(appLineCount >= 14000, `js/app.js appears truncated (${appLineCount} lines < 14000)! Restore from .repo/nanodaw/js/app.js.`);
 assert(!appSrc.includes('[truncated for diff preview]'), 'js/app.js contains a diff-preview truncation marker!');
 
+// 0b. Guard against premature top-level `await` inside DOMContentLoaded causing Temporal Dead Zone (TDZ) crashes on ?share= / ?project= startup
+{
+  const appLines = appSrc.split(/\r?\n/);
+  const blockKindStack = []; // 'fn' | 'block'
+  const prematureTopLevelAwaits = [];
+  let pendingFnBrace = false;
+  let parenDepth = 0;
+  for (let idx = 0; idx < appLines.length; idx++) {
+    const rawLine = appLines[idx];
+    const codeOnly = rawLine.replace(/\/\/.*$/, '').replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/g, '');
+    const fnDepth = blockKindStack.filter((k) => k === 'fn').length;
+    if (fnDepth === 1 && /\bawait\b/.test(codeOnly) && idx < appLines.length - 70) {
+      prematureTopLevelAwaits.push(`L${idx + 1}: ${rawLine.trim()}`);
+    }
+    if (/\bfunction\b|=>/.test(codeOnly)) {
+      pendingFnBrace = true;
+    }
+    for (const ch of codeOnly) {
+      if (ch === '(') {
+        parenDepth++;
+      } else if (ch === ')') {
+        parenDepth = Math.max(0, parenDepth - 1);
+      } else if (ch === '{') {
+        if (parenDepth === 0) {
+          blockKindStack.push(pendingFnBrace ? 'fn' : 'block');
+          pendingFnBrace = false;
+        }
+      } else if (ch === '}') {
+        if (parenDepth === 0) {
+          blockKindStack.pop();
+        }
+      } else if (ch === ';' && parenDepth === 0) {
+        pendingFnBrace = false;
+      }
+    }
+  }
+  assert.deepStrictEqual(
+    prematureTopLevelAwaits,
+    [],
+    `Premature top-level await inside DOMContentLoaded (TDZ hazard before const/let init completes): ${prematureTopLevelAwaits.join(' | ')}`
+  );
+}
+
 // 1. JS Syntax verification across all client/SW/Worker modules
 const jsFiles = [
   'sw.js',

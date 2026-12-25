@@ -1,7 +1,7 @@
 ================================================================================
 NANOdaw — AGENT-ORIENTED ARCHITECTURE & FUNCTIONAL SPECIFICATION
 ================================================================================
-Last Updated: 2026-12-25 (Baseline Build: a11)
+Last Updated: 2026-12-26 (Baseline Build: a12)
 Production Origin: https://nanodaw.com/
 Companion Agent Skill: .agents/skills/nanodaw/SKILL.md
 
@@ -489,6 +489,13 @@ Local-Only / Git-Excluded Directories (NEVER copy to `.repo/`):
      watchdog, serve on `http://localhost:<port>/`, wait for
      `document.readyState === 'complete'`, and dispatch a trusted CDP mouse
      click before starting WebAudio/Record flows so tests never hang.
+7. NO PREMATURE TOP-LEVEL `await` IN `DOMContentLoaded` (`js/app.js` TDZ GUARD):
+   - All `const`/`let` DOM bindings, `state.subscribe` handlers, and UI event
+     listeners inside `DOMContentLoaded` MUST initialize synchronously BEFORE
+     the deferred async startup project load (`?share=shr_...`, `?project=...`,
+     or `initEmptyNoneProject`) at the bottom of `DOMContentLoaded`. Placing an
+     `await` mid-`DOMContentLoaded` causes Temporal Dead Zone (`ReferenceError`)
+     crashes when hoisted helpers like `updatePlayButtonUI` run on load finish.
 
 ================================================================================
 5. SECURITY BOUNDARIES, SECRET PROTECTION & MERCHANT / BILLING EXPANSION PLAN
