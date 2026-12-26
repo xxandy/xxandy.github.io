@@ -1,7 +1,7 @@
 ================================================================================
 NANOdaw — AGENT-ORIENTED ARCHITECTURE & FUNCTIONAL SPECIFICATION
 ================================================================================
-Last Updated: 2026-12-26 (Baseline Build: a15)
+Last Updated: 2026-12-27 (Baseline Build: a16)
 Production Origin: https://nanodaw.com/
 Companion Agent Skill: .agents/skills/nanodaw/SKILL.md
 
@@ -168,8 +168,25 @@ Local-Only / Git-Excluded Directories (NEVER copy to `.repo/`):
   - Brand logo, **Share** button, **Files And Settings** button (no separate
     File button — File actions live as tabs inside *Files And Settings*), and
     Account/Cloud status pill.
-  - Build version badge (`#appVersionBadge`, e.g. `a10`) lives in the top-right
+  - Build version badge (`#appVersionBadge`, e.g. `a16`) lives in the top-right
     header of the **Files And Settings** modal (removed from main toolbar).
+  - **iOS / iPadOS 26–27+ Standalone PWA Top-Blur & Traffic-Light Protection (`a16`)**:
+    - Explicit dark color scheme (`<meta name="color-scheme" content="dark">`,
+      `html { color-scheme: dark; background-color: var(--bg-surface); }`) and
+      `<meta name="apple-mobile-web-app-status-bar-style" content="default">`
+      (replacing deprecated `black-translucent`, per WebKit Bug 317153).
+    - Top-edge `WKScrollPocket` progressive-blur suppression sentinel
+      (`#ndIosTopBlurFix`: `position: fixed; top: 0; height: 12px; -webkit-background-clip: text; background-color: var(--bg-surface)`)
+      plus an opaque `position: fixed` top safe-area cap (`#ndAppHeaderSafeCap`)
+      so WebKit's `LocalFrameView::fixedContainerEdges()` / `PageColorSampler`
+      always engages a solid `#0e121a` top pocket without painting over UI.
+    - Unified `--nd-effective-top-inset: max(env(safe-area-inset-top, 0px), var(--nd-ipad-window-chrome-top))`
+      preserved across both desktop and `@media (max-width: 768px)` (never reset
+      by shorthand `padding`), with zero-FOUC inline `<head>` detection setting
+      `html.is-ipad-standalone-pwa { --nd-ipad-window-chrome-top: 36px; }` so
+      iPadOS's top-left close/minimize/maximize traffic-light controls sit in a
+      clean `#0e121a` titlebar strip above `.logo-icon-wrap`, the protruding
+      pencil file-drawer tab, modals, Matchbox, and Recording HUD.
 - Dedicated Thin Project Name Row (`.nd-project-name-row`):
   - Positioned directly below the folder-tab top line (`27px` desktop / `25px`
     mobile, `line-height: 1.45` so descenders like `"g"` never clip).

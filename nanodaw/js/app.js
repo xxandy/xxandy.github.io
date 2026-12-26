@@ -4,7 +4,7 @@
  * native OS sharing, and toast notifications.
  */
 
-window.__NANODAW_APP_VER = 'a15';
+window.__NANODAW_APP_VER = 'a16';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const state = new StateManager();

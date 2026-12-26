@@ -3,12 +3,19 @@
    ========================================================================== */
 
 :root {
+  color-scheme: dark;
   --bg-app: #080a0f;
   --bg-surface: #0e121a;
   --bg-surface-elevated: #151b26;
   --bg-surface-glass: rgba(21, 27, 38, 0.85);
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-focus: rgba(0, 242, 254, 0.4);
+
+  --nd-header-row-h: 48px;
+  --nd-header-pad-x: 12px;
+  --nd-safe-top: env(safe-area-inset-top, 0px);
+  --nd-ipad-window-chrome-top: 0px;
+  --nd-effective-top-inset: max(var(--nd-safe-top), var(--nd-ipad-window-chrome-top));
 
   --accent-cyan: #00f2fe;
   --accent-blue: #4facfe;
@@ -44,6 +51,15 @@
   touch-action: pan-x pan-y;
 }
 
+html {
+  color-scheme: dark;
+  background-color: var(--bg-surface);
+}
+
+html.is-ipad-standalone-pwa {
+  --nd-ipad-window-chrome-top: 36px;
+}
+
 body {
   font-family: var(--font-main);
   background-color: var(--bg-app);
@@ -56,19 +72,72 @@ body {
   flex-direction: column;
 }
 
+/* iOS / iPadOS 26-27+ Standalone PWA Top-Edge Progressive Blur (WKScrollPocket) Suppression:
+ * WebKit LocalFrameView::fixedContainerEdges() & PageColorSampler hit-test y ~= 4px for an opaque
+ * position: fixed element (>10px tall, >=80%vw wide) to prefer a solid-color hard pocket instead of
+ * casting a progressive frosted blur over the top toolbar. Clipping background to empty text paints
+ * zero visible pixels while satisfying WebKit's sampler. */
+.nd-ios-top-blur-fix {
+  display: none;
+}
+
+html.is-standalone-pwa .nd-ios-top-blur-fix,
+html.is-ios-standalone-pwa .nd-ios-top-blur-fix {
+  display: block;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 12px;
+  z-index: 2147483647;
+  pointer-events: none;
+  background-color: var(--bg-surface);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+@media (display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui) {
+  .nd-ios-top-blur-fix {
+    display: block;
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 12px;
+    z-index: 2147483647;
+    pointer-events: none;
+    background-color: var(--bg-surface);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+}
+
+.app-header-safe-cap {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--nd-effective-top-inset, 0px);
+  background-color: var(--bg-surface);
+  z-index: 2250;
+  pointer-events: none;
+}
+
 /* --- Top Navigation & Branding --- */
 .app-header {
-  height: calc(48px + env(safe-area-inset-top, 0px));
-  min-height: calc(48px + env(safe-area-inset-top, 0px));
+  height: calc(var(--nd-header-row-h) + var(--nd-effective-top-inset));
+  min-height: calc(var(--nd-header-row-h) + var(--nd-effective-top-inset));
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-top: env(safe-area-inset-top, 0px);
+  padding-top: var(--nd-effective-top-inset);
   padding-bottom: 0;
-  padding-left: max(12px, env(safe-area-inset-left, 0px));
-  padding-right: max(12px, env(safe-area-inset-right, 0px));
+  padding-left: max(var(--nd-header-pad-x), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--nd-header-pad-x), env(safe-area-inset-right, 0px));
   z-index: 50;
   flex-shrink: 0;
   box-sizing: border-box;
@@ -1293,7 +1362,7 @@ body {
   align-items: flex-start;
   justify-content: flex-end;
   z-index: 1200;
-  padding-top: max(12px, calc(env(safe-area-inset-top, 0px) + 12px));
+  padding-top: max(12px, calc(var(--nd-effective-top-inset) + 12px));
   padding-right: max(12px, env(safe-area-inset-right, 12px));
   padding-bottom: max(12px, env(safe-area-inset-bottom, 12px));
   padding-left: max(12px, env(safe-area-inset-left, 12px));
@@ -1306,7 +1375,7 @@ body {
 .tools-overlay-card {
   width: 100%;
   max-width: 336px;
-  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 24px);
+  max-height: calc(100dvh - var(--nd-effective-top-inset) - env(safe-area-inset-bottom, 0px) - 24px);
   overflow-y: auto;
   overscroll-behavior: contain;
   background: var(--bg-surface-elevated);
@@ -1383,7 +1452,7 @@ body {
   align-items: center;
   justify-content: center;
   z-index: 200;
-  padding: max(16px, calc(env(safe-area-inset-top, 0px) + 16px)) max(16px, env(safe-area-inset-right, 16px)) max(16px, env(safe-area-inset-bottom, 16px)) max(16px, env(safe-area-inset-left, 16px));
+  padding: max(16px, calc(var(--nd-effective-top-inset) + 16px)) max(16px, env(safe-area-inset-right, 16px)) max(16px, env(safe-area-inset-bottom, 16px)) max(16px, env(safe-area-inset-left, 16px));
 }
 
 .modal-backdrop.hidden {
@@ -1393,7 +1462,7 @@ body {
 .modal-card {
   width: 100%;
   max-width: 480px;
-  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 32px);
+  max-height: calc(100dvh - var(--nd-effective-top-inset) - env(safe-area-inset-bottom, 0px) - 32px);
   overflow-y: auto;
   background: var(--bg-surface-elevated);
   border: 1px solid var(--border-subtle);
@@ -1412,7 +1481,7 @@ body {
 }
 
 #recordSetupModal .modal-card {
-  margin-top: max(20px, calc(env(safe-area-inset-top, 0px) + min(50px, 6vh)));
+  margin-top: max(20px, calc(var(--nd-effective-top-inset) + min(50px, 6vh)));
   margin-bottom: max(20px, calc(env(safe-area-inset-bottom, 0px) + 20px));
 }
 
@@ -1990,7 +2059,7 @@ body {
 
 .btn-discreet-overlay-log {
   position: absolute;
-  top: max(12px, calc(env(safe-area-inset-top, 0px) + 12px));
+  top: max(12px, calc(var(--nd-effective-top-inset) + 12px));
   right: max(12px, calc(env(safe-area-inset-right, 0px) + 12px));
   width: 30px;
   height: 30px;
@@ -2133,6 +2202,8 @@ body {
     --track-sidebar-width: 44px;
     --track-height: 64px;
     --ruler-height: 28px;
+    --nd-header-row-h: 44px;
+    --nd-header-pad-x: 8px;
   }
 
   .desktop-only {
@@ -2144,8 +2215,12 @@ body {
   }
 
   .app-header {
-    height: 44px;
-    padding: 0 8px;
+    height: calc(var(--nd-header-row-h) + var(--nd-effective-top-inset));
+    min-height: calc(var(--nd-header-row-h) + var(--nd-effective-top-inset));
+    padding-top: var(--nd-effective-top-inset);
+    padding-bottom: 0;
+    padding-left: max(var(--nd-header-pad-x), env(safe-area-inset-left, 0px));
+    padding-right: max(var(--nd-header-pad-x), env(safe-area-inset-right, 0px));
   }
 
   .logo-icon-wrap {
@@ -2315,7 +2390,7 @@ body.is-middle-panning * {
 /* --- Recording Floating HUD --- */
 .recording-hud {
   position: fixed;
-  top: max(10px, calc(env(safe-area-inset-top, 0px) + 8px));
+  top: max(10px, calc(var(--nd-effective-top-inset) + 8px));
   left: 50%;
   transform: translateX(-50%);
   width: calc(100vw - 16px);
@@ -2497,7 +2572,7 @@ body.is-middle-panning * {
 
 @media (max-width: 480px) {
   .recording-hud {
-    top: max(6px, calc(env(safe-area-inset-top, 0px) + 6px));
+    top: max(6px, calc(var(--nd-effective-top-inset) + 6px));
     width: calc(100vw - 12px);
     padding: 5px 8px;
     gap: 6px;
@@ -3150,7 +3225,7 @@ dialog::backdrop {
   box-shadow: var(--shadow-main);
   width: min(calc(100vw - 28px), 490px);
   max-width: 490px;
-  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 28px);
+  max-height: calc(100dvh - max(28px, calc(var(--nd-effective-top-inset) * 2 + 24px)) - env(safe-area-inset-bottom, 0px));
   overflow-y: auto;
   color-scheme: dark;
   accent-color: #38bdf8;
@@ -5665,8 +5740,8 @@ dialog::backdrop {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-left: max(12px, env(safe-area-inset-left, 0px));
-  padding-right: max(12px, env(safe-area-inset-right, 0px));
+  padding-left: max(var(--nd-header-pad-x), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--nd-header-pad-x), env(safe-area-inset-right, 0px));
   pointer-events: none;
 }
 
@@ -6705,7 +6780,7 @@ body.has-no-tracks .selected-track-pane {
   background: rgba(5, 8, 17, 0.88);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
-  padding: 16px;
+  padding: max(16px, calc(var(--nd-effective-top-inset) + 12px)) max(16px, env(safe-area-inset-right, 16px)) max(16px, env(safe-area-inset-bottom, 16px)) max(16px, env(safe-area-inset-left, 16px));
   display: flex;
   align-items: center;
   justify-content: center;
@@ -7609,7 +7684,7 @@ body.has-no-tracks .selected-track-pane {
   position: fixed;
   inset: 0;
   z-index: 1150;
-  padding: max(10px, env(safe-area-inset-top, 0px)) max(10px, env(safe-area-inset-right, 0px)) max(10px, env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px));
+  padding: max(10px, var(--nd-effective-top-inset)) max(10px, env(safe-area-inset-right, 0px)) max(10px, env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px));
   background: rgba(2, 6, 23, 0.56);
   backdrop-filter: blur(2.5px);
   -webkit-backdrop-filter: blur(2.5px);

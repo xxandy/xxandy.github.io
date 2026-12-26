@@ -187,6 +187,13 @@ assert(cssSrc.includes('#ndControlsFlipStage .nd-controls-face .transport-bar'),
 assert(aeSrc.includes('const noTracksIdle = (!this.tracks || this.tracks.length === 0) && !this.isRecording && !this.isRecordingMode;'), 'audio-engine seek 0-track clamp missing');
 assert(smSrc.includes('if (tracks.length === 0) {'), 'state-manager 0-track currentTime clamp missing');
 
+// iOS / iPadOS 26-27+ Standalone PWA Top-Blur & Window Controls Invariants (a16+)
+assert(html.includes('<meta name="color-scheme" content="dark">'), 'index.html dark color-scheme meta missing');
+assert(html.includes('<meta name="apple-mobile-web-app-status-bar-style" content="default">') && !html.includes('black-translucent'), 'Deprecated black-translucent status bar meta must remain replaced with default');
+assert(html.includes('id="ndIosTopBlurFix"') && html.includes('id="ndAppHeaderSafeCap"') && html.includes('is-ipad-standalone-pwa'), 'iOS/iPadOS standalone PWA blur sentinel / safe cap / head detector missing in index.html');
+assert(cssSrc.includes('--nd-effective-top-inset') && cssSrc.includes('-webkit-background-clip: text') && cssSrc.includes('--nd-ipad-window-chrome-top: 36px'), 'iOS/iPadOS PWA top-blur & traffic-light CSS rules missing in styles.css');
+assert(!/\.app-header\s*\{\s*height:\s*44px;\s*padding:\s*0\s+8px;\s*\}/.test(cssSrc), 'Mobile .app-header shorthand padding: 0 8px regression must not return (wipes safe-area-inset-top)');
+
 console.log(`[PASS] Version '${ver}' lockstep & core UX/AudioEngine invariants verified.`);
 
 // 7. DSP Unit Tests for Listen-Phase Speaker-Bleed Detector
