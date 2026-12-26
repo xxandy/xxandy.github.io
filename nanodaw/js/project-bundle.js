@@ -473,6 +473,7 @@
         tempo,
         bpm: tempo,
         timeSignature: [4, 4],
+        countdownLanding: 'first_in_session',
         playheadTime: 0,
         zoom: 60,
         generatedFromAudioArchive: true,

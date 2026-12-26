@@ -4,7 +4,7 @@
  * native OS sharing, and toast notifications.
  */
 
-window.__NANODAW_APP_VER = 'a14';
+window.__NANODAW_APP_VER = 'a15';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const state = new StateManager();
@@ -316,6 +316,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       title: 'New Project (Empty)',
       tempo,
       timeSignature: [4, 4],
+      countdownLanding: 'first_in_session',
       playheadTime: 0,
       zoom: 60,
       tracks: [],
@@ -1734,16 +1735,22 @@ document.addEventListener('DOMContentLoaded', async () => {
   const mbPhaseDot = document.getElementById('mbPhaseDot');
   const mbPhaseWord = document.getElementById('mbPhaseWord');
   const mbPracticeBadge = document.getElementById('mbPracticeBadge');
+  const btnMatchboxSkipLanding = document.getElementById('btnMatchboxSkipLanding');
   const btnMatchboxCancel = document.getElementById('btnMatchboxCancel');
   const matchboxStageSvg = document.getElementById('matchboxStageSvg');
+  const mbLandingCaption = document.getElementById('mbLandingCaption');
   const practiceScoreCard = document.getElementById('practiceScoreCard');
   const practiceScoreHeadline = document.getElementById('practiceScoreHeadline');
   const practiceScoreSub = document.getElementById('practiceScoreSub');
   const btnPracticeRecordNow = document.getElementById('btnPracticeRecordNow');
   const btnPracticeAgain = document.getElementById('btnPracticeAgain');
   const btnPracticeBackSetup = document.getElementById('btnPracticeBackSetup');
+  const recCountdownLandingSelect = document.getElementById('recCountdownLandingSelect');
 
   let isPracticeSession = false;
+  let isPracticeRetryLaunch = false;
+  let hasShownCountdownLandingThisSession = false;
+  let activePracticeLandingAbort = null;
   let retakeTargetTrackId = null;
   let activeRetakeMuteRestore = null;
   let matchboxRafId = null;
@@ -8407,7 +8414,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return xs;
   }
 
-  function buildMatchFlameSvg(cx, cy, phaseSec, idx, scale = 1, opacity = 1) {
+  function buildMatchFlameSvg(cx, cy, phaseSec, idx, scale = 1, opacity = 1, flameGradId = 'ndMatchOuterFlameGrad') {
     const sway = Math.sin(phaseSec * 13.5 + idx * 1.8) * 3.2;
     const stretch = 1 + Math.sin(phaseSec * 19.0 + idx * 2.5) * 0.08;
     return `
@@ -8415,7 +8422,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         <ellipse cx="0" cy="-16" rx="22" ry="28" fill="rgba(251, 146, 60, 0.22)"/>
         <path
           d="M 0 8 C -15 6 -19 -11 -11 -26 C -6 -35 ${(sway * 0.7).toFixed(1)} -43 ${sway.toFixed(1)} -52 C ${(6 + sway * 0.5).toFixed(1)} -41 13 -33 15 -22 C 19 -8 14 6 0 8 Z"
-          fill="url(#ndMatchOuterFlameGrad)"
+          fill="url(#${flameGradId})"
         />
         <path
           d="M 0 5 C -10 4 -12 -8 -7 -19 C -3 -27 ${(sway * 0.65).toFixed(1)} -33 ${(sway * 0.8).toFixed(1)} -39 C ${(4 + sway * 0.4).toFixed(1)} -31 9 -24 10 -16 C 12 -6 9 4 0 5 Z"
@@ -8551,30 +8558,569 @@ document.addEventListener('DOMContentLoaded', async () => {
     `;
   }
 
-  function buildStaticSnapHandIconSvg(x, y, scale = 0.78) {
-    // Completely static hand angled naturally upward (-28 deg), thumb & middle-finger pads pressed together poised to snap (zero animation)
-    return `
-      <g transform="translate(${x.toFixed(1)}, ${y.toFixed(1)}) scale(${scale.toFixed(3)})" aria-hidden="true">
-        <g transform="rotate(-28 12 2)">
-          <!-- Wrist cuff entering from bottom-left -->
-          <path d="M -11.5 -3.4 L -2.8 -4.6 L -1.6 5.8 L -10.6 5.2 Z" fill="#18273e" stroke="#d97706" stroke-width="1.5" stroke-linejoin="round"/>
-          <line x1="-6.6" y1="-4.0" x2="-5.8" y2="5.2" stroke="#fde68a" stroke-width="1.15" stroke-linecap="round" opacity="0.72"/>
-          <!-- Palm & thumb-base mound -->
-          <path d="M -3.4 -4.8 C 1.5 -9.4, 8.8 -10.4, 14.8 -7.2 C 19.6 -4.6, 21.0 2.6, 17.6 9.8 C 14.2 14.2, 6.2 12.6, -1.6 5.8 Z" fill="#1e3352" stroke="#fbbf24" stroke-width="1.6" stroke-linejoin="round"/>
-          <!-- Tucked pinky & ring fingers curled into palm -->
-          <path d="M 10.6 10.6 C 16.6 11.4, 20.6 13.8, 19.2 16.6 C 17.8 19.0, 11.8 18.2, 8.0 14.6 Z" fill="#16263d" stroke="#f59e0b" stroke-width="1.4" stroke-linejoin="round"/>
-          <path d="M 14.0 6.2 C 20.8 6.8, 25.0 9.6, 23.5 12.8 C 22.0 15.6, 15.4 14.8, 10.8 11.6 Z" fill="#1a2e49" stroke="#fbbf24" stroke-width="1.45" stroke-linejoin="round"/>
-          <!-- Relaxed folded index finger tucked behind middle finger -->
-          <path d="M 14.2 -5.8 C 20.2 -8.2, 26.8 -6.6, 28.4 -2.8 C 29.4 -0.4, 26.6 1.6, 22.8 0.4 C 19.8 -0.5, 16.8 -1.8, 13.8 -2.4 Z" fill="#192c46" stroke="#f59e0b" stroke-width="1.35" stroke-linejoin="round"/>
-          <!-- Middle finger arching up from right to press pad-to-pad against thumb tip -->
-          <path d="M 13.2 7.6 C 21.0 11.8, 30.8 8.8, 34.4 -0.2 C 36.0 -4.2, 33.8 -8.8, 29.6 -8.8 C 26.5 -8.8, 25.0 -5.6, 26.8 -2.8 C 28.5 -0.2, 24.4 4.2, 18.2 3.8 L 13.4 3.4 Z" fill="#254166" stroke="#fde68a" stroke-width="1.7" stroke-linejoin="round"/>
-          <!-- Thumb on top pressing down firmly onto middle-finger pad (poised to snap) -->
-          <path d="M 2.6 -4.6 C 5.8 -12.4, 15.4 -14.2, 23.4 -11.4 C 27.6 -9.9, 31.6 -11.0, 31.6 -7.8 C 31.6 -4.8, 27.0 -4.6, 23.4 -6.2 C 19.2 -8.0, 14.4 -7.0, 10.6 -4.4 C 7.6 -2.4, 4.4 -2.4, 2.6 -4.6 Z" fill="#2c4c78" stroke="#fef3c7" stroke-width="1.75" stroke-linejoin="round"/>
+  const MB_DEG = Math.PI / 180;
+  function mbClamp(v, lo, hi) {
+    return Math.max(lo, Math.min(hi, v));
+  }
+  function mbLerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+  function mbFmt(n) {
+    return Number(n).toFixed(1);
+  }
+  function mbStepJoint(pt, angleDeg, len) {
+    const r = angleDeg * MB_DEG;
+    return { x: pt.x + Math.cos(r) * len, y: pt.y + Math.sin(r) * len, a: angleDeg };
+  }
+  function mbOffsetPt(pt, angleDeg, dist) {
+    const r = angleDeg * MB_DEG;
+    return { x: pt.x + Math.cos(r) * dist, y: pt.y + Math.sin(r) * dist };
+  }
+
+  function buildProportionalSnapFinger(mcp, a1, L1, a2, L2, a3, L3, r) {
+    const j0 = { x: mcp.x, y: mcp.y };
+    const j1 = mbStepJoint(j0, a1, L1);
+    const j2 = mbStepJoint(j1, a2, L2);
+    const j3 = mbStepJoint(j2, a3, L3);
+
+    const rootBack = mbStepJoint(j0, a1 + 180, 4.0);
+    const dRoot = mbOffsetPt(rootBack, a1 + 90, r.r0d);
+    const pRoot = mbOffsetPt(rootBack, a1 - 90, r.r0p);
+
+    const d0 = mbOffsetPt(j0, a1 + 90, r.r0d);
+    const d0Shaft = mbOffsetPt({ x: mbLerp(j0.x, j1.x, 0.50), y: mbLerp(j0.y, j1.y, 0.50) }, a1 + 90, mbLerp(r.r0d, r.r1d, 0.48) + 0.15);
+
+    const pipTurn = Math.min(Math.PI * 0.85, Math.abs(a2 - a1) * MB_DEG);
+    const kPip = (4 / 3) * Math.tan(pipTurn / 4) * (r.r1d * 1.03);
+    const d1Start = mbOffsetPt(j1, a1 + 90, r.r1d);
+    const d1Ctrl1 = mbStepJoint(d1Start, a1, Math.max(0.8, kPip));
+    const d1End = mbOffsetPt(j1, a2 + 90, r.r1d * 0.97);
+    const d1Ctrl2 = mbStepJoint(d1End, a2 + 180, Math.max(0.8, kPip));
+
+    const dipTurn = Math.min(Math.PI * 0.85, Math.abs(a3 - a2) * MB_DEG);
+    const kDip = (4 / 3) * Math.tan(dipTurn / 4) * (r.r2d * 1.02);
+    const d2Start = mbOffsetPt(j2, a2 + 90, r.r2d);
+    const d2Ctrl1 = mbStepJoint(d2Start, a2, Math.max(0.7, kDip));
+    const d2End = mbOffsetPt(j2, a3 + 90, r.r3d * 0.98);
+    const d2Ctrl2 = mbStepJoint(d2End, a3 + 180, Math.max(0.7, kDip));
+
+    const d3TipStart = mbOffsetPt(j3, a3 + 90, r.r3d * 0.90);
+    const p3TipEnd = mbOffsetPt(j3, a3 - 90, r.r3p * 0.96);
+    const tipCtrlD = mbStepJoint(d3TipStart, a3, r.tipExt * 1.15);
+    const tipCtrlP = mbStepJoint(p3TipEnd, a3, r.tipExt * 1.18);
+    const tipApex = mbStepJoint(j3, a3, r.tipExt);
+
+    const p3Belly = mbOffsetPt({ x: mbLerp(j2.x, j3.x, 0.55), y: mbLerp(j2.y, j3.y, 0.55) }, a3 - 90, r.r3p * 1.14);
+    const p2Notch = mbOffsetPt(j2, (a2 + a3) * 0.5 - 90, r.r2p * 0.82);
+    const p2BellyA = mbOffsetPt({ x: mbLerp(j1.x, j2.x, 0.68), y: mbLerp(j1.y, j2.y, 0.68) }, a2 - 90, r.r2p * 1.12);
+    const p2BellyB = mbOffsetPt({ x: mbLerp(j1.x, j2.x, 0.32), y: mbLerp(j1.y, j2.y, 0.32) }, a2 - 90, r.r2p * 1.10);
+    const p1Notch = mbOffsetPt(j1, (a1 + a2) * 0.5 - 90, r.r1p * 0.78);
+    const p1BellyA = mbOffsetPt({ x: mbLerp(j0.x, j1.x, 0.68), y: mbLerp(j0.y, j1.y, 0.68) }, a1 - 90, r.r1p * 1.10);
+    const p1BellyB = mbOffsetPt({ x: mbLerp(j0.x, j1.x, 0.32), y: mbLerp(j0.y, j1.y, 0.32) }, a1 - 90, r.r0p * 1.04);
+    const p0 = mbOffsetPt(j0, a1 - 90, r.r0p);
+
+    const contourCore = [
+      `Q ${mbFmt(d0Shaft.x)} ${mbFmt(d0Shaft.y)}, ${mbFmt(d1Start.x)} ${mbFmt(d1Start.y)}`,
+      `C ${mbFmt(d1Ctrl1.x)} ${mbFmt(d1Ctrl1.y)}, ${mbFmt(d1Ctrl2.x)} ${mbFmt(d1Ctrl2.y)}, ${mbFmt(d1End.x)} ${mbFmt(d1End.y)}`,
+      `L ${mbFmt(d2Start.x)} ${mbFmt(d2Start.y)}`,
+      `C ${mbFmt(d2Ctrl1.x)} ${mbFmt(d2Ctrl1.y)}, ${mbFmt(d2Ctrl2.x)} ${mbFmt(d2Ctrl2.y)}, ${mbFmt(d2End.x)} ${mbFmt(d2End.y)}`,
+      `L ${mbFmt(d3TipStart.x)} ${mbFmt(d3TipStart.y)}`,
+      `C ${mbFmt(tipCtrlD.x)} ${mbFmt(tipCtrlD.y)}, ${mbFmt(tipCtrlP.x)} ${mbFmt(tipCtrlP.y)}, ${mbFmt(p3TipEnd.x)} ${mbFmt(p3TipEnd.y)}`,
+      `Q ${mbFmt(p3Belly.x)} ${mbFmt(p3Belly.y)}, ${mbFmt(p2Notch.x)} ${mbFmt(p2Notch.y)}`,
+      `C ${mbFmt(p2BellyA.x)} ${mbFmt(p2BellyA.y)}, ${mbFmt(p2BellyB.x)} ${mbFmt(p2BellyB.y)}, ${mbFmt(p1Notch.x)} ${mbFmt(p1Notch.y)}`,
+      `C ${mbFmt(p1BellyA.x)} ${mbFmt(p1BellyA.y)}, ${mbFmt(p1BellyB.x)} ${mbFmt(p1BellyB.y)}, ${mbFmt(p0.x)} ${mbFmt(p0.y)}`
+    ].join(' ');
+
+    const fillPath = `M ${mbFmt(dRoot.x)} ${mbFmt(dRoot.y)} L ${mbFmt(d0.x)} ${mbFmt(d0.y)} ${contourCore} L ${mbFmt(pRoot.x)} ${mbFmt(pRoot.y)} Z`;
+    const openStrokePath = `M ${mbFmt(d0.x)} ${mbFmt(d0.y)} ${contourCore}`;
+
+    const shadeHalfPath = [
+      `M ${mbFmt(j0.x)} ${mbFmt(j0.y)}`,
+      `L ${mbFmt(j1.x)} ${mbFmt(j1.y)}`,
+      `L ${mbFmt(j2.x)} ${mbFmt(j2.y)}`,
+      `L ${mbFmt(tipApex.x)} ${mbFmt(tipApex.y)}`,
+      `Q ${mbFmt(tipCtrlP.x)} ${mbFmt(tipCtrlP.y)}, ${mbFmt(p3TipEnd.x)} ${mbFmt(p3TipEnd.y)}`,
+      `Q ${mbFmt(p3Belly.x)} ${mbFmt(p3Belly.y)}, ${mbFmt(p2Notch.x)} ${mbFmt(p2Notch.y)}`,
+      `C ${mbFmt(p2BellyA.x)} ${mbFmt(p2BellyA.y)}, ${mbFmt(p2BellyB.x)} ${mbFmt(p2BellyB.y)}, ${mbFmt(p1Notch.x)} ${mbFmt(p1Notch.y)}`,
+      `C ${mbFmt(p1BellyA.x)} ${mbFmt(p1BellyA.y)}, ${mbFmt(p1BellyB.x)} ${mbFmt(p1BellyB.y)}, ${mbFmt(p0.x)} ${mbFmt(p0.y)}`,
+      `L ${mbFmt(pRoot.x)} ${mbFmt(pRoot.y)}`,
+      'Z'
+    ].join(' ');
+
+    const pipIn = mbOffsetPt(p1Notch, (a1 + a2) * 0.5 + 90, r.r1p * 0.62);
+    const dipIn = mbOffsetPt(p2Notch, (a2 + a3) * 0.5 + 90, r.r2p * 0.58);
+    const creasesPath = `M ${mbFmt(p1Notch.x)} ${mbFmt(p1Notch.y)} L ${mbFmt(pipIn.x)} ${mbFmt(pipIn.y)} M ${mbFmt(p2Notch.x)} ${mbFmt(p2Notch.y)} L ${mbFmt(dipIn.x)} ${mbFmt(dipIn.y)}`;
+
+    return { j0, j1, j2, j3, tipApex, fillPath, openStrokePath, shadeHalfPath, creasesPath };
+  }
+
+  function getMatchboxCountdownSnapMotion(rawBeatFloat, firstBeat, numBeats) {
+    const endBeat = firstBeat + numBeats;
+    if (rawBeatFloat < firstBeat) {
+      const charge = mbClamp((rawBeatFloat - (firstBeat - 0.32)) / 0.32, 0, 1);
+      return { snapT: -0.06 * (charge * charge), pinchCharge: charge, burstAge: -1 };
+    }
+    if (rawBeatFloat >= endBeat) {
+      return { snapT: 1.0, pinchCharge: 0, burstAge: -1 };
+    }
+    const beatIdx = Math.floor(rawBeatFloat);
+    const frac = rawBeatFloat - beatIdx;
+    const isLast = beatIdx === (endBeat - 1);
+    if (frac < 0.08) {
+      return { snapT: mbClamp(mbEaseOutBack(frac / 0.08), 0, 1.04), pinchCharge: 0, burstAge: frac };
+    }
+    if (frac < 0.32) {
+      const settle = (frac - 0.08) / 0.24;
+      return { snapT: 1.0 - 0.03 * Math.sin(settle * Math.PI), pinchCharge: 0, burstAge: frac };
+    }
+    if (!isLast && frac < 0.72) {
+      const u = (frac - 0.32) / 0.40;
+      return { snapT: 1.0 - (u * u * (3 - 2 * u)), pinchCharge: 0, burstAge: frac < 0.38 ? frac : -1 };
+    }
+    if (!isLast) {
+      const charge = mbClamp((frac - 0.74) / 0.26, 0, 1);
+      return { snapT: -0.06 * (charge * charge), pinchCharge: charge, burstAge: -1 };
+    }
+    return { snapT: 1.0, pinchCharge: 0, burstAge: frac < 0.38 ? frac : -1 };
+  }
+
+  function buildUprightTwoToneSnapHandSvg(motion) {
+    const { snapT, pinchCharge, burstAge } = motion;
+    const clampedT = mbClamp(snapT, -0.08, 1.05);
+    const uT = mbClamp(clampedT, 0, 1);
+
+    const SKIN_LIT = '#f8c99c';
+    const SKIN_SHADE = '#de9a67';
+    const CREASE_INK = '#9a542a';
+    const NAIL_FILL = '#fde8d4';
+    const INK = '#2b1308';
+
+    // Front-plane upright Index Finger + Front Palm Mount (same foreground plane as Thumb, occluding Middle Finger root!)
+    const idxA1 = mbLerp(-96.0, -107.5, clampedT);
+    const idxA2 = mbLerp(-98.5, -111.5, clampedT);
+    const idxA3 = mbLerp(-101.0, -114.5, clampedT);
+    const indexMcp = { x: 6.8, y: -1.6 };
+    const indexFinger = buildProportionalSnapFinger(
+      indexMcp,
+      idxA1, 10.8,
+      idxA2, 8.4,
+      idxA3, 7.0,
+      { r0d: 4.65, r0p: 4.50, r1d: 4.30, r1p: 4.15, r2d: 3.95, r2p: 3.80, r3d: 3.55, r3p: 3.55, tipExt: 3.9 }
+    );
+
+    const indexD0 = mbOffsetPt(indexMcp, idxA1 + 90, 4.65);
+    const indexP0 = mbOffsetPt(indexMcp, idxA1 - 90, 4.50);
+    const frontRightPalmFill = [
+      'M -9.5 27.5',
+      'L -7.8 2.2',
+      `Q -3.0 -0.2, ${mbFmt(indexP0.x)} ${mbFmt(indexP0.y)}`,
+      `L ${mbFmt(indexD0.x)} ${mbFmt(indexD0.y)}`,
+      'C 15.2 5.0, 14.9 14.5, 12.4 23.8',
+      'Z'
+    ].join(' ');
+    const rightPalmOuterStroke = `M ${mbFmt(indexD0.x)} ${mbFmt(indexD0.y)} C 15.1 5.0, 14.8 14.5, 12.4 23.8`;
+    const indexWebCreaseStroke = `M ${mbFmt(indexP0.x)} ${mbFmt(indexP0.y)} Q ${mbFmt(indexP0.x - 0.8)} ${mbFmt(indexP0.y + 1.8)}, -0.4 2.4`;
+    const frontPalmLeftShade = `M -7.8 15.5 L -7.4 2.0 Q -2.8 -0.2, ${mbFmt(indexP0.x)} ${mbFmt(indexP0.y)} L 3.8 5.2 C 2.2 10.5, -1.8 14.2, -7.8 15.5 Z`;
+    const palmTransverseCrease = 'M 0.6 3.0 Q 7.2 0.4 13.0 2.3';
+    const palmUpperCrease = 'M 2.1 -1.2 Q 6.8 -2.5 10.9 -0.9';
+
+    // Furthest Back: Lower-Left Wrist Heel, Tucked Pinky & Curled Ring Finger
+    const lowerLeftHeelFill = 'M -11.4 28.4 C -14.2 24.0, -15.2 19.8, -13.4 16.0 L -4.5 16.5 L -4.0 27.5 Z';
+    const lowerLeftHeelStroke = 'M -11.4 28.4 C -14.0 24.2, -14.9 20.4, -13.4 16.6';
+
+    const pinkyTuckSvg = `
+      <path d="M -13.5 16.2 C -15.8 17.4, -15.8 21.0, -12.8 22.8 C -10.5 23.8, -8.6 22.0, -8.6 19.0 Z" fill="${SKIN_SHADE}" stroke="${INK}" stroke-width="1.15" stroke-linejoin="round"/>
+      <ellipse cx="-10.5" cy="19.8" rx="1.05" ry="1.95" transform="rotate(-6 -10.5 19.8)" fill="${NAIL_FILL}" stroke="${CREASE_INK}" stroke-width="0.65"/>
+    `;
+
+    const ringTuckSvg = `
+      <path d="M -7.5 8.2 C -14.4 8.4, -17.2 11.0, -16.4 14.8 C -15.6 18.0, -12.2 19.2, -9.5 18.0 C -7.8 17.2, -7.4 14.2, -7.5 10.6 Z" fill="${SKIN_LIT}" stroke="${INK}" stroke-width="1.2" stroke-linejoin="round"/>
+      <path d="M -16.3 14.2 C -15.6 17.6, -12.3 19.0, -9.5 17.9 L -8.4 13.2 C -11.4 13.8, -14.2 14.0, -16.3 14.2 Z" fill="${SKIN_SHADE}"/>
+      <ellipse cx="-10.6" cy="15.1" rx="1.25" ry="2.35" transform="rotate(-5 -10.6 15.1)" fill="${NAIL_FILL}" stroke="${CREASE_INK}" stroke-width="0.7"/>
+    `;
+
+    // Midground (Behind Index & Thumb): Articulated Snapping Middle Finger
+    const midMcpX = mbLerp(4.0, -2.4, uT);
+    const midMcpY = mbLerp(0.4, -1.6, uT);
+    const midA1 = mbLerp(-126, -152, clampedT);
+    const midA2 = mbLerp(-164, -236, clampedT);
+    const midA3 = mbLerp(-193, -277, clampedT);
+    const midL1 = mbLerp(13.0, 6.4, uT);
+    const midL2 = mbLerp(9.4, 6.8, uT);
+    const midL3 = mbLerp(7.8, 6.4, uT);
+
+    const middleFinger = buildProportionalSnapFinger(
+      { x: midMcpX, y: midMcpY },
+      midA1, midL1,
+      midA2, midL2,
+      midA3, midL3,
+      { r0d: 4.45, r0p: 4.25, r1d: 4.10, r1p: 3.95, r2d: 3.75, r2p: 3.60, r3d: 3.40, r3p: 3.45, tipExt: 3.7 }
+    );
+
+    const flushBridgeOp = mbClamp((uT - 0.72) / 0.18, 0, 1);
+    const middleFlushBridge = flushBridgeOp > 0.01 ? `
+      <path
+        d="M ${mbFmt(middleFinger.j1.x)} ${mbFmt(middleFinger.j1.y)} L ${mbFmt(middleFinger.j2.x)} ${mbFmt(middleFinger.j2.y)} L ${mbFmt(middleFinger.tipApex.x)} ${mbFmt(middleFinger.tipApex.y)} L -5.0 10.5 L -5.0 -4.5 Z"
+        fill="${SKIN_SHADE}"
+        opacity="${flushBridgeOp.toFixed(2)}"
+      />
+    ` : '';
+
+    const landedNailOp = mbClamp((clampedT - 0.76) / 0.22, 0, 1);
+    const middleLandedSideNail = landedNailOp > 0.02 ? `
+      <ellipse
+        cx="${mbFmt(middleFinger.tipApex.x + 0.8)}"
+        cy="${mbFmt(middleFinger.tipApex.y - 2.3)}"
+        rx="1.25"
+        ry="2.35"
+        transform="rotate(-5 ${mbFmt(middleFinger.tipApex.x + 0.8)} ${mbFmt(middleFinger.tipApex.y - 2.3)})"
+        fill="${NAIL_FILL}"
+        stroke="${CREASE_INK}"
+        stroke-width="0.7"
+        opacity="${landedNailOp.toFixed(2)}"
+      />
+    ` : '';
+
+    // Front-Plane Proportional Thumb + Thenar Mound (rotates clockwise toward upright on snap!)
+    const thumbRotDeg = mbLerp(-25.0, -4.2, clampedT);
+    const foregroundThumbSvg = `
+      <g transform="translate(-0.6, 16.5) rotate(${mbFmt(thumbRotDeg)})">
+        <path
+          d="M -10.0 9.8 C -10.6 3.5, -8.4 -2.2, -5.8 -8.0 L -5.1 -29.0 C -4.7 -33.2, -2.4 -35.2, 0.2 -35.2 C 2.9 -35.2, 5.0 -32.8, 5.2 -29.0 L 5.6 -12.0 L 8.3 -4.5 C 11.3 1.5, 10.7 8.0, 7.0 11.5 Z"
+          fill="rgba(43, 19, 8, 0.18)"
+          transform="translate(-0.7, 0.6)"
+        />
+        <path
+          d="M -9.6 10.4
+             C -10.2 4.0, -8.2 -1.8, -5.6 -7.6
+             C -4.85 -10.6, -4.75 -15.0, -4.65 -19.0
+             C -4.55 -23.2, -4.85 -26.8, -4.75 -29.4
+             C -4.55 -33.0, -2.55 -35.2, 0.0 -35.2
+             C 2.55 -35.2, 4.55 -33.0, 4.75 -29.4
+             C 4.85 -26.8, 4.55 -23.2, 4.70 -19.0
+             C 4.95 -14.2, 5.7 -9.4, 8.0 -4.6
+             C 11.1 1.4, 10.6 8.2, 6.9 11.8
+             Z"
+          fill="${SKIN_LIT}"
+        />
+        <path
+          d="M -9.6 10.4
+             C -10.2 4.0, -8.2 -1.8, -5.6 -7.6
+             C -4.85 -10.6, -4.75 -15.0, -4.65 -19.0
+             C -4.55 -23.2, -4.85 -26.8, -4.75 -29.4
+             C -4.55 -32.5, -2.95 -34.6, -0.95 -35.1
+             C -2.25 -31.6, -2.15 -24.8, -1.95 -18.4
+             C -1.75 -11.5, -2.95 -4.8, -4.65 1.8
+             C -5.85 6.4, -5.25 9.8, -3.1 11.8
+             L -9.0 11.5 Z"
+          fill="${SKIN_SHADE}"
+        />
+        <path
+          d="M -3.25 -29.4
+             C -3.25 -32.4, -1.85 -33.8, 0.0 -33.8
+             C 1.85 -33.8, 3.25 -32.4, 3.25 -29.4
+             L 3.10 -25.6
+             C 1.7 -24.7, -1.7 -24.7, -3.10 -25.6 Z"
+          fill="${NAIL_FILL}"
+          stroke="${CREASE_INK}"
+          stroke-width="0.72"
+          stroke-linejoin="round"
+        />
+        <path d="M -2.2 -25.7 Q 0.0 -26.9 2.2 -25.7 Q 0.0 -25.0 -2.2 -25.7 Z" fill="#fff7ed"/>
+        <path
+          d="M -3.1 -21.4 Q 0.0 -22.3 3.1 -21.4
+             M -3.3 -19.6 Q 0.0 -20.4 3.2 -19.6
+             M -2.7 -12.6 Q 0.2 -13.3 2.8 -12.4"
+          fill="none"
+          stroke="${CREASE_INK}"
+          stroke-width="0.72"
+          stroke-linecap="round"
+          opacity="0.85"
+        />
+        <path d="M 7.7 -4.8 C 10.4 0.6, 10.2 6.8, 6.5 10.8" fill="none" stroke="${CREASE_INK}" stroke-width="0.95" stroke-linecap="round" opacity="0.78"/>
+        <path
+          d="M -9.5 9.8
+             C -10.1 3.8, -8.2 -1.8, -5.6 -7.6
+             C -4.85 -10.6, -4.75 -15.0, -4.65 -19.0
+             C -4.55 -23.2, -4.85 -26.8, -4.75 -29.4
+             C -4.55 -33.0, -2.55 -35.2, 0.0 -35.2
+             C 2.55 -35.2, 4.55 -33.0, 4.75 -29.4
+             C 4.85 -26.8, 4.55 -23.2, 4.70 -19.0
+             C 4.95 -14.2, 5.7 -9.4, 8.0 -4.6"
+          fill="none"
+          stroke="${INK}"
+          stroke-width="1.35"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </g>
+    `;
+
+    let preSnapGleamSvg = '';
+    if (pinchCharge > 0.12 && clampedT <= 0.05) {
+      preSnapGleamSvg = `
+        <circle cx="-16.8" cy="-11.4" r="${(1.8 + pinchCharge * 1.6).toFixed(1)}" fill="#fef08a" opacity="${(pinchCharge * 0.45).toFixed(2)}"/>
+      `;
+    }
+
+    const cuffAndSleeveSvg = `
+      <g>
+        <path d="M -13.0 28.2 L 13.8 22.2 L 17.8 39.2 L -10.2 39.2 Z" fill="#181617" stroke="#d97706" stroke-width="1.05" stroke-linejoin="round"/>
+        <path d="M -13.0 28.2 L 13.8 22.2 L 14.8 26.3 L -12.0 32.3 Z" fill="#272324" stroke="#fde68a" stroke-width="0.95" stroke-linejoin="round"/>
+        <line x1="-11.6" y1="30.5" x2="14.0" y2="24.7" stroke="#a16207" stroke-width="0.65" stroke-dasharray="1.6 1.4" opacity="0.8"/>
+      </g>
+    `;
+
+    // Concentric acoustic sound waves radiating from bottom-left where middle finger lands
+    let bottomLeftSoundWavesSvg = '';
+    if (burstAge >= 0 && clampedT > 0.65) {
+      const p = mbClamp(burstAge / 0.40, 0, 1);
+      const op = (1 - p);
+      const ox = -12.6;
+      const oy = 10.8;
+      const arcPath = (rad, halfSpanDeg) => {
+        const cAng = 148;
+        const aStart = (cAng - halfSpanDeg) * MB_DEG;
+        const aEnd = (cAng + halfSpanDeg) * MB_DEG;
+        const x1 = ox + Math.cos(aStart) * rad;
+        const y1 = oy + Math.sin(aStart) * rad;
+        const x2 = ox + Math.cos(aEnd) * rad;
+        const y2 = oy + Math.sin(aEnd) * rad;
+        return `M ${mbFmt(x1)} ${mbFmt(y1)} A ${mbFmt(rad)} ${mbFmt(rad)} 0 0 1 ${mbFmt(x2)} ${mbFmt(y2)}`;
+      };
+      const r1 = 5.6 + p * 9.0;
+      const r2 = 9.8 + p * 12.0;
+      const r3 = 14.2 + p * 15.0;
+      bottomLeftSoundWavesSvg = `
+        <g opacity="${(op * 0.96).toFixed(2)}">
+          <path d="${arcPath(r1, 35)}" fill="none" stroke="#fef9c3" stroke-width="${(2.15 - p * 0.8).toFixed(2)}" stroke-linecap="round"/>
+          <path d="${arcPath(r2, 32)}" fill="none" stroke="#fbbf24" stroke-width="${(1.85 - p * 0.7).toFixed(2)}" stroke-linecap="round" opacity="0.90"/>
+          <path d="${arcPath(r3, 28)}" fill="none" stroke="#d97706" stroke-width="${(1.50 - p * 0.6).toFixed(2)}" stroke-linecap="round" opacity="0.78"/>
         </g>
-        <!-- Crisp static pinch-tension ticks at fingertip contact point (unrotated coordinates) -->
-        <line x1="31.5" y1="-16.8" x2="34.4" y2="-20.2" stroke="#fef3c7" stroke-width="1.55" stroke-linecap="round" opacity="0.92"/>
-        <line x1="34.8" y1="-13.0" x2="39.0" y2="-14.4" stroke="#fde68a" stroke-width="1.55" stroke-linecap="round" opacity="0.92"/>
-        <line x1="35.2" y1="-8.4" x2="39.2" y2="-7.8" stroke="#fbbf24" stroke-width="1.45" stroke-linecap="round" opacity="0.86"/>
+      `;
+    }
+
+    return `
+      <g>
+        <g opacity="0.38" stroke="#fde68a" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" fill="none">
+          <path d="${indexFinger.openStrokePath}"/>
+          <path d="${rightPalmOuterStroke}"/>
+          <path d="${middleFinger.openStrokePath}"/>
+          <path d="${lowerLeftHeelStroke}"/>
+        </g>
+
+        <path d="${lowerLeftHeelFill}" fill="${SKIN_SHADE}"/>
+        <path d="${lowerLeftHeelStroke}" fill="none" stroke="${INK}" stroke-width="1.25" stroke-linecap="round"/>
+        ${pinkyTuckSvg}
+        ${ringTuckSvg}
+
+        ${middleFlushBridge}
+        <path d="${middleFinger.fillPath}" fill="${SKIN_LIT}"/>
+        <path d="${middleFinger.shadeHalfPath}" fill="${SKIN_SHADE}" opacity="0.82"/>
+        <path d="${middleFinger.creasesPath}" fill="none" stroke="${CREASE_INK}" stroke-width="0.75" stroke-linecap="round"/>
+        <path d="${middleFinger.openStrokePath}" fill="none" stroke="${INK}" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+        ${middleLandedSideNail}
+
+        <path d="${indexFinger.fillPath}" fill="rgba(43, 19, 8, 0.22)" transform="translate(-0.9, 0.4)"/>
+        <path d="${frontRightPalmFill}" fill="${SKIN_LIT}"/>
+        <path d="${frontPalmLeftShade}" fill="${SKIN_SHADE}" opacity="0.78"/>
+        <path d="${indexFinger.fillPath}" fill="${SKIN_LIT}"/>
+        <path d="${indexFinger.shadeHalfPath}" fill="${SKIN_SHADE}" opacity="0.68"/>
+        <path d="${indexFinger.creasesPath}" fill="none" stroke="${CREASE_INK}" stroke-width="0.75" stroke-linecap="round"/>
+        <path d="${indexFinger.openStrokePath}" fill="none" stroke="${INK}" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="${indexWebCreaseStroke}" fill="none" stroke="${INK}" stroke-width="1.25" stroke-linecap="round"/>
+        <path d="${rightPalmOuterStroke}" fill="none" stroke="${INK}" stroke-width="1.3" stroke-linecap="round"/>
+        <path d="${palmTransverseCrease}" fill="none" stroke="${CREASE_INK}" stroke-width="0.85" stroke-linecap="round" opacity="0.82"/>
+        <path d="${palmUpperCrease}" fill="none" stroke="${CREASE_INK}" stroke-width="0.75" stroke-linecap="round" opacity="0.72"/>
+
+        ${preSnapGleamSvg}
+        ${foregroundThumbSvg}
+        ${cuffAndSleeveSvg}
+        ${bottomLeftSoundWavesSvg}
+      </g>
+    `;
+  }
+
+  // Practice Landing Full-Screen 2-Snap Visual Tutorial Constants & Pure SVG Builder
+  const PL_SNAP_1_SEC = 1.03;       // 0.28s entrance + 750ms calm poised pause before Snap #1
+  const PL_LIT_1_SEC = 1.12;
+  const PL_SNAP_2_SEC = 1.94;
+  const PL_LIT_2_SEC = 2.03;
+  const PL_CROSSFADE_START_SEC = 2.84; // 750ms calm hold pause after Snap #2
+  const PL_LANDING_END_SEC = 3.20;     // 360ms cross-dissolve into closed Matchbox (followed by 500ms still Matchbox pause!)
+
+  function getPracticeLandingHandMotion(tSec) {
+    if (tSec < PL_SNAP_1_SEC) {
+      const charge = mbClamp((tSec - (PL_SNAP_1_SEC - 0.16)) / 0.16, 0, 1);
+      return { snapT: -0.06 * (charge * charge), pinchCharge: charge, burstAge: -1 };
+    }
+    if (tSec < 1.42) {
+      const age = tSec - PL_SNAP_1_SEC;
+      const whip = age < 0.065 ? mbEaseOutBack(age / 0.065) : 1.0;
+      const rawBurst1 = age * 0.85;
+      return { snapT: mbClamp(whip, 0, 1.04), pinchCharge: 0, burstAge: rawBurst1 < 0.40 ? rawBurst1 : -1 };
+    }
+    if (tSec < 1.78) {
+      const u = (tSec - 1.42) / (1.78 - 1.42);
+      const s = u * u * (3 - 2 * u);
+      return { snapT: 1.0 * (1 - s), pinchCharge: 0, burstAge: -1 };
+    }
+    if (tSec < PL_SNAP_2_SEC) {
+      const charge = mbClamp((tSec - (PL_SNAP_2_SEC - 0.16)) / 0.16, 0, 1);
+      return { snapT: -0.06 * (charge * charge), pinchCharge: charge, burstAge: -1 };
+    }
+    const age2 = tSec - PL_SNAP_2_SEC;
+    const whip2 = age2 < 0.065 ? mbEaseOutBack(age2 / 0.065) : 1.0;
+    const rawBurst2 = age2 * 0.85;
+    return { snapT: mbClamp(whip2, 0, 1.04), pinchCharge: 0, burstAge: rawBurst2 < 0.40 ? rawBurst2 : -1 };
+  }
+
+  function buildPracticeLandingSvg(tSec, phaseSec, opacity = 1) {
+    const enterProg = mbEaseOutCubic(mbClamp(tSec / 0.28, 0, 1));
+    const handMotion = getPracticeLandingHandMotion(tSec);
+    const BASELINE_Y = 266;
+
+    const handScale = 3.55;
+    const handX = 266;
+    const handY = 128.5 + (1 - enterProg) * 18;
+    const impactWorldX = handX - 12.6 * handScale;
+    const impactWorldY = handY + 10.8 * handScale;
+
+    const matchXs = [78, 130];
+    const matchLitTimes = [PL_LIT_1_SEC, PL_LIT_2_SEC];
+    const matchSnapTimes = [PL_SNAP_1_SEC, PL_SNAP_2_SEC];
+
+    const stemHalfW = 5.2;
+    const stemTopY = 143.5;
+    const stemHeight = 124;
+    const headCenterY = 132.0;
+
+    let matchesSvg = '';
+    let flamesAndSparksSvg = '';
+    let acousticBridgeWaveSvg = '';
+
+    for (let i = 0; i < 2; i++) {
+      const mx = matchXs[i];
+      const appearDelay = i * 0.07;
+      const riseProg = mbEaseOutBack(mbClamp((tSec - appearDelay) / 0.30, 0, 1));
+      const ySlide = (1 - Math.min(1.03, riseProg)) * 46;
+
+      const isHit = tSec >= matchLitTimes[i];
+      const litAge = isHit ? (tSec - matchLitTimes[i]) : -1;
+      const isWaitingNext = !isHit && (
+        (i === 0 && tSec >= 0.26 && tSec < PL_LIT_1_SEC) ||
+        (i === 1 && tSec >= 1.48 && tSec < PL_LIT_2_SEC)
+      );
+      const headWorldY = headCenterY + ySlide;
+
+      matchesSvg += `
+        <g transform="translate(${mx}, ${ySlide.toFixed(1)})">
+          ${isWaitingNext ? `
+            <circle cx="0" cy="${headCenterY}" r="22" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-dasharray="3.5 3.5" opacity="0.84"/>
+          ` : ''}
+          <rect x="${-stemHalfW}" y="${stemTopY}" width="${stemHalfW * 2}" height="${stemHeight}" rx="1.8" fill="url(#ndPlWoodNeckGrad)"/>
+          <line x1="-2.0" y1="${stemTopY + 4}" x2="-2.0" y2="${BASELINE_Y - 4}" stroke="rgba(255, 248, 235, 0.26)" stroke-width="1.1"/>
+          <line x1="2.3" y1="${stemTopY + 6}" x2="2.3" y2="${BASELINE_Y - 4}" stroke="rgba(120, 72, 32, 0.30)" stroke-width="1.0"/>
+          ${isHit ? `<rect x="${-stemHalfW}" y="${stemTopY - 1}" width="${stemHalfW * 2}" height="13" fill="#451a03" opacity="0.76"/>` : ''}
+          <path
+            d="M 0 116.5
+               C -9.6 116.5, -11.5 127.8, -9.6 139.0
+               C -8.3 145.2, -4.6 148.2, 0 148.2
+               C 4.6 148.2, 8.3 145.2, 9.6 139.0
+               C 11.5 127.8, 9.6 116.5, 0 116.5 Z"
+            fill="${isHit ? 'url(#ndPlLitMatchHeadGrad)' : 'url(#ndPlFreshMatchHeadGrad)'}"
+            stroke="${isHit ? '#9a3412' : '#881337'}"
+            stroke-width="1.25"
+          />
+          <ellipse cx="-3.3" cy="126.5" rx="2.4" ry="5.3" transform="rotate(-11 -3.3 126.5)" fill="${isHit ? 'rgba(254, 240, 138, 0.38)' : 'rgba(255, 228, 230, 0.44)'}"/>
+        </g>
+      `;
+
+      const travelDur = matchLitTimes[i] - matchSnapTimes[i];
+      const pulseAge = tSec - matchSnapTimes[i];
+      if (pulseAge >= 0 && pulseAge <= travelDur + 0.025) {
+        const u = mbClamp(pulseAge / travelDur, 0, 1);
+        const px = mbLerp(impactWorldX - 24, mx + 12, u);
+        const py = mbLerp(impactWorldY + 6, headWorldY + 4, u);
+        const fadeTail = pulseAge > travelDur ? (1 - (pulseAge - travelDur) / 0.025) : 1;
+        const pOp = (0.35 + 0.62 * Math.sin(u * Math.PI)) * fadeTail;
+        acousticBridgeWaveSvg += `
+          <g opacity="${pOp.toFixed(2)}">
+            <path
+              d="M ${(px + 7).toFixed(1)} ${(py - 18).toFixed(1)} Q ${(px - 11).toFixed(1)} ${py.toFixed(1)} ${(px + 7).toFixed(1)} ${(py + 18).toFixed(1)}"
+              fill="none"
+              stroke="#fef08a"
+              stroke-width="2.6"
+              stroke-linecap="round"
+            />
+          </g>
+        `;
+      }
+
+      if (isHit) {
+        const flameBaseY = 120.5 + ySlide;
+        if (litAge >= 0 && litAge < 0.24) {
+          const sp = 1 - (litAge / 0.24);
+          const rOut = 20 + (1 - sp) * 20;
+          flamesAndSparksSvg += `
+            <g transform="translate(${mx}, ${(flameBaseY + 4).toFixed(1)})" stroke="#fef08a" stroke-width="2.2" stroke-linecap="round" opacity="${sp.toFixed(2)}">
+              <line x1="-11" y1="-8" x2="${(-rOut).toFixed(1)}" y2="${(-rOut * 0.7).toFixed(1)}"/>
+              <line x1="11" y1="-8" x2="${rOut.toFixed(1)}" y2="${(-rOut * 0.7).toFixed(1)}"/>
+              <line x1="-6" y1="-15" x2="${(-rOut * 0.55).toFixed(1)}" y2="${(-rOut * 1.1).toFixed(1)}"/>
+              <line x1="6" y1="-15" x2="${(rOut * 0.55).toFixed(1)}" y2="${(-rOut * 1.1).toFixed(1)}"/>
+            </g>
+          `;
+        }
+        const fScale = 1.28 * (0.72 + 0.28 * Math.min(1, litAge / 0.12));
+        flamesAndSparksSvg += buildMatchFlameSvg(mx, flameBaseY, phaseSec, i, fScale, 1, 'ndPlMatchOuterFlameGrad');
+      }
+    }
+
+    return `
+      <defs>
+        <clipPath id="ndLandingHandClip">
+          <rect x="0" y="0" width="380" height="${BASELINE_Y}"/>
+        </clipPath>
+        <linearGradient id="ndPlWoodNeckGrad" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stop-color="#b98956"/>
+          <stop offset="42%" stop-color="#eac79a"/>
+          <stop offset="100%" stop-color="#a87644"/>
+        </linearGradient>
+        <radialGradient id="ndPlFreshMatchHeadGrad" cx="38%" cy="32%" r="68%">
+          <stop offset="0%" stop-color="#fb7185"/>
+          <stop offset="48%" stop-color="#e11d48"/>
+          <stop offset="100%" stop-color="#881337"/>
+        </radialGradient>
+        <radialGradient id="ndPlLitMatchHeadGrad" cx="45%" cy="28%" r="70%">
+          <stop offset="0%" stop-color="#fdba74"/>
+          <stop offset="52%" stop-color="#c2410c"/>
+          <stop offset="100%" stop-color="#431407"/>
+        </radialGradient>
+        <linearGradient id="ndPlMatchOuterFlameGrad" x1="0" y1="1" x2="0" y2="0">
+          <stop offset="0%" stop-color="#dc2626"/>
+          <stop offset="48%" stop-color="#f97316"/>
+          <stop offset="100%" stop-color="#fbbf24"/>
+        </linearGradient>
+        <radialGradient id="ndLandingSpotGlow" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#fbbf24" stop-opacity="0.16"/>
+          <stop offset="65%" stop-color="#d97706" stop-opacity="0.05"/>
+          <stop offset="100%" stop-color="#090e18" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      <g opacity="${(opacity * enterProg).toFixed(3)}">
+        <ellipse cx="190" cy="144" rx="172" ry="126" fill="url(#ndLandingSpotGlow)"/>
+        <g clip-path="url(#ndLandingHandClip)">
+          ${matchesSvg}
+          <g transform="translate(${handX}, ${handY.toFixed(1)}) scale(${handScale})">
+            ${buildUprightTwoToneSnapHandSvg(handMotion)}
+          </g>
+        </g>
+        ${flamesAndSparksSvg}
+        ${acousticBridgeWaveSvg}
+        <line x1="42" y1="${BASELINE_Y}" x2="338" y2="${BASELINE_Y}" stroke="rgba(217, 119, 6, 0.76)" stroke-width="1.6" stroke-linecap="round"/>
+        <line x1="58" y1="${BASELINE_Y + 4.2}" x2="322" y2="${BASELINE_Y + 4.2}" stroke="rgba(251, 191, 36, 0.28)" stroke-width="0.95" stroke-linecap="round"/>
+        <polygon points="36,${BASELINE_Y} 40,${BASELINE_Y - 3.6} 44,${BASELINE_Y} 40,${BASELINE_Y + 3.6}" fill="#f59e0b" opacity="0.85"/>
+        <polygon points="336,${BASELINE_Y} 340,${BASELINE_Y - 3.6} 344,${BASELINE_Y} 340,${BASELINE_Y + 3.6}" fill="#f59e0b" opacity="0.85"/>
       </g>
     `;
   }
@@ -8807,10 +9353,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       : (isSnapAlongBrand ? 'SNAP ALONG' : 'LISTEN');
     const brandFontSize = isPracticeResultBrand
       ? (flameSuccess ? '24.5' : '23.5')
-      : (isSnapAlongBrand ? '17.6' : '24.5');
+      : (isSnapAlongBrand ? '17.0' : '24.5');
     const brandLetterSpacing = isPracticeResultBrand
       ? (flameSuccess ? '4.0' : '4.2')
-      : (isSnapAlongBrand ? '1.8' : '5.5');
+      : (isSnapAlongBrand ? '1.6' : '5.5');
     const brandFill = isPracticeResultBrand
       ? (flameSuccess ? '#6ee7b7' : '#fca5a5')
       : (isSnapAlongBrand ? '#fde68a' : '#fef3c7');
@@ -8830,12 +9376,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     const plateDiamondFill = isPracticeResultBrand
       ? (flameSuccess ? '#34d399' : '#f87171')
       : '#f59e0b';
-    const brandXMain = isSnapAlongBrand ? '198' : '180';
-    const brandXShadow = isSnapAlongBrand ? '199.5' : '181.5';
-    const brandYShadow = showBleedCaution ? '239.2' : '244.2';
-    const brandYMain = showBleedCaution ? '237.4' : '242.4';
+    const brandXMain = isSnapAlongBrand ? '210' : '180';
+    const brandXShadow = isSnapAlongBrand ? '211.5' : '181.5';
+    const brandYShadow = showBleedCaution ? '239.2' : '243.8';
+    const brandYMain = showBleedCaution ? '237.4' : '242.0';
+    const plateRuleX1 = isSnapAlongBrand ? '138' : '92';
+    const plateRuleX2 = isSnapAlongBrand ? '278' : '268';
+    const snapHandMotion = isSnapAlongBrand
+      ? getMatchboxCountdownSnapMotion(rawBeatFloat, firstBeat, numMatches)
+      : null;
     const snapHandSvg = isSnapAlongBrand
-      ? buildStaticSnapHandIconSvg(92, showBleedCaution ? 232.4 : 235.8, showBleedCaution ? 0.68 : 0.74)
+      ? `<g clip-path="url(#ndPlateHandClip)"><g transform="translate(109.5, ${showBleedCaution ? '231.0' : '235.5'}) scale(${showBleedCaution ? '0.60' : '0.71'})" aria-hidden="true">${buildUprightTwoToneSnapHandSvg(snapHandMotion)}</g></g>`
       : '';
 
     const beat9ClimaxSvg = (climaxTriggered && climaxAgeBeats >= 0)
@@ -8848,6 +9399,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       <defs>
         <clipPath id="ndMatchTrayOpenClip">
           <rect x="46" y="0" width="268" height="${FRONT_EDGE_Y}"/>
+        </clipPath>
+        <clipPath id="ndPlateHandClip">
+          <rect x="72" y="206" width="216" height="${showBleedCaution ? '41' : '56'}" rx="2"/>
         </clipPath>
         <linearGradient id="ndWoodNeckGrad" x1="0" y1="0" x2="1" y2="0">
           <stop offset="0%" stop-color="#b98956"/>
@@ -8924,14 +9478,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         <rect x="300" y="201" width="12" height="66" rx="2" fill="url(#ndStrikerDots)"/>
 
         <rect x="66" y="200" width="228" height="68" rx="4" fill="#101829" stroke="${plateOuterStroke}" stroke-width="1.8"/>
+        ${snapHandSvg}
         <rect x="71" y="205" width="218" height="58" rx="2.5" fill="none" stroke="${plateInnerStroke}" stroke-width="1"/>
-        <line x1="92" y1="213" x2="268" y2="213" stroke="${plateRuleStroke}" stroke-width="0.9"/>
-        ${!showBleedCaution ? `<line x1="92" y1="255" x2="268" y2="255" stroke="${plateRuleStroke}" stroke-width="0.9"/>` : ''}
+        <line x1="${plateRuleX1}" y1="213" x2="${plateRuleX2}" y2="213" stroke="${plateRuleStroke}" stroke-width="0.9"/>
+        ${!showBleedCaution ? `<line x1="${plateRuleX1}" y1="255" x2="${plateRuleX2}" y2="255" stroke="${plateRuleStroke}" stroke-width="0.9"/>` : ''}
         ${!isSnapAlongBrand ? `
           <polygon points="81,234 85,230 89,234 85,238" fill="${plateDiamondFill}" opacity="0.85"/>
           <polygon points="271,234 275,230 279,234 275,238" fill="${plateDiamondFill}" opacity="0.85"/>
         ` : ''}
-        ${snapHandSvg}
 
         <text
           x="${brandXShadow}"
@@ -9018,11 +9572,25 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function hideMatchboxSyncOverlay(options = {}) {
     const preserveWarmStream = Boolean(options && options.preserveWarmStream);
+    if (typeof activePracticeLandingAbort === 'function') {
+      const abortFn = activePracticeLandingAbort;
+      activePracticeLandingAbort = null;
+      abortFn();
+    }
     if (matchboxRafId !== null) {
       cancelAnimationFrame(matchboxRafId);
       matchboxRafId = null;
     }
     matchboxIdleScoreSession = null;
+    if (btnMatchboxSkipLanding) btnMatchboxSkipLanding.hidden = true;
+    if (mbLandingCaption) {
+      mbLandingCaption.hidden = true;
+      mbLandingCaption.style.opacity = '1';
+    }
+    if (matchboxStageSvg) {
+      matchboxStageSvg.classList.remove('is-landing-hero');
+      matchboxStageSvg.setAttribute('viewBox', '0 0 360 284');
+    }
     if (practiceScoreCard) practiceScoreCard.hidden = true;
     if (matchboxSyncOverlay) matchboxSyncOverlay.hidden = true;
     if (!preserveWarmStream) {
@@ -9178,9 +9746,167 @@ document.addEventListener('DOMContentLoaded', async () => {
     renderPracticeResultBanner(session);
   }
 
+  function shouldPlayCountdownLandingPrelude({ isPractice = false, isRetry = false } = {}) {
+    const landingMode = (state && typeof state.getProjectCountdownLanding === 'function')
+      ? state.getProjectCountdownLanding()
+      : 'first_in_session';
+    if (landingMode === 'never') {
+      return { play: false, showSeeAgainCaption: false, landingMode };
+    }
+    if (isPractice) {
+      if (isRetry && landingMode !== 'always') {
+        return { play: false, showSeeAgainCaption: false, landingMode };
+      }
+      return { play: true, showSeeAgainCaption: false, landingMode };
+    }
+    if (landingMode === 'always') {
+      return { play: true, showSeeAgainCaption: true, landingMode };
+    }
+    if (!hasShownCountdownLandingThisSession) {
+      return { play: true, showSeeAgainCaption: true, landingMode };
+    }
+    return { play: false, showSeeAgainCaption: false, landingMode };
+  }
+
+  function runPracticeLandingPrelude({ isPractice = false, showSeeAgainCaption = false, flowEpoch = null } = {}) {
+    if (!matchboxSyncOverlay || !matchboxStageSvg) {
+      return Promise.resolve(true);
+    }
+    hasShownCountdownLandingThisSession = true;
+
+    const closedBoxPreviewSession = {
+      firstBeat: Math.max(2, parseInt(syncTrackFirstBeat?.value, 10) || 5),
+      numBeats: Math.max(1, parseInt(syncTrackNumBeats?.value, 10) || 4),
+      isPractice: Boolean(isPractice),
+      practiceFinished: false,
+      speakerBleedDetected: false,
+      climaxStartBeat: null,
+      earlyVerifiedResult: null,
+      syncSlotStates: ['pending', 'pending', 'pending', 'pending'],
+      matchLitAtBeat: [null, null, null, null],
+      matchMissedAtBeat: [null, null, null, null]
+    };
+
+    if (matchboxRafId !== null) {
+      cancelAnimationFrame(matchboxRafId);
+      matchboxRafId = null;
+    }
+    matchboxIdleScoreSession = null;
+    if (practiceScoreCard) practiceScoreCard.hidden = true;
+    if (mbPracticeBadge) mbPracticeBadge.hidden = !isPractice;
+    if (btnMatchboxCancel) btnMatchboxCancel.textContent = '✕ Cancel';
+    if (btnMatchboxSkipLanding) btnMatchboxSkipLanding.hidden = false;
+    if (mbLandingCaption) {
+      mbLandingCaption.hidden = !showSeeAgainCaption;
+      mbLandingCaption.style.opacity = '1';
+    }
+    matchboxStageSvg.classList.add('is-landing-hero');
+    matchboxStageSvg.setAttribute('viewBox', '0 0 380 284');
+    matchboxStageSvg.setAttribute('aria-label', 'Practice Landing: finger snap lights a match');
+    if (mbPhaseDot) mbPhaseDot.className = 'nd-mb-phase-dot is-tap';
+    if (mbPhaseWord) {
+      mbPhaseWord.className = 'nd-mb-phase-word is-tap';
+      mbPhaseWord.textContent = 'SNAP LIGHTS A MATCH · 0 / 2';
+    }
+    matchboxStageSvg.innerHTML = buildPracticeLandingSvg(0, performance.now() / 1000, 1);
+    matchboxSyncOverlay.hidden = false;
+
+    recDiag('REC_PRACTICE_LANDING_START', {
+      isPractice: Boolean(isPractice),
+      showSeeAgainCaption: Boolean(showSeeAgainCaption)
+    });
+
+    return new Promise((resolve) => {
+      let finished = false;
+      const startMs = performance.now();
+
+      const cleanupAndResolve = (completedOk, reasonTag) => {
+        if (finished) return;
+        finished = true;
+        activePracticeLandingAbort = null;
+        if (matchboxRafId !== null) {
+          cancelAnimationFrame(matchboxRafId);
+          matchboxRafId = null;
+        }
+        if (btnMatchboxSkipLanding) {
+          btnMatchboxSkipLanding.removeEventListener('click', onSkipClick);
+          btnMatchboxSkipLanding.hidden = true;
+        }
+        if (mbLandingCaption) {
+          mbLandingCaption.hidden = true;
+          mbLandingCaption.style.opacity = '1';
+        }
+        if (matchboxStageSvg) {
+          matchboxStageSvg.classList.remove('is-landing-hero');
+          matchboxStageSvg.setAttribute('viewBox', '0 0 360 284');
+        }
+        if (completedOk && matchboxStageSvg && matchboxSyncOverlay && !matchboxSyncOverlay.hidden) {
+          matchboxStageSvg.innerHTML = buildLiveMatchboxSvg(closedBoxPreviewSession, 0.50, performance.now() / 1000);
+          updateMatchboxTopBarUI(closedBoxPreviewSession, 0.50);
+        }
+        recDiag('REC_PRACTICE_LANDING_END', { completedOk, reason: reasonTag });
+        resolve(completedOk);
+      };
+
+      const onSkipClick = () => {
+        cleanupAndResolve(true, 'user_skipped_to_countdown');
+      };
+      if (btnMatchboxSkipLanding) {
+        btnMatchboxSkipLanding.addEventListener('click', onSkipClick);
+      }
+      activePracticeLandingAbort = () => cleanupAndResolve(false, 'overlay_aborted');
+
+      const stepFrame = (nowMs) => {
+        if (finished) return;
+        if ((flowEpoch !== null && flowEpoch !== recordingFlowEpoch) || !isRecording || !matchboxSyncOverlay || matchboxSyncOverlay.hidden) {
+          cleanupAndResolve(false, 'flow_superseded');
+          return;
+        }
+        const tSec = Math.max(0, (nowMs - startMs) / 1000);
+        const phaseSec = nowMs / 1000;
+
+        if (tSec >= PL_LANDING_END_SEC) {
+          cleanupAndResolve(true, 'completed');
+          return;
+        }
+
+        if (tSec < PL_CROSSFADE_START_SEC) {
+          const litCount = (tSec >= PL_LIT_1_SEC ? 1 : 0) + (tSec >= PL_LIT_2_SEC ? 1 : 0);
+          if (mbPhaseDot) mbPhaseDot.className = 'nd-mb-phase-dot is-tap';
+          if (mbPhaseWord) {
+            mbPhaseWord.className = 'nd-mb-phase-word is-tap';
+            mbPhaseWord.textContent = `SNAP LIGHTS A MATCH · ${litCount} / 2`;
+          }
+          matchboxStageSvg.innerHTML = buildPracticeLandingSvg(tSec, phaseSec, 1);
+        } else {
+          const u = mbClamp((tSec - PL_CROSSFADE_START_SEC) / (PL_LANDING_END_SEC - PL_CROSSFADE_START_SEC), 0, 1);
+          if (mbLandingCaption && showSeeAgainCaption) {
+            mbLandingCaption.style.opacity = (1 - u).toFixed(2);
+          }
+          if (mbPhaseDot) mbPhaseDot.className = 'nd-mb-phase-dot';
+          if (mbPhaseWord) {
+            mbPhaseWord.className = 'nd-mb-phase-word';
+            mbPhaseWord.textContent = `LISTEN · 1 / ${Math.max(1, closedBoxPreviewSession.firstBeat - 1)}`;
+          }
+          matchboxStageSvg.innerHTML =
+            buildPracticeLandingSvg(tSec, phaseSec, 1 - u) +
+            `<g opacity="${u.toFixed(3)}" transform="translate(10, 0)">${buildLiveMatchboxSvg(closedBoxPreviewSession, 0.50, phaseSec)}</g>`;
+        }
+
+        matchboxRafId = requestAnimationFrame(stepFrame);
+      };
+
+      matchboxRafId = requestAnimationFrame(stepFrame);
+    });
+  }
+
   function openMatchboxSyncStage(session) {
     if (!matchboxSyncOverlay || !matchboxStageSvg) return;
     matchboxIdleScoreSession = null;
+    if (btnMatchboxSkipLanding) btnMatchboxSkipLanding.hidden = true;
+    if (mbLandingCaption) mbLandingCaption.hidden = true;
+    matchboxStageSvg.classList.remove('is-landing-hero');
+    matchboxStageSvg.setAttribute('viewBox', '0 0 360 284');
     matchboxStageSvg.setAttribute('aria-label', 'Matchbox sync countdown');
     if (practiceScoreCard) practiceScoreCard.hidden = true;
     if (mbPracticeBadge) mbPracticeBadge.hidden = !session.isPractice;
@@ -9274,6 +10000,27 @@ document.addEventListener('DOMContentLoaded', async () => {
       refTimelineSec = guideRes.peaksTimelineSec;
       if (!guideRes.ok) {
         guideMissingError = `⚠️ Guide "${guideName}" has ${refTimelineSec.length}/${numBeats} beats at beats ${firstBeat}–${firstBeat + numBeats - 1}! Stop & choose a rhythmic guide.`;
+      }
+      // Show closed Matchbox and pause 500ms before guide track playback & first match pop begin
+      if (matchboxSyncOverlay && matchboxStageSvg) {
+        const holdDummy = {
+          firstBeat, numBeats, isPractice: Boolean(isPractice), practiceFinished: false,
+          speakerBleedDetected: false, climaxStartBeat: null, earlyVerifiedResult: null,
+          syncSlotStates: new Array(numBeats).fill('pending'),
+          matchLitAtBeat: new Array(numBeats).fill(null),
+          matchMissedAtBeat: new Array(numBeats).fill(null)
+        };
+        if (practiceScoreCard) practiceScoreCard.hidden = true;
+        if (mbPracticeBadge) mbPracticeBadge.hidden = !isPractice;
+        if (btnMatchboxSkipLanding) btnMatchboxSkipLanding.hidden = true;
+        if (mbLandingCaption) mbLandingCaption.hidden = true;
+        matchboxStageSvg.classList.remove('is-landing-hero');
+        matchboxStageSvg.setAttribute('viewBox', '0 0 360 284');
+        matchboxSyncOverlay.hidden = false;
+        matchboxStageSvg.innerHTML = buildLiveMatchboxSvg(holdDummy, 0.50, performance.now() / 1000);
+        updateMatchboxTopBarUI(holdDummy, 0.50);
+        await new Promise((r) => setTimeout(r, 500));
+        if (isSuperseded()) return;
       }
     } else {
       // Option 2 (Metronome Synth Beats): beat F + N coincides with recordingStartPlayhead,
@@ -9683,8 +10430,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       const estOutLat = (typeof audio.getEstimatedOutputLatencySec === 'function')
         ? audio.getEstimatedOutputLatencySec()
         : 0;
-      const synthLeadSec = Math.max(0.35, Math.min(0.85, estOutLat + 0.24));
-      const beat1CtxTime = nowAfterAttach + synthLeadSec; // Ensures full smooth matchbox flap lead-in before audible Beat 1
+      const audibleAtAttach = (audio && audio.audioCtx === recAudioCtx && typeof audio.getAudibleContextTime === 'function')
+        ? audio.getAudibleContextTime()
+        : (nowAfterAttach - estOutLat);
+      // 500ms still pause on the closed Matchbox after it appears before flap lifts (0.54) & first match pops up (0.80)
+      const preCountdownHoldSec = 0.50;
+      const beat1CtxTime = Math.max(nowAfterAttach + 0.35, audibleAtAttach + preCountdownHoldSec + (0.46 * dt));
       const downbeatCtxTime = beat1CtxTime + preTakeBeats * dt; // Beat F + N downbeat!
       session.beat1CtxTime = beat1CtxTime;
       session.downbeatCtxTime = downbeatCtxTime;
@@ -10253,26 +11004,41 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       if (useNanodawSync || isPracticeSession) {
-        if (isTrackGuide) {
-          if (selectedGuideTrackIdx !== '') {
-            await startNanodawSyncRecording({ mode: 'track', guideTrackIdx: parseInt(selectedGuideTrackIdx, 10), flowEpoch: myFlowEpoch, isPractice: isPracticeSession });
-          } else {
-            recDiag('REC_ABORT_NO_GUIDE_TRACK', {}, { level: 'warn', forcePersist: true });
-            if (window.zoomProfiler && typeof window.zoomProfiler.endRecSession === 'function') {
-              window.zoomProfiler.endRecSession('aborted', { reason: 'no_guide_track_selected' });
-            }
-            restoreRetakePlaybackMute();
-            audio.isRecording = false;
-            audio.isRecordingMode = false;
-            if (typeof audio.resetLiveRecordingHorizon === 'function') {
-              audio.resetLiveRecordingHorizon();
-            }
-            audio.setPlaybackAudioSession();
-            cleanupRecordingNodes({ closeModal: false });
-            if (!audio.isPlaying) releaseWakeLock();
-            showToast('Please select a guide track, generate a Click Track, or choose Click.', 'warning', 4500);
-            return;
+        const landingCheck = shouldPlayCountdownLandingPrelude({
+          isPractice: isPracticeSession,
+          isRetry: isPracticeRetryLaunch
+        });
+        isPracticeRetryLaunch = false;
+
+        if (isTrackGuide && selectedGuideTrackIdx === '') {
+          recDiag('REC_ABORT_NO_GUIDE_TRACK', {}, { level: 'warn', forcePersist: true });
+          if (window.zoomProfiler && typeof window.zoomProfiler.endRecSession === 'function') {
+            window.zoomProfiler.endRecSession('aborted', { reason: 'no_guide_track_selected' });
           }
+          restoreRetakePlaybackMute();
+          audio.isRecording = false;
+          audio.isRecordingMode = false;
+          if (typeof audio.resetLiveRecordingHorizon === 'function') {
+            audio.resetLiveRecordingHorizon();
+          }
+          audio.setPlaybackAudioSession();
+          cleanupRecordingNodes({ closeModal: false });
+          if (!audio.isPlaying) releaseWakeLock();
+          showToast('Please select a guide track, generate a Click Track, or choose Click.', 'warning', 4500);
+          return;
+        }
+
+        if (landingCheck.play) {
+          const landingOk = await runPracticeLandingPrelude({
+            isPractice: isPracticeSession,
+            showSeeAgainCaption: landingCheck.showSeeAgainCaption,
+            flowEpoch: myFlowEpoch
+          });
+          if (!landingOk || isFlowCancelled() || !isRecording) return;
+        }
+
+        if (isTrackGuide) {
+          await startNanodawSyncRecording({ mode: 'track', guideTrackIdx: parseInt(selectedGuideTrackIdx, 10), flowEpoch: myFlowEpoch, isPractice: isPracticeSession });
         } else {
           await startNanodawSyncRecording({ mode: 'synth', flowEpoch: myFlowEpoch, isPractice: isPracticeSession });
         }
@@ -11153,6 +11919,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         populateSyncGuideTracks();
         resetPreRecTapTest();
         updateRecordModalToggles();
+        if (typeof syncOverlayTimingUI === 'function') syncOverlayTimingUI(false);
         initAutoGainDefault();
         switchRecordModalTab('record');
 
@@ -11253,7 +12020,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       closeRecordSetupModalCleanly('cancel_btn');
     });
   }
-  function launchSessionFromModal({ practice = false, skipModalReadyGuard = false } = {}) {
+  function launchSessionFromModal({ practice = false, skipModalReadyGuard = false, isPracticeRetry = false } = {}) {
+    isPracticeRetryLaunch = Boolean(practice && isPracticeRetry);
     if (isPlayheadAtMaxRecordingLimit()) {
       const maxMins = Math.round(getMaxRecordingTimelineSec() / 60);
       showToast(`Playhead is at the maximum ${maxMins}:00 project length. Rewind or seek earlier to record.`, 'warning', 4500);
@@ -11393,7 +12161,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   if (btnPracticeAgain) {
     btnPracticeAgain.addEventListener('click', () => {
-      launchSessionFromModal({ practice: true, skipModalReadyGuard: true });
+      launchSessionFromModal({ practice: true, skipModalReadyGuard: true, isPracticeRetry: true });
     });
   }
   if (btnPracticeRecordNow) {
@@ -12563,6 +13331,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       syncWaveEditTempoBadge();
       if (typeof syncOverlayTimingUI === 'function') syncOverlayTimingUI(false);
       syncRecordModalTemposFromProject();
+    } else if (type === 'project_countdown_landing_changed') {
+      if (typeof syncOverlayTimingUI === 'function') syncOverlayTimingUI(false);
     }
   });
 
@@ -12740,7 +13510,20 @@ document.addEventListener('DOMContentLoaded', async () => {
   const overlayTapTempoSub = document.getElementById('overlayTapTempoSub');
   const overlaySigNumInput = document.getElementById('overlaySigNumInput');
   const overlaySigDenSelect = document.getElementById('overlaySigDenSelect');
+  const overlayCountdownLandingSelect = document.getElementById('overlayCountdownLandingSelect');
   let overlayTapTempoTimestamps = [];
+
+  function syncCountdownLandingInputsUI() {
+    const curMode = (state && typeof state.getProjectCountdownLanding === 'function')
+      ? state.getProjectCountdownLanding()
+      : 'first_in_session';
+    if (overlayCountdownLandingSelect && overlayCountdownLandingSelect.value !== curMode) {
+      overlayCountdownLandingSelect.value = curMode;
+    }
+    if (recCountdownLandingSelect && recCountdownLandingSelect.value !== curMode) {
+      recCountdownLandingSelect.value = curMode;
+    }
+  }
 
   syncOverlayTimingUI = (resetTap = false) => {
     const { bpm, num, den } = getNormalizedProjectMeter();
@@ -12755,6 +13538,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (overlaySigDenSelect && document.activeElement !== overlaySigDenSelect) {
       overlaySigDenSelect.value = String(den);
     }
+    syncCountdownLandingInputsUI();
     if (resetTap) {
       overlayTapTempoTimestamps = [];
       if (overlayTapTempoSub) overlayTapTempoSub.textContent = 'Tap 3+ times';
@@ -12823,6 +13607,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       commitOverlayTimingSettings({ showFeedbackToast: true });
     });
   }
+
+  [overlayCountdownLandingSelect, recCountdownLandingSelect].forEach((selEl) => {
+    if (!selEl) return;
+    selEl.addEventListener('change', () => {
+      if (state && typeof state.setProjectCountdownLanding === 'function') {
+        state.setProjectCountdownLanding(selEl.value);
+      }
+      syncCountdownLandingInputsUI();
+    });
+  });
 
   if (btnOverlayTapTempoPad) {
     btnOverlayTapTempoPad.addEventListener('pointerdown', (ev) => {

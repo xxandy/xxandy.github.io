@@ -262,16 +262,36 @@ const baseSession = {
 
 assert(mbSandbox.buildLiveMatchboxSvg(baseSession, 0.50, 0.1).includes('>LISTEN</text>'));
 assert(mbSandbox.buildLiveMatchboxSvg({ ...baseSession, speakerBleedDetected: true }, 2.6, 1.2).includes('>caution: speaker bleeding into mic</text>'));
-const snapAlongSvgA = mbSandbox.buildLiveMatchboxSvg(baseSession, 4.15, 2.05);
-const snapAlongSvgB = mbSandbox.buildLiveMatchboxSvg(baseSession, 6.40, 3.85);
-assert(snapAlongSvgA.includes('>SNAP ALONG</text>') && !snapAlongSvgA.includes('>TAP ALONG</text>'), 'Expected SNAP ALONG at beat 4.15');
-// Verify static finger-snap hand icon appears on the left of SNAP ALONG and is 100% static across time/beats
+const snapAlongSvgPoised = mbSandbox.buildLiveMatchboxSvg(baseSession, 4.45, 2.05);
+const snapAlongSvgSlap = mbSandbox.buildLiveMatchboxSvg(baseSession, 5.05, 2.55);
+assert(snapAlongSvgPoised.includes('>SNAP ALONG</text>') && !snapAlongSvgPoised.includes('>TAP ALONG</text>'), 'Expected SNAP ALONG at beat >= 4.15');
+// Verify no vertical divider line is rendered to the left of SNAP ALONG
+assert(!/x1="13[136]"\s+y1="21[13]"\s+x2="13[136]"\s+y2="25[57]"/.test(snapAlongSvgPoised), 'Faint vertical divider line to the left of SNAP ALONG must be removed!');
+// Verify Option B upright 2-shaded animated snap hand renders beside SNAP ALONG and animates on sync beats with bottom-left sound waves
 const extractHandGroup = (svg) => {
-  const mHand = svg.match(/<g transform="translate\(92\.0,[\s\S]*?<\/g>/);
+  const mHand = svg.match(/<g clip-path="url\(#ndPlateHandClip\)">[\s\S]*?<\/g><\/g>/);
   return mHand ? mHand[0] : null;
 };
-assert(extractHandGroup(snapAlongSvgA), 'Static finger-snap hand icon missing beside SNAP ALONG');
-assert.strictEqual(extractHandGroup(snapAlongSvgA), extractHandGroup(snapAlongSvgB), 'Finger-snap hand icon must be strictly static (zero animation)!');
+const handPoised = extractHandGroup(snapAlongSvgPoised);
+const handSlap = extractHandGroup(snapAlongSvgSlap);
+assert(handPoised && handPoised.includes('#f8c99c') && handPoised.includes('#de9a67'), 'Upright 2-tone snap hand missing beside SNAP ALONG');
+assert.notStrictEqual(handPoised, handSlap, 'Upright snap hand must animate between pre-beat poise and beat-5 palm slap!');
+assert(handSlap.includes('stroke="#fef9c3"') && handSlap.includes(' A '), 'Snapped hand must emit bottom-left concentric sound-wave arcs on the beat!');
+
+// Verify Practice Landing 2-snap full-screen visual tutorial SVG builder & pause timing
+assert(typeof mbSandbox.buildPracticeLandingSvg === 'function', 'buildPracticeLandingSvg missing');
+const plPauseBefore = mbSandbox.buildPracticeLandingSvg(0.70, 0.70, 1); // Inside 750ms pre-snap pause (0.28..1.03s)
+const plAfterSnap1 = mbSandbox.buildPracticeLandingSvg(1.25, 1.25, 1);  // Match 1 lit, Match 2 unlit
+const plHoldAfter2 = mbSandbox.buildPracticeLandingSvg(2.50, 2.50, 1);  // Inside 750ms post-snap #2 hold (2.09..2.84s)
+assert.strictEqual((plPauseBefore.match(/fill="url\(#ndPlLitMatchHeadGrad\)"/g) || []).length, 0, '0 matches should be lit during 750ms pre-snap pause');
+assert.strictEqual((plAfterSnap1.match(/fill="url\(#ndPlLitMatchHeadGrad\)"/g) || []).length, 1, '1 match should be lit right after Snap #1');
+assert.strictEqual((plHoldAfter2.match(/fill="url\(#ndPlLitMatchHeadGrad\)"/g) || []).length, 2, 'Both matches should be burning during 750ms post-snap #2 hold');
+// Verify 360ms crossfade combining Practice Landing + closed Matchbox produces zero duplicate SVG IDs
+const crossfadeSvg = mbSandbox.buildPracticeLandingSvg(3.00, 3.00, 0.5) + mbSandbox.buildLiveMatchboxSvg(baseSession, 0.50, 3.00);
+const crossfadeIds = [...crossfadeSvg.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
+assert.strictEqual(new Set(crossfadeIds).size, crossfadeIds.length, 'Duplicate SVG defs IDs during Practice Landing -> Matchbox crossfade!');
+assert(html.includes('id="recCountdownLandingSelect"') && html.includes('id="overlayCountdownLandingSelect"'), 'Countdown Landing selects must exist in both Record Gear and Project Timing!');
+assert(html.includes('see this again in the practice option'), 'First-recording Practice Landing caption missing in index.html');
 
 const winSession = {
   ...baseSession,

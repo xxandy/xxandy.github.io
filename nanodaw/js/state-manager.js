@@ -77,6 +77,42 @@ class StateManager {
     return [4, 4];
   }
 
+  normalizeCountdownLandingMode(rawVal) {
+    const v = String(rawVal || '').trim().toLowerCase();
+    if (v === 'always' || v === 'never' || v === 'first_in_session') {
+      return v;
+    }
+    return 'first_in_session';
+  }
+
+  getProjectCountdownLanding() {
+    return this.normalizeCountdownLandingMode(this.project && this.project.countdownLanding);
+  }
+
+  setProjectCountdownLanding(mode) {
+    if (!this.project) {
+      this.project = {
+        projectId: this._makeShortId(6),
+        title: 'Untitled Project',
+        countdownLanding: 'first_in_session',
+        tracks: [],
+        markers: []
+      };
+    }
+    const prevMode = this.getProjectCountdownLanding();
+    const nextMode = this.normalizeCountdownLandingMode(mode);
+    const changed = prevMode !== nextMode;
+    this.project.countdownLanding = nextMode;
+    if (changed) {
+      const hasProjectContent = ((this.project.tracks && this.project.tracks.length > 0) || (this.markers && this.markers.length > 0));
+      if (hasProjectContent) {
+        this.markUnsavedEdit('project_countdown_landing_changed');
+      }
+      this.notify('project_countdown_landing_changed', { countdownLanding: nextMode });
+    }
+    return { countdownLanding: nextMode, changed };
+  }
+
   setProjectTempoAndMeter(bpm, timeSignature) {
     if (!this.project) {
       this.project = { projectId: this._makeShortId(6), title: 'Untitled Project', tracks: [], markers: [] };
@@ -244,6 +280,7 @@ class StateManager {
       if (!Array.isArray(projectData.timeSignature) || projectData.timeSignature.length < 2) {
         projectData.timeSignature = [4, 4];
       }
+      projectData.countdownLanding = this.normalizeCountdownLandingMode(projectData.countdownLanding);
       if (!projectData.projectId) {
         projectData.projectId = this._makeShortId(6);
       }

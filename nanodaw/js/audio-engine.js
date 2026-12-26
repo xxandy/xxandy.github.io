@@ -4151,6 +4151,9 @@ class AudioEngine {
       tempo: tempoVal,
       bpm: tempoVal,
       timeSignature: this.state?.project?.timeSignature || [4, 4],
+      countdownLanding: (this.state && typeof this.state.getProjectCountdownLanding === 'function')
+        ? this.state.getProjectCountdownLanding()
+        : (this.state?.project?.countdownLanding || 'first_in_session'),
       playheadTime: savedPlayheadTime,
       zoom: savedZoom,
       selectedTrackIndex: this.state?.selectedTrackIndex || 0,

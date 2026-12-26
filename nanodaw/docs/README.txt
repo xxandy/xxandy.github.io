@@ -1,7 +1,7 @@
 ================================================================================
 NANOdaw — AGENT-ORIENTED ARCHITECTURE & FUNCTIONAL SPECIFICATION
 ================================================================================
-Last Updated: 2026-12-26 (Baseline Build: a14)
+Last Updated: 2026-12-26 (Baseline Build: a15)
 Production Origin: https://nanodaw.com/
 Companion Agent Skill: .agents/skills/nanodaw/SKILL.md
 
@@ -292,7 +292,10 @@ Local-Only / Git-Excluded Directories (NEVER copy to `.repo/`):
         existing track (`resolveGuideSyncTimelinePeaks`).
       - Gear popover exposes advanced sync settings (First Sync Beat `F` default
         `5`, Sync Beats `N` default `4`, take-time metronome toggle & volume,
-        peak sensitivity dB, auto-gain / internal boost).
+        auto-gain / internal boost, and the 3-state project **Countdown Landing**
+        hand-tutorial setting: `First recording in every session` [default],
+        `Always`, or `Never` — bidirectionally synced with *Files And Settings →
+        Project → TIMING*).
     - **Free Rec**: 4-beat standard count-in prelude (`startStandardPrelude`)
       without tap-peak alignment.
   - Retake / New Track bar when tracks exist: allows armed replacement of an
@@ -300,20 +303,43 @@ Local-Only / Git-Excluded Directories (NEVER copy to `.repo/`):
     layered track.
   - Action Buttons: **Practice** (ear → clap → music-note sequence icon) and
     **Start Recording** (`● Start Recording` / `● Replace Track`).
-- **Full-Screen Matchbox Countdown Overlay (`#matchboxSyncOverlay`)**:
+- **Full-Screen "Practice Landing" (Countdown Landing) & Matchbox Stage (`#matchboxSyncOverlay`)**:
+  - **Practice Landing Prelude (`runPracticeLandingPrelude` / `buildPracticeLandingSvg`)**:
+    - Full-screen visual short tutorial associating finger snaps with match
+      ignition: a ~3× tall upright 2-shaded snapping hand on the right animates
+      twice (after a `750 ms` pre-snap pause) to ignite two slender, tall side-
+      by-side matches on its left via bottom-left radiating sound waves, holds
+      both burning matches for `750 ms`, cross-dissolves into the closed
+      Matchbox, and pauses `500 ms` on the closed Matchbox before the flap
+      lifts and the first match pops up (includes a discreet `Skip →` button).
+    - Triggered according to the project-scoped `countdownLanding` setting
+      (`state.project.countdownLanding`, persisted in `project.json` inside
+      `.nanodaw` archives):
+      - `'first_in_session'` (**default**): plays upon entering the **Practice**
+        game from the Record dialog, and plays on the **first Beat-Sync real
+        recording in the current browser session** if Practice has not yet run
+        in this page session (displaying the discreet caption `"see this again
+        in the practice option"`). Tracked purely in JS memory so refreshing the
+        browser resets session state and shows it again on the first recording.
+      - `'always'`: plays before every Beat-Sync recording and Practice run.
+      - `'never'`: skips the Practice Landing prelude completely.
   - Driven at 60fps by `getSessionRawBeatFloat(session)` using
     `audio.getAudibleContextTime()`.
   - Visual Choreography (`buildLiveMatchboxSvg`):
     - Tall matchbox body with a front-covering top lid flap (`LISTEN` printed in
-      matchbox-brand typography on the front).
-    - Flap unfolds vertically upward around Beat `0.80` as **Match 1** (closeup
-      wooden neck + red head) rises simultaneously on the left; **Matches 2, 3,
-      and 4** rise on Listen Beats 2, 3, and 4.
+      matchbox-brand typography on the front). Holds closed and still for
+      `500 ms` after appearing before the countdown motion starts.
+    - Flap unfolds vertically upward around Beat `0.54` as **Match 1** (closeup
+      wooden neck + red head) rises around Beat `0.80` on the left; **Matches 2,
+      3, and 4** rise on Listen Beats 2, 3, and 4.
     - At **`15%` between Beat 4 and Beat 5** (`rawBeatFloat >= 4.15`), `LISTEN`
-      switches to **`SNAP ALONG`** accompanied on the left by a static upright
-      hand icon poised to snap fingers (zero animation on the hand so visual
-      focus stays on the burning matches, and avoiding "TAP" wording that could
-      make users tap the screen).
+      switches to **`SNAP ALONG`** (with no vertical divider line to its left),
+      accompanied on the left by an upright 2-shaded chromolithograph hand
+      (proportional thumb & fingers, index finger & front palm mount in the
+      same front z-plane as the thumb) that snaps in sync with Beats `5..8`
+      (rotating thumb clockwise and whipping middle finger counter-clockwise
+      onto the left thumb base while radiating golden sound waves from the
+      bottom-left impact zone).
     - During Sync Beats `5..8`, each match from left to right either ignites
       into an animated multi-layered flame (tap peak detected) or carbonizes
       with rising smoke wisps (missed peak).
@@ -398,9 +424,10 @@ Local-Only / Git-Excluded Directories (NEVER copy to `.repo/`):
 - **`.nanodaw` Archive Format (`js/project-bundle.js`)**:
   - Standard PKZIP archive (`STORE` method 0 on write; `STORE` + `DEFLATE`
     method 8 supported on read):
-    - `project.json`: project title, `tempo`, `timeSignature`, `markers[]`, and
-      `tracks[]` (`name`, `file`, `codec`, `offset`, `duration`, `volume`,
-      `mute`, `solo`, optional `peaks`).
+    - `project.json`: project title, `tempo`, `timeSignature`,
+      `countdownLanding` (`'first_in_session'` | `'always'` | `'never'`),
+      `markers[]`, and `tracks[]` (`name`, `file`, `codec`, `offset`,
+      `duration`, `volume`, `mute`, `solo`, optional `peaks`).
     - `tracks/<filename>.flac` / `.mp3` / `.wav`: individual track audio assets.
 
 3.8 Files And Settings Modal, Cloud Storage, Auth & Unlisted Sharing
@@ -409,7 +436,8 @@ Local-Only / Git-Excluded Directories (NEVER copy to `.repo/`):
   - Header displays `"Files And Settings"` and `#appVersionBadge` (`a10`).
   - 4 Tabs:
     1. **Project** (formerly Controls): Master Volume, Unmute All / Clear Solos,
-       Project Tempo & Time Signature, Diagnostics / Profiler trace download
+       TIMING group (Project Tempo, Tap Tempo, Time Signature, and **Countdown
+       Landing** 3-state selector), Diagnostics / Profiler trace download
        (timeline zoom slider intentionally removed from here in favor of main
        toolbar zoom controls).
     2. **Open**: Cloud projects list (with expandable `.v1/.v2` backup restore/
