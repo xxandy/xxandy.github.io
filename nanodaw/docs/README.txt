@@ -1,7 +1,7 @@
 ================================================================================
 NANOdaw — AGENT-ORIENTED ARCHITECTURE & FUNCTIONAL SPECIFICATION
 ================================================================================
-Last Updated: 2026-12-26 (Baseline Build: a13)
+Last Updated: 2026-12-26 (Baseline Build: a14)
 Production Origin: https://nanodaw.com/
 Companion Agent Skill: .agents/skills/nanodaw/SKILL.md
 
@@ -310,7 +310,10 @@ Local-Only / Git-Excluded Directories (NEVER copy to `.repo/`):
       wooden neck + red head) rises simultaneously on the left; **Matches 2, 3,
       and 4** rise on Listen Beats 2, 3, and 4.
     - At **`15%` between Beat 4 and Beat 5** (`rawBeatFloat >= 4.15`), `LISTEN`
-      switches to `TAP ALONG`.
+      switches to **`SNAP ALONG`** accompanied on the left by a static upright
+      hand icon poised to snap fingers (zero animation on the hand so visual
+      focus stays on the burning matches, and avoiding "TAP" wording that could
+      make users tap the screen).
     - During Sync Beats `5..8`, each match from left to right either ignites
       into an animated multi-layered flame (tap peak detected) or carbonizes
       with rising smoke wisps (missed peak).
@@ -321,7 +324,7 @@ Local-Only / Git-Excluded Directories (NEVER copy to `.repo/`):
         detected, all matches snuff to smoked-out state and emit a **Vanishing
         Smoke Cloud** before auto-dismissing.
       - **Practice Mode (`session.isPractice`)**:
-        - Matchbox front brand replaces `TAP ALONG` with **`GREAT!`** (no bleed
+        - Matchbox front brand replaces `SNAP ALONG` with **`GREAT!`** (no bleed
           or issue, all beats detected) or **`FAILED`** (any missed beat,
           speaker bleed, or guide issue).
         - If speaker bleed (or a guide issue) occurred, **all matches enter and

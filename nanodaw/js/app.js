@@ -4,7 +4,7 @@
  * native OS sharing, and toast notifications.
  */
 
-window.__NANODAW_APP_VER = 'a13';
+window.__NANODAW_APP_VER = 'a14';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const state = new StateManager();
@@ -8551,6 +8551,34 @@ document.addEventListener('DOMContentLoaded', async () => {
     `;
   }
 
+  function buildStaticSnapHandIconSvg(x, y, scale = 0.78) {
+    // Completely static hand angled naturally upward (-28 deg), thumb & middle-finger pads pressed together poised to snap (zero animation)
+    return `
+      <g transform="translate(${x.toFixed(1)}, ${y.toFixed(1)}) scale(${scale.toFixed(3)})" aria-hidden="true">
+        <g transform="rotate(-28 12 2)">
+          <!-- Wrist cuff entering from bottom-left -->
+          <path d="M -11.5 -3.4 L -2.8 -4.6 L -1.6 5.8 L -10.6 5.2 Z" fill="#18273e" stroke="#d97706" stroke-width="1.5" stroke-linejoin="round"/>
+          <line x1="-6.6" y1="-4.0" x2="-5.8" y2="5.2" stroke="#fde68a" stroke-width="1.15" stroke-linecap="round" opacity="0.72"/>
+          <!-- Palm & thumb-base mound -->
+          <path d="M -3.4 -4.8 C 1.5 -9.4, 8.8 -10.4, 14.8 -7.2 C 19.6 -4.6, 21.0 2.6, 17.6 9.8 C 14.2 14.2, 6.2 12.6, -1.6 5.8 Z" fill="#1e3352" stroke="#fbbf24" stroke-width="1.6" stroke-linejoin="round"/>
+          <!-- Tucked pinky & ring fingers curled into palm -->
+          <path d="M 10.6 10.6 C 16.6 11.4, 20.6 13.8, 19.2 16.6 C 17.8 19.0, 11.8 18.2, 8.0 14.6 Z" fill="#16263d" stroke="#f59e0b" stroke-width="1.4" stroke-linejoin="round"/>
+          <path d="M 14.0 6.2 C 20.8 6.8, 25.0 9.6, 23.5 12.8 C 22.0 15.6, 15.4 14.8, 10.8 11.6 Z" fill="#1a2e49" stroke="#fbbf24" stroke-width="1.45" stroke-linejoin="round"/>
+          <!-- Relaxed folded index finger tucked behind middle finger -->
+          <path d="M 14.2 -5.8 C 20.2 -8.2, 26.8 -6.6, 28.4 -2.8 C 29.4 -0.4, 26.6 1.6, 22.8 0.4 C 19.8 -0.5, 16.8 -1.8, 13.8 -2.4 Z" fill="#192c46" stroke="#f59e0b" stroke-width="1.35" stroke-linejoin="round"/>
+          <!-- Middle finger arching up from right to press pad-to-pad against thumb tip -->
+          <path d="M 13.2 7.6 C 21.0 11.8, 30.8 8.8, 34.4 -0.2 C 36.0 -4.2, 33.8 -8.8, 29.6 -8.8 C 26.5 -8.8, 25.0 -5.6, 26.8 -2.8 C 28.5 -0.2, 24.4 4.2, 18.2 3.8 L 13.4 3.4 Z" fill="#254166" stroke="#fde68a" stroke-width="1.7" stroke-linejoin="round"/>
+          <!-- Thumb on top pressing down firmly onto middle-finger pad (poised to snap) -->
+          <path d="M 2.6 -4.6 C 5.8 -12.4, 15.4 -14.2, 23.4 -11.4 C 27.6 -9.9, 31.6 -11.0, 31.6 -7.8 C 31.6 -4.8, 27.0 -4.6, 23.4 -6.2 C 19.2 -8.0, 14.4 -7.0, 10.6 -4.4 C 7.6 -2.4, 4.4 -2.4, 2.6 -4.6 Z" fill="#2c4c78" stroke="#fef3c7" stroke-width="1.75" stroke-linejoin="round"/>
+        </g>
+        <!-- Crisp static pinch-tension ticks at fingertip contact point (unrotated coordinates) -->
+        <line x1="31.5" y1="-16.8" x2="34.4" y2="-20.2" stroke="#fef3c7" stroke-width="1.55" stroke-linecap="round" opacity="0.92"/>
+        <line x1="34.8" y1="-13.0" x2="39.0" y2="-14.4" stroke="#fde68a" stroke-width="1.55" stroke-linecap="round" opacity="0.92"/>
+        <line x1="35.2" y1="-8.4" x2="39.2" y2="-7.8" stroke="#fbbf24" stroke-width="1.45" stroke-linecap="round" opacity="0.86"/>
+      </g>
+    `;
+  }
+
   function buildLiveMatchboxSvg(session, rawBeatFloat, phaseSec) {
     const HINGE_Y = 104;
     const FRONT_EDGE_Y = 180;
@@ -8769,23 +8797,23 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     }
 
-    // Switch brand word "LISTEN" -> "TAP ALONG" at 15% between last listen beat & first sync beat,
-    // and in Practice mode replace "TAP ALONG" at end-of-run with "GREAT!" (clean all-in) or "FAILED" (any miss or bleed/issue)!
+    // Switch brand word "LISTEN" -> "SNAP ALONG" at 15% between last listen beat & first sync beat,
+    // and in Practice mode replace "SNAP ALONG" at end-of-run with "GREAT!" (clean all-in) or "FAILED" (any miss or bleed/issue)!
     const switchBeat = (firstBeat - 1) + 0.15;
     const isPracticeResultBrand = Boolean(isPractice && climaxTriggered);
-    const isTapAlongBrand = !isPracticeResultBrand && rawBeatFloat >= switchBeat;
+    const isSnapAlongBrand = !isPracticeResultBrand && rawBeatFloat >= switchBeat;
     const brandWord = isPracticeResultBrand
       ? (flameSuccess ? 'GREAT!' : 'FAILED')
-      : (isTapAlongBrand ? 'TAP ALONG' : 'LISTEN');
+      : (isSnapAlongBrand ? 'SNAP ALONG' : 'LISTEN');
     const brandFontSize = isPracticeResultBrand
       ? (flameSuccess ? '24.5' : '23.5')
-      : (isTapAlongBrand ? '20.5' : '24.5');
+      : (isSnapAlongBrand ? '17.6' : '24.5');
     const brandLetterSpacing = isPracticeResultBrand
       ? (flameSuccess ? '4.0' : '4.2')
-      : (isTapAlongBrand ? '2.8' : '5.5');
+      : (isSnapAlongBrand ? '1.8' : '5.5');
     const brandFill = isPracticeResultBrand
       ? (flameSuccess ? '#6ee7b7' : '#fca5a5')
-      : (isTapAlongBrand ? '#fde68a' : '#fef3c7');
+      : (isSnapAlongBrand ? '#fde68a' : '#fef3c7');
     const brandStroke = isPracticeResultBrand
       ? (flameSuccess ? 'rgba(16, 185, 129, 0.45)' : 'rgba(239, 68, 68, 0.45)')
       : 'rgba(217, 119, 6, 0.45)';
@@ -8802,8 +8830,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     const plateDiamondFill = isPracticeResultBrand
       ? (flameSuccess ? '#34d399' : '#f87171')
       : '#f59e0b';
+    const brandXMain = isSnapAlongBrand ? '198' : '180';
+    const brandXShadow = isSnapAlongBrand ? '199.5' : '181.5';
     const brandYShadow = showBleedCaution ? '239.2' : '244.2';
     const brandYMain = showBleedCaution ? '237.4' : '242.4';
+    const snapHandSvg = isSnapAlongBrand
+      ? buildStaticSnapHandIconSvg(92, showBleedCaution ? 232.4 : 235.8, showBleedCaution ? 0.68 : 0.74)
+      : '';
 
     const beat9ClimaxSvg = (climaxTriggered && climaxAgeBeats >= 0)
       ? (flameSuccess
@@ -8894,11 +8927,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         <rect x="71" y="205" width="218" height="58" rx="2.5" fill="none" stroke="${plateInnerStroke}" stroke-width="1"/>
         <line x1="92" y1="213" x2="268" y2="213" stroke="${plateRuleStroke}" stroke-width="0.9"/>
         ${!showBleedCaution ? `<line x1="92" y1="255" x2="268" y2="255" stroke="${plateRuleStroke}" stroke-width="0.9"/>` : ''}
-        <polygon points="81,234 85,230 89,234 85,238" fill="${plateDiamondFill}" opacity="0.85"/>
-        <polygon points="271,234 275,230 279,234 275,238" fill="${plateDiamondFill}" opacity="0.85"/>
+        ${!isSnapAlongBrand ? `
+          <polygon points="81,234 85,230 89,234 85,238" fill="${plateDiamondFill}" opacity="0.85"/>
+          <polygon points="271,234 275,230 279,234 275,238" fill="${plateDiamondFill}" opacity="0.85"/>
+        ` : ''}
+        ${snapHandSvg}
 
         <text
-          x="181.5"
+          x="${brandXShadow}"
           y="${brandYShadow}"
           text-anchor="middle"
           fill="#090d16"
@@ -8908,7 +8944,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           letter-spacing="${brandLetterSpacing}"
         >${brandWord}</text>
         <text
-          x="180"
+          x="${brandXMain}"
           y="${brandYMain}"
           text-anchor="middle"
           fill="${brandFill}"
@@ -8956,7 +8992,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const tapNum = Math.max(1, Math.min(numBeats, Math.floor(Math.max(firstBeat, rawBeatFloat)) - firstBeat + 1));
       mbPhaseDot.className = 'nd-mb-phase-dot is-tap';
       mbPhaseWord.className = 'nd-mb-phase-word is-tap';
-      mbPhaseWord.textContent = `TAP ALONG · ${tapNum} / ${numBeats}`;
+      mbPhaseWord.textContent = `SNAP ALONG · ${tapNum} / ${numBeats}`;
     } else {
       const listenNum = Math.max(1, Math.min(listenBeats, Math.floor(Math.max(1, rawBeatFloat))));
       mbPhaseDot.className = 'nd-mb-phase-dot';
@@ -9043,12 +9079,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       practiceScoreHeadline.textContent = missedNums.length === 1
         ? `MISSED BEAT ${missedNums[0]}`
         : `MISSED BEATS ${missedNums.join(', ')}`;
-      practiceScoreSub.textContent = 'Tap louder on beats 5\u20138 (or lower threshold).';
+      practiceScoreSub.textContent = 'Snap louder on beats 5\u20138 (or lower threshold).';
       if (btnPracticeRecordNow) btnPracticeRecordNow.hidden = true;
     } else {
       practiceScoreCard.className = 'nd-practice-score-card is-smoked';
-      practiceScoreHeadline.textContent = 'NO TAPS DETECTED';
-      practiceScoreSub.textContent = 'Tap or clap near the mic on beats 5\u20138.';
+      practiceScoreHeadline.textContent = 'NO SNAPS DETECTED';
+      practiceScoreSub.textContent = 'Snap or clap near the mic on beats 5\u20138.';
       if (btnPracticeRecordNow) btnPracticeRecordNow.hidden = true;
     }
     practiceScoreCard.hidden = false;

@@ -262,7 +262,16 @@ const baseSession = {
 
 assert(mbSandbox.buildLiveMatchboxSvg(baseSession, 0.50, 0.1).includes('>LISTEN</text>'));
 assert(mbSandbox.buildLiveMatchboxSvg({ ...baseSession, speakerBleedDetected: true }, 2.6, 1.2).includes('>caution: speaker bleeding into mic</text>'));
-assert(mbSandbox.buildLiveMatchboxSvg(baseSession, 4.15, 2.05).includes('>TAP ALONG</text>'));
+const snapAlongSvgA = mbSandbox.buildLiveMatchboxSvg(baseSession, 4.15, 2.05);
+const snapAlongSvgB = mbSandbox.buildLiveMatchboxSvg(baseSession, 6.40, 3.85);
+assert(snapAlongSvgA.includes('>SNAP ALONG</text>') && !snapAlongSvgA.includes('>TAP ALONG</text>'), 'Expected SNAP ALONG at beat 4.15');
+// Verify static finger-snap hand icon appears on the left of SNAP ALONG and is 100% static across time/beats
+const extractHandGroup = (svg) => {
+  const mHand = svg.match(/<g transform="translate\(92\.0,[\s\S]*?<\/g>/);
+  return mHand ? mHand[0] : null;
+};
+assert(extractHandGroup(snapAlongSvgA), 'Static finger-snap hand icon missing beside SNAP ALONG');
+assert.strictEqual(extractHandGroup(snapAlongSvgA), extractHandGroup(snapAlongSvgB), 'Finger-snap hand icon must be strictly static (zero animation)!');
 
 const winSession = {
   ...baseSession,
@@ -273,15 +282,16 @@ const winSession = {
 assert(mbSandbox.buildLiveMatchboxSvg(winSession, 9.18, 4.6).includes('url(#ndFlameNoteAuraGrad)'));
 assert(mbSandbox.buildLiveMatchboxSvg({ ...winSession, isPractice: true, speakerBleedDetected: true }, 9.18, 4.6).includes('url(#ndVanishSmokeBodyGrad)'));
 
-// Practice end-of-run checks (a11):
-// 1) Practice 4/4 clean -> matchbox shows GREAT! (no TAP ALONG) and all 4 matches keep burning even at frozenBeatFloat = 9.96
+// Practice end-of-run checks (a11+):
+// 1) Practice 4/4 clean -> matchbox shows GREAT! (no SNAP ALONG) and all 4 matches keep burning even at frozenBeatFloat = 9.96
 const pracGreatSvg = mbSandbox.buildLiveMatchboxSvg({
   ...winSession,
   isPractice: true,
   practiceFinished: true,
   climaxStartBeat: 9.0
 }, 9.96, 6.0);
-assert(pracGreatSvg.includes('>GREAT!</text>') && !pracGreatSvg.includes('>TAP ALONG</text>'), 'Practice 4/4 must replace TAP ALONG with GREAT!');
+assert(pracGreatSvg.includes('>GREAT!</text>') && !pracGreatSvg.includes('>SNAP ALONG</text>'), 'Practice 4/4 must replace SNAP ALONG with GREAT!');
+assert(!extractHandGroup(pracGreatSvg), 'Static snap hand must disappear when GREAT! replaces SNAP ALONG');
 assert.strictEqual((pracGreatSvg.match(/fill="url\(#ndLitMatchHeadGrad\)"/g) || []).length, 4, 'All 4 matches must remain lit on Practice GREAT!');
 assert.strictEqual((pracGreatSvg.match(/fill="url\(#ndMatchOuterFlameGrad\)"/g) || []).length, 4, 'All 4 match flames must keep burning on Practice GREAT!');
 
@@ -296,7 +306,8 @@ const pracPartialSvg = mbSandbox.buildLiveMatchboxSvg({
   matchLitAtBeat: [5.1, 6.1, null, 8.1],
   matchMissedAtBeat: [null, null, 7.5, null]
 }, 9.96, 6.0);
-assert(pracPartialSvg.includes('>FAILED</text>') && !pracPartialSvg.includes('>TAP ALONG</text>'), 'Practice partial miss must replace TAP ALONG with FAILED');
+assert(pracPartialSvg.includes('>FAILED</text>') && !pracPartialSvg.includes('>SNAP ALONG</text>'), 'Practice partial miss must replace SNAP ALONG with FAILED');
+assert(!extractHandGroup(pracPartialSvg), 'Static snap hand must disappear when FAILED replaces SNAP ALONG');
 assert.strictEqual((pracPartialSvg.match(/fill="url\(#ndMatchOuterFlameGrad\)"/g) || []).length, 3, '3 detected matches must keep burning on Practice 3/4!');
 assert.strictEqual((pracPartialSvg.match(/fill="#171b22"/g) || []).length, 1, '1 missed match must stay black/carbonized on Practice 3/4!');
 assert.strictEqual((pracPartialSvg.match(/stroke="url\(#ndSmokeWispGrad\)"/g) || []).length, 2, '1 missed match must keep smoking (2 smoke paths per smoking match)!');
@@ -309,7 +320,7 @@ const pracBleedSvg = mbSandbox.buildLiveMatchboxSvg({
   speakerBleedDetected: true,
   climaxStartBeat: 9.0
 }, 9.96, 6.0);
-assert(pracBleedSvg.includes('>FAILED</text>') && !pracBleedSvg.includes('>TAP ALONG</text>'), 'Practice bleed must replace TAP ALONG with FAILED');
+assert(pracBleedSvg.includes('>FAILED</text>') && !pracBleedSvg.includes('>SNAP ALONG</text>') && !pracBleedSvg.includes('>TAP ALONG</text>'), 'Practice bleed must replace SNAP ALONG with FAILED');
 assert.strictEqual((pracBleedSvg.match(/fill="url\(#ndMatchOuterFlameGrad\)"/g) || []).length, 0, 'Zero matches may burn on Practice speaker bleed!');
 assert.strictEqual((pracBleedSvg.match(/fill="#171b22"/g) || []).length, 4, 'All 4 matches must remain black/smoking on Practice speaker bleed!');
 assert(!appSrc.includes('LOSS · SPEAKER BLEED'), 'Practice score card must not say LOSS!');
